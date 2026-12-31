@@ -10,6 +10,8 @@ import {
     type RequestPolicy,
 } from "./identity/network.ts";
 import { identityRoutes } from "./identity/routes.ts";
+import { documentRoutes } from "./documents/routes.ts";
+import { itemRoutes } from "./items/routes.ts";
 import { Rejection } from "./write.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -136,6 +138,8 @@ export function createApp(options: AppOptions = {}) {
             }),
         );
         app.route("/api/v1", identityRoutes);
+        app.route("/api/v1", documentRoutes);
+        app.route("/api/v1", itemRoutes);
     }
     app.all("/api/*", (c) => c.notFound());
     if (!options.apiOnly) {

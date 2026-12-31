@@ -48,14 +48,17 @@ export const workspace = z.strictObject({
     members: z.array(member),
     projects: z.array(project),
 });
-export const session = z.strictObject({
+const sessionInfo = z.strictObject({
     initialized: z.boolean(),
     localSetup: z.boolean(),
     insecure: z.boolean(),
     localOwner: z.boolean(),
-    user: identity.nullable(),
     workspaces: z.array(workspace),
 });
+export const session = z.union([
+    sessionInfo.extend({ user: identity, epoch: z.string().min(1) }),
+    sessionInfo.extend({ user: z.null(), epoch: z.null() }),
+]);
 export type Session = z.infer<typeof session>;
 export type Workspace = z.infer<typeof workspace>;
 export type Person = z.infer<typeof identity>;

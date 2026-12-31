@@ -54,6 +54,19 @@ test("development proxy and production deep links, offline invitation and privat
             b.getByRole("heading", { name: "私有工作区" }),
         ).toBeVisible();
         await capture(b, info, "mobile-team");
+        const navigation = b.getByRole("button", { name: "工作空间导航" });
+        await navigation.focus();
+        await navigation.press("Enter");
+        await expect(
+            b.getByRole("navigation", { name: "工作空间" }),
+        ).toBeVisible();
+        await b.getByLabel("切换空间").focus();
+        await capture(b, info, "mobile-navigation");
+        await b.keyboard.press("Escape");
+        await expect(navigation).toBeFocused();
+        await expect(
+            b.getByRole("navigation", { name: "工作空间" }),
+        ).toBeHidden();
         await page.reload();
         await page
             .getByRole("link", { name: "空间设置", exact: true })

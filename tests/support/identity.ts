@@ -23,10 +23,18 @@ export function browserClient(origin: string) {
         if (next) cookie = next.split(";")[0];
         return response;
     }
-    function post(path: string, body: unknown = {}) {
+    function post(
+        path: string,
+        body: unknown = {},
+        headers?: Record<string, string>,
+    ) {
         return send(path, {
             method: "POST",
-            headers: { Origin: origin, "Content-Type": "application/json" },
+            headers: {
+                ...headers,
+                Origin: origin,
+                "Content-Type": "application/json",
+            },
             body: JSON.stringify(body),
         });
     }

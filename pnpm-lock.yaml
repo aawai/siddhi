@@ -166,6 +166,9 @@ importers:
 
   .:
     dependencies:
+      '@fontsource-variable/inter':
+        specifier: 5.2.8
+        version: 5.2.8
       '@fontsource-variable/noto-sans-sc':
         specifier: 6.0.1
         version: 6.0.1
@@ -175,9 +178,6 @@ importers:
       '@milkdown/kit':
         specifier: 7.28.1
         version: 7.28.1(@codemirror/language@6.13.1)(@codemirror/state@6.7.6)(@codemirror/view@6.44.5)(@types/mdast@4.0.4)(micromark-util-types@2.0.3)(micromark@4.0.3)
-      '@milkdown/react':
-        specifier: 7.28.1
-        version: 7.28.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       '@tanstack/react-router':
         specifier: 1.172.1
         version: 1.172.1(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -282,6 +282,9 @@ packages:
 
   '@floating-ui/utils@0.2.13':
     resolution: {integrity: sha512-5dSoJ3TQsGLtUbvINWs/cpQv8VIzMF7s3axJYsYdhE7D8CFVwT60c3RTEuXZVCmwlIp36dqaeBQ5mvy4c0A2jg==}
+
+  '@fontsource-variable/inter@5.2.8':
+    resolution: {integrity: sha512-kOfP2D+ykbcX/P3IFnokOhVRNoTozo5/JxhAIVYLpea/UBmCQ/YWPBfWIDuBImXX/15KH+eKh4xpEUyS2sQQGQ==}
 
   '@fontsource-variable/noto-sans-sc@6.0.1':
     resolution: {integrity: sha512-r0MRzKz3oF4+Owc1/Pc5mI6H/gMBL/TW8qWmdqhiSPuXmS1F+t4lAz5VpuXD9y/F7BOvqAglnDIK8JY+KOrJlA==}
@@ -392,12 +395,6 @@ packages:
 
   '@milkdown/prose@7.28.1':
     resolution: {integrity: sha512-TfFhFI+8dS96ih7AOVS6H1ykidQbb3DPR+VrrbrFrEf2d0EJw1vSkI6uO6NoxvmmJ8JLgZElsVQge/Km2L9CYA==}
-
-  '@milkdown/react@7.28.1':
-    resolution: {integrity: sha512-yAl9aoRTQRyAZw7eLXOibKXu4GxI8XYuKiV03W5p0+Ct8TUfLhYiGiEH9DHSN7duj0hyz4hh0OtvJQx6uEPEEQ==}
-    peerDependencies:
-      react: '>=18'
-      react-dom: '>=18'
 
   '@milkdown/transformer@7.28.1':
     resolution: {integrity: sha512-8g0NJNHQEVzTcKa6cCSym4UEm3CfmYEef+V9Tzepde5K8uQmfwwpJkZA/UAjcaxY3oVId6VcP6d8XSBsmayKMA==}
@@ -1926,6 +1923,8 @@ snapshots:
 
   '@floating-ui/utils@0.2.13': {}
 
+  '@fontsource-variable/inter@5.2.8': {}
+
   '@fontsource-variable/noto-sans-sc@6.0.1': {}
 
   '@hono/node-server@2.2.0(hono@5.0.5)':
@@ -2259,14 +2258,6 @@ snapshots:
       prosemirror-tables: 1.8.5
       prosemirror-transform: 1.14.0
       prosemirror-view: 1.46.0
-
-  '@milkdown/react@7.28.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
-    dependencies:
-      '@milkdown/core': 7.28.1
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
-    transitivePeerDependencies:
-      - supports-color
 
   '@milkdown/transformer@7.28.1':
     dependencies:

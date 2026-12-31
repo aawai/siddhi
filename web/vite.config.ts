@@ -5,6 +5,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
     root: import.meta.dirname,
     plugins: [react(), tailwindcss()],
+    build: { license: { fileName: "licenses.txt" } },
     server: {
         host: "127.0.0.1",
         port: 5174,

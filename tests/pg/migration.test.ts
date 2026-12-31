@@ -93,10 +93,11 @@ test("legacy migration waits for a verified backup, a failed attempt leaves the 
             (await updated.pool.query("select from accounts")).rowCount,
             0,
         );
+        assert.deepEqual(await migrate(updated.pool), []);
         assert.equal(
-            (await updated.pool.query("select from __reylo_migrations"))
+            (await updated.pool.query("select from document_write_fences"))
                 .rowCount,
-            4,
+            0,
         );
     } finally {
         await updated.stop();

@@ -316,6 +316,20 @@ create table receipts (
     unique (workspace_id,actor_id,command,operation_id),
     foreign key (workspace_id,actor_id) references members
 );
+create table document_write_fences (
+    workspace_id uuid not null,
+    actor_id uuid not null,
+    command text not null check (command in ('document.create','document.save')),
+    operation_id uuid not null,
+    generation integer not null check (generation > 0),
+    target_id uuid,
+    digest text,
+    retry_token uuid,
+    primary key (workspace_id,actor_id,command,operation_id),
+    foreign key (workspace_id,actor_id) references members,
+    check (command <> 'document.save' or target_id is not null),
+    check ((digest is null) = (retry_token is null))
+);
 create table audit (
     id uuid primary key default uuidv7(),
     workspace_id uuid references workspaces,

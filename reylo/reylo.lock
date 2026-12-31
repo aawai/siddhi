@@ -1,6 +1,6 @@
 # On a conflict, keep main's and run reylo migrate dev
 version: 1
-schema: de03fa0a
+schema: 49ce1e05
 migrations:
   - name: 20261231123712_installation.sql
     checksum: 72e51cae
@@ -10,3 +10,5 @@ migrations:
     checksum: bb223a88
   - name: 20261231131200_enforce_body_and_cutover_2.sql
     checksum: b98ebfe5
+  - name: 20261231144407_document_write_fences.sql
+    checksum: da70218f

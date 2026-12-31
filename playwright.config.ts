@@ -13,6 +13,8 @@ const built = host + "33180";
 const dev = host + "33174";
 export default defineConfig({
     testDir: "tests/e2e",
+    // Each project shares one real installation and a single bootstrap owner.
+    workers: 2,
     forbidOnly: true,
     reporter: [["list"], ["./tests/e2e/required.ts"]],
     webServer: [
@@ -44,7 +46,7 @@ export default defineConfig({
         },
     ],
     projects: [
-        { name: "production", use: { baseURL: built } },
-        { name: "development", use: { baseURL: dev } },
+        { name: "production", workers: 1, use: { baseURL: built } },
+        { name: "development", workers: 1, use: { baseURL: dev } },
     ],
 });

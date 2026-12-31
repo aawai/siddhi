@@ -58,8 +58,18 @@ export function Dialog({
     const label = useId();
     useEffect(() => {
         const dialog = ref.current!;
+        const opener = document.activeElement;
         dialog.showModal();
-        return () => dialog.close();
+        dialog
+            .querySelector<HTMLElement>(
+                "input:not([type=checkbox]),textarea,select",
+            )
+            ?.focus();
+        return () => {
+            dialog.close();
+            if (opener instanceof HTMLElement && opener.isConnected)
+                opener.focus({ preventScroll: true });
+        };
     }, []);
     return (
         <dialog ref={ref} aria-labelledby={label} onCancel={onClose}>

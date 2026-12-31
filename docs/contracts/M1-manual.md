@@ -1,6 +1,6 @@
-# M1-02b · 人工交付契约 v1
+# M1-02b · 人工交付契约 v1.1
 
-对应 [项目计划 9.5](../plans/SIDDHI_PROJECT_PLAN.md)。首版人工协作；前置 [工具链探针](../probes/M1-02-reylo.md)。依据 [schema.sql](../../reylo/schema.sql) 与 [迁移顺序](../../reylo/reylo.lock)，运行库与测试走同一迁移。安装元数据为 20261231123712，以下新增对象为 20261231124958。20261231131159、20261231131200 强制文档类型存在，并区分隔离冻结和实际切换时刻。所有独立实体用 PG 的 uuidv7()；外部操作与编辑块采用客户端生成的随机 UUID，不按时间推断顺序。
+对应 [项目计划 9.5](../plans/SIDDHI_PROJECT_PLAN.md)。首版人工协作；前置 [工具链探针](../probes/M1-02-reylo.md)。依据 [schema.sql](../../reylo/schema.sql) 与 [迁移顺序](../../reylo/reylo.lock)，运行库与测试走同一迁移。安装元数据为 20261231123712，以下新增对象为 20261231124958。20261231131159、20261231131200 强制文档类型存在，并区分隔离冻结和实际切换时刻。20261231144407 增加 document_write_fences：与 receipts 相同的复合主键，外键指向空间成员；记录代次、目标、可选原请求摘要和重试许可，不回填已有回执，不保存正文。所有独立实体用 PG 的 uuidv7()；外部操作与编辑块采用客户端生成的随机 UUID，不按时间推断顺序。
 
 ## 持久化与事务所有者
 
@@ -89,3 +89,14 @@ JSON 格式。操作者由服务端会话确定，客户端不能覆盖身份、
 | 验证 / 待验、已通过或失败     | verify；执行者或验收人，候选、条件及修订                        | 追加 pass / fail，旧记录不覆盖。错误候选或修订拒绝。                                                         |
 | 验收 / 进行中                 | requestReview；负责人或执行人，当前候选和完整证据               | 固定本轮证据，进入待验收；缺必需通过、阻塞和依据失效均拒绝。                                                 |
 | 验收 / 待验收                 | return、accept；指定验收人，完整 baseline                       | 退回附理由并回进行中；通过则签署当前轮，认可并交付指定候选，不发布。换版、重复签署、错签拒绝。               |
+
+## Searcher 文档会话的移植边界
+
+依据 [Searcher 固定修订的编辑会话](https://github.com/aawai/searcher/blob/cd5f95efd3e5ff2d879d3cd89dcdb6feb4ce7d5a/web/src/features/documents/document-session.ts) 和 [丢响应反例](https://github.com/aawai/searcher/blob/cd5f95efd3e5ff2d879d3cd89dcdb6feb4ce7d5a/web/src/features/documents/document-session.test.ts#L2237-L2299)，按作者授权移植。编辑器沿用 Milkdown 命令、选区工具、大纲和文内查找；序列化与保存改接带稳定块 ID 的文档树。M1 始终显式保存，首次保存前显示目标和可见范围。输入法组字、只读历史和冲突待处理时不写入。跨重开草稿、编辑后防抖自动保存、附件与旧系统导入按 M2-01 验收。
+
+### 查单与防串号
+
+- GET /session 登录后返回 epoch（安装 ID 与恢复代次），未登录时为 null。已登录页面固定携带 `X-Expected-User-Id`、`X-Expected-Epoch`；服务端先按当前 Cookie 认证，再比对两个条件。不符返回 401 ACCOUNT_CHANGED / EPOCH_CHANGED，丢弃页面中的旧数据。旧客户端其他接口未带条件时仍只按当前会话授权，不能据此发起新查单。M1 只在 sessionStorage 按 epoch、用户、空间和项目（或直属空间）保存创建操作 ID；请求、基准、后续编辑和重试许可只在内存，恢复后不扫描别的命名空间。
+- 旧 GET 回执接口只证明成功；404 不证明未提交。新接口 `POST /workspaces/:id/receipts/:command/:operationId/check?target=…` 必须带两个预期条件。创建时 target 为项目 UUID 或 workspace，保存时为文档 UUID。请求体为原始冻结的 JSON 请求（用于服务器计算规范摘要，非保存命令），刷新后传 JSON null。服务端重验当前范围、目标和回执资源。拒绝不一致的范围、命令、操作编号；查单不写文档、版本、业务审计和待投递事件。
+- [响应](../../shared/reconciliation.ts)：取得同键事务锁后已提交则返回 `{"state":"committed","receipt":…}`，当前权限下另取最新修订；无后续编辑读取新版，有后续编辑则保留，远端又改变时并列比较。拿不到锁返回 `{"state":"processing"}`；不同恢复代次的旧隔离记录返回 `{"state":"unknown"}`。在途只可继续核对，等待超时、网络失败或 404 不能重发、不能自动新建，撤权后隐藏正文。
+- **确认未提交**必须在同键事务锁内重查回执并原子设置隔离记录。先查单则迟到的原写入不能提交；先写入则查单只能看到在途或提交结果。返回 `{"state":"absent","retryToken":"UUID"}` 后才允许手动携带 `X-Document-Retry` 重试同一编号、同一目标、同一冻结负载。再次核对未提交会换发许可并使旧许可失效；同键异内容 409 IDEMPOTENCY_CONFLICT，旧许可或迟到的未授权写入 409 WRITE_FENCED。原快照丢失时 retryToken 为 null，永久结束旧操作，明确提醒后只能重新编辑并显式保存为新操作。成功仍由 receipts 去重，旧提交正常可查。反例见 [文档测试](../../tests/integration/documents.test.ts)。

@@ -7,7 +7,7 @@
         "dev:api": "SIDDHI_ORIGIN=http://127.0.0.1:5174 node --import ./scripts/offline.ts --import reylo/register --watch src/main.ts --api-only",
         "dev:web": "vite --config web/vite.config.ts",
         "check": "node scripts/offline.ts && env -u REYLO_CONFIG -u REYLO_ANALYSIS_URL -u DATABASE_URL REYLO_OFFLINE=1 tsrs --noEmit --runExternalCode && tsrs --noEmit -p web --runExternalCode && oxlint src shared web/src web/vite.config.ts tests scripts playwright.config.ts && oxfmt --check .",
-        "test:unit": "node scripts/test.ts unit",
+        "test:unit": "node --import ./scripts/offline.ts --import reylo/register scripts/test.ts unit",
         "test:e2e": "node scripts/e2e.ts",
         "build": "vite build --config web/vite.config.ts",
         "start": "node --import ./scripts/offline.ts --import reylo/register src/main.ts",
@@ -18,10 +18,10 @@
         "admin": "node --import ./scripts/offline.ts --import reylo/register scripts/admin.ts"
     },
     "dependencies": {
+        "@fontsource-variable/inter": "5.2.8",
         "@fontsource-variable/noto-sans-sc": "6.0.1",
         "@hono/node-server": "2.2.0",
         "@milkdown/kit": "7.28.1",
-        "@milkdown/react": "7.28.1",
         "@tanstack/react-router": "1.172.1",
         "diff": "10.0.1",
         "hono": "5.0.5",

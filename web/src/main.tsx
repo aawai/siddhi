@@ -7,7 +7,13 @@ import {
     RouterProvider,
 } from "@tanstack/react-router";
 import { SessionGate, useLogin } from "./identity/session.tsx";
-import { NotFound, Overview, SpaceSettings } from "./identity/workspace.tsx";
+import { NotFound, SpaceSettings } from "./identity/workspace.tsx";
+import { Overview } from "./dashboard.tsx";
+import { ItemPage } from "./items/page.tsx";
+import { lazy, Suspense } from "react";
+import { z } from "zod";
+import { id } from "../../shared/identity.ts";
+import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/noto-sans-sc";
 import "./style.css";
 
@@ -85,10 +91,77 @@ function Settings() {
 const item = createRoute({
     getParentRoute: () => root,
     path: "/items/$id",
-    component: () => <NotFound title="事项详情" />,
+    validateSearch: z.object({ queue: z.literal("workspace").optional() }),
+    component: Item,
 });
+function Item() {
+    const { id } = item.useParams();
+    return <ItemPage key={id} id={id} />;
+}
+const DocumentPage = lazy(() => import("./documents/page.tsx"));
+const write = createRoute({
+    getParentRoute: () => root,
+    path: "/spaces/$spaceId/write",
+    validateSearch: z.object({ projectId: id.optional() }),
+    component: Write,
+});
+const documentRoute = createRoute({
+    getParentRoute: () => root,
+    path: "/documents/$id",
+    validateSearch: z.object({
+        revision: z.int().positive().optional(),
+        blockId: id.optional(),
+        fromItem: id.optional(),
+        queue: z.literal("workspace").optional(),
+        start: z.int().nonnegative().optional(),
+        end: z.int().positive().optional(),
+    }),
+    component: Document,
+});
+const reading = (
+    <main className="standalone" role="status">
+        正在打开文档…
+    </main>
+);
+function Write() {
+    const { spaceId } = write.useParams();
+    const { projectId } = write.useSearch();
+    return (
+        <Suspense fallback={reading}>
+            <DocumentPage
+                key={projectId ?? spaceId}
+                scope={{
+                    workspaceId: spaceId,
+                    projectId: projectId ?? null,
+                    private: false,
+                }}
+            />
+        </Suspense>
+    );
+}
+function Document() {
+    const { id } = documentRoute.useParams();
+    const search = documentRoute.useSearch();
+    return (
+        <Suspense fallback={reading}>
+            <DocumentPage
+                key={id + JSON.stringify(search)}
+                id={id}
+                search={search}
+            />
+        </Suspense>
+    );
+}
 const router = createRouter({
-    routeTree: root.addChildren([home, space, project, settings, item]),
+    routeTree: root.addChildren([
+        home,
+        space,
+        project,
+        settings,
+        item,
+        write,
+        documentRoute,
+    ]),
     defaultPreload: "intent",
 });
 declare module "@tanstack/react-router" {
