@@ -15,7 +15,7 @@
 
 ## HTTP /api/v1
 
-JSON 格式。操作者由服务端会话确定，客户端不能覆盖身份、任意设置状态或传入签署人。契约：[身份](../../shared/identity.ts)、[文档](../../shared/documents.ts)、[事项和验收](../../shared/items.ts)。GET /session 返回会话及可见空间；POST /setup、/login、/logout、/redeem、/teams 处理账号与空间；POST /workspaces/:id/projects、/workspaces/:id/invitations、/projects/:id/access、/workspaces/:id/disable 管理协作范围。GET /workspaces/:id/items 和 /workspaces/:id/documents 只列当前可见记录。POST /documents、/documents/:id、/items 和 /items/:id/commands 分别创建、保存文档、创建事项和追加事项命令；GET /documents/:id 和 /items/:id 读取详情。GET /workspaces/:id/receipts/:command/:operationId 重查原操作，权限与读原资源相同。
+JSON 格式。操作者由服务端会话确定，客户端不能覆盖身份、任意设置状态或传入签署人。契约：[身份](../../shared/identity.ts)、[文档](../../shared/documents.ts)、[事项和验收](../../shared/items.ts)。GET /session 返回会话及可见空间；POST /setup、/login、/logout、/redeem、/teams 处理账号与空间；POST /workspaces/:id/projects、/workspaces/:id/invitations、/projects/:id/access、/workspaces/:id/disable 管理协作范围。GET /projects/:id 仅返回获准访问的项目。会话顶层的 localOwner 仅表示当前登录人是否为本机所有者；跨空间停用只能由同时拥有团队的本机所有者执行。设置、登录、兑换、退出、成员授权和停用成功返回 `{ "ok": true }`，团队和项目创建返回 `{ "id": "UUID" }`。邀请响应仅一次携带 token、expiresAt；用链接片段传递邀请码，兑换时由新成员设置自己的口令。GET /workspaces/:id/items 和 /workspaces/:id/documents 只列当前可见记录。POST /documents、/documents/:id、/items 和 /items/:id/commands 分别创建、保存文档、创建事项和追加事项命令；GET /documents/:id 和 /items/:id 读取详情。GET /workspaces/:id/receipts/:command/:operationId 重查原操作，权限与读原资源相同。
 
 创建事项请求、回执：
 

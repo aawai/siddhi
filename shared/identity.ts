@@ -19,6 +19,13 @@ export const redeemInvite = credentials.extend({ token: inviteCode });
 export const createTeam = z.strictObject({ name });
 export const createProject = z.strictObject({ name, private: z.boolean() });
 export const invite = z.strictObject({ projectId: id.nullable() });
+export const created = z.strictObject({ id });
+export const success = z.strictObject({ ok: z.literal(true) });
+export const invitation = z.strictObject({
+    token: inviteCode,
+    expiresAt: z.iso.datetime(),
+});
+export const disable = z.strictObject({ userId: id });
 export const grant = z.strictObject({ userId: id, grant: z.boolean() });
 export const project = z.strictObject({
     id,
@@ -40,6 +47,7 @@ export const session = z.strictObject({
     initialized: z.boolean(),
     localSetup: z.boolean(),
     insecure: z.boolean(),
+    localOwner: z.boolean(),
     user: identity.nullable(),
     workspaces: z.array(workspace),
 });
