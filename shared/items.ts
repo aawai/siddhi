@@ -122,9 +122,15 @@ const decision = record.extend({
 });
 const discussion = question.extend({
     id,
+    sourceRevision: revision.nullable(),
     authorId: id,
     createdAt: z.string(),
-    answers: z.array(record),
+    answers: z.array(
+        record.extend({
+            sourceRevision: revision.nullable(),
+            itemRevision: revision.nullable(),
+        }),
+    ),
     decisions: z.array(decision),
 });
 export const agreementSnapshot = z.strictObject({
@@ -163,6 +169,7 @@ const candidate = record.extend({
     ]),
 });
 const evidence = record.extend({
+    itemRevision: revision.nullable(),
     candidateId: id,
     conditionId: id,
     conditionRevision: revision,

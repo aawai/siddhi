@@ -114,6 +114,48 @@ test("S01: quick text result requires an exact baseline, one confirmation and no
     );
     assert.equal((await db.pool.query("select from signatures")).rowCount, 1);
     assert.equal((await db.pool.query("select from projects")).rowCount, 0);
+    await a.write(path + "/commands", {
+        ...command("reopen"),
+        revision: final.revision,
+    });
+    item = await load();
+    const correction = "再次确认示例中的‘保存’";
+    await a.write(path + "/commands", command("submit", { body: correction }));
+    item = await load();
+    const {
+        roundId: reviewId,
+        agreementId: agreement,
+        candidateId: revisedId,
+        evidence: proofs,
+    } = item.rounds[1];
+    await a.write(
+        path + "/commands",
+        command("return", {
+            baseline: {
+                roundId: reviewId,
+                agreementId: agreement,
+                candidateId: revisedId,
+                evidence: proofs,
+            },
+            reason: "还需补上检查结果",
+        }),
+    );
+    item = await load();
+    await rejected(
+        await a.post(
+            path + "/commands",
+            command("submit", { body: correction }),
+        ),
+        422,
+        "INVALID_TRANSITION",
+    );
+    assert.deepEqual(await load(), item);
+    assert.equal(item.deliveredId, candidateId);
+    await a.write(
+        path + "/commands",
+        command("submit", { body: correction + "，已核对。" }),
+    );
+    assert.equal((await load()).candidates[2].parentId, revisedId);
     const expanded = await a.write("/items", {
         ...data,
         title: "重查第二处",

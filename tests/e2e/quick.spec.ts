@@ -45,7 +45,33 @@ test("S01: personal quick delivery and in-place expansion from the filtered work
         await expect(main.getByText("快速事项", { exact: true })).toBeVisible();
     }
 
-    await record(typo);
+    let creates = 0;
+    let holdCreate!: (route: Route) => void;
+    const pendingCreate = new Promise<Route>((resolve) => {
+        holdCreate = resolve;
+    });
+    await page.route("/api/v1/items", (route) => {
+        creates++;
+        if (creates === 1) return holdCreate(route);
+        return route.continue();
+    });
+    await create.press("Enter");
+    const input = dialog.getByLabel("事项标题");
+    await input.fill(typo);
+    await dialog.getByRole("button", { name: "创建事项" }).click();
+    const creation = await pendingCreate;
+    const created = await creation.fetch();
+    await expect(created).toBeOK();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "关闭" }).click({ force: true });
+    await expect(input).toHaveValue(typo);
+    await expect(dialog.locator('button[type="submit"]')).toBeDisabled();
+    await page.keyboard.press("Enter");
+    await creation.fulfill({ response: created });
+    await expect(main.getByRole("heading", { name: typo })).toBeVisible();
+    expect(creates).toBe(1);
+    await page.unroute("/api/v1/items");
     const original = new URL(page.url());
     const readPath = "/api/v1" + original.pathname;
     let hold!: (route: Route) => void;
@@ -56,7 +82,23 @@ test("S01: personal quick delivery and in-place expansion from the filtered work
     await main.getByRole("button", { name: "检查更新" }).click();
     const route = await pendingRead;
     const responseAtCreation = await route.fetch();
-    await main.getByLabel("处理结果", { exact: true }).fill(result);
+    const resultInput = main.getByLabel("处理结果", { exact: true });
+    await resultInput.fill(result);
+    await main
+        .getByRole("button", { name: "展开为标准事项", exact: true })
+        .click();
+    const keepResult = page.waitForEvent("dialog").then(async (warning) => {
+        const text = warning.message();
+        await warning.dismiss();
+        return text;
+    });
+    await main.getByRole("button", { name: "确认展开为标准事项" }).click();
+    expect(await keepResult).toContain("未提交");
+    await page.keyboard.press("Escape");
+    await expect(resultInput).toHaveValue(result);
+    await main.getByRole("button", { name: "开始处理" }).press("Enter");
+    await expect(main.getByText("进行中", { exact: true })).toBeVisible();
+    await expect(resultInput).toHaveValue(result);
     await main.getByRole("button", { name: "提交处理结果" }).press("Enter");
     const confirm = main.getByRole("button", { name: "确认结果 V1" });
     await expect(confirm).toBeVisible();
@@ -73,7 +115,7 @@ test("S01: personal quick delivery and in-place expansion from the filtered work
     await expect(confirm).toHaveCount(0);
     await expect(main.getByText(result, { exact: true })).toBeVisible();
     await history.press("Enter");
-    for (const action of ["创建事项", "提交结果", "验收通过"]) {
+    for (const action of ["创建事项", "开始处理", "提交结果", "验收通过"]) {
         await expect(
             main.getByText("甲 · " + action, { exact: true }),
         ).toBeVisible();
@@ -164,5 +206,48 @@ test("S01: personal quick delivery and in-place expansion from the filtered work
     await expect(pending).toBeFocused();
     await expect(completed).toHaveCount(0);
     await capture(page, info, "mobile-quick-workbench");
+    await report(info);
+});
+
+test("S01: correcting a delivery keeps the previous signature and the reasons for each return", async ({
+    page,
+    baseURL,
+}, info) => {
+    const report = await localTraffic(new URL(baseURL!).origin, page);
+    await ownerLogin(page);
+    const button = (name: string) =>
+        page.getByRole("button", { name, exact: true });
+    const submit = async (body: string) => {
+        await page.getByLabel("处理结果", { exact: true }).fill(body);
+        await button("提交处理结果").click();
+    };
+    await button("记一件事").click();
+    await page.getByLabel("事项标题").fill("核对文案和示例");
+    await button("创建事项").click();
+    await submit("已核对正文");
+    await button("确认结果 V1").click();
+    await button("重开纠错").click();
+    await submit("补充示例摘要");
+    await page.getByText("退回修改", { exact: true }).click();
+    await page.getByLabel("退回原因").fill("请同时列出核对位置");
+    await button("确认退回").click();
+    await submit("已对照第二段和文末示例");
+    await expect(button("确认结果 V3")).toBeVisible();
+    await page.reload();
+    await expect(
+        page.getByText("当前认可并交付：V1", { exact: true }),
+    ).toBeVisible();
+    await page.getByText("查看之前的结果", { exact: true }).click();
+    const original = page
+        .locator(".result")
+        .filter({ hasText: "V1 · 已核对正文" });
+    await expect(original.getByText(/^已签署并交付/)).toBeVisible();
+    const returned = page
+        .locator(".result")
+        .filter({ hasText: "V2 · 补充示例摘要" });
+    await expect(
+        returned.getByText(/^退回原因：请同时列出核对位置/),
+    ).toBeVisible();
+    await expect(button("确认结果 V3")).toBeVisible();
     await report(info);
 });

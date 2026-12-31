@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import type { AgreementSnapshot, ItemDetail } from "../../shared/items.ts";
 import type { Item } from "../items/store.ts";
 import { sha256 } from "../write.ts";
-import { beginReview, invalidateRound } from "./review.ts";
+import { beginReview, invalidateRound, requireRevision } from "./review.ts";
 
 export async function abandon(client: PoolClient, item: Item) {
     await invalidateRound(client, item);
@@ -38,6 +38,8 @@ export async function addCandidate(
     );
     item.candidateId = rows[0].id;
     item.status = "working";
+    // Quick submissions run the same check in beginReview in this transaction.
+    if (item.kind === "standard") await requireRevision(client, item);
 }
 export async function quickResult(
     client: PoolClient,
@@ -70,8 +72,8 @@ export async function quickResult(
     }
     await addCandidate(client, item, item.ownerId, body, []);
     await client.query(
-        `insert into evidence(workspace_id,item_id,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body)
-        select $1,$2,agreement_id,$4,id,revision,$5,'pass',$6 from conditions where agreement_id=$3`,
+        `insert into evidence(workspace_id,item_id,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body,item_revision)
+        select $1,$2,agreement_id,$4,id,revision,$5,'pass',$6,$7 from conditions where agreement_id=$3`,
         [
             item.workspaceId,
             item.id,
@@ -79,6 +81,7 @@ export async function quickResult(
             item.candidateId,
             item.ownerId,
             body,
+            item.revision + 1,
         ],
     );
     await beginReview(client, item);

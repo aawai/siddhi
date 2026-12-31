@@ -1,5 +1,10 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Link, useRouterState, useSearch } from "@tanstack/react-router";
+import {
+    Link,
+    useBlocker,
+    useRouterState,
+    useSearch,
+} from "@tanstack/react-router";
 import { ArrowUpRight, History, RotateCw } from "lucide-react";
 import {
     itemDetail,
@@ -22,7 +27,8 @@ import { useOperation } from "../operations.ts";
 import { Dialog, Form, Notice } from "../ui.tsx";
 import { Status } from "./status.tsx";
 import { Clarification } from "./clarification.tsx";
-import { AgreementEditor } from "./agreement.tsx";
+import { AgreementEditor, agreementSummary } from "./agreement.tsx";
+import { candidateSummary } from "../delivery/version.tsx";
 import { Delivery } from "../delivery/panel.tsx";
 import { Compare } from "../compare.tsx";
 import type { StandardProps } from "./standard.ts";
@@ -117,6 +123,7 @@ function SourceLinks({ item, userId, send }: StandardProps) {
                 <div className="review-source row wrap">
                     {locatedSource && (
                         <Form
+                            replacesForms
                             submit={
                                 "确认新位置 · 修订 " + locatedSource.revision
                             }
@@ -168,7 +175,15 @@ type Intent<T = ItemCommand> = T extends ItemCommand
     ? Omit<T, "revision" | "operationId">
     : never;
 export type Send = (intent: Intent) => Promise<void>;
-function Controls({ item, send }: { item: ItemDetail; send: Send }) {
+function Controls({
+    item,
+    send,
+    owner,
+}: {
+    item: ItemDetail;
+    send: Send;
+    owner: boolean;
+}) {
     const [confirm, setConfirm] = useState<"cancel" | "expand">();
     const { status } = item;
     return (
@@ -179,24 +194,24 @@ function Controls({ item, send }: { item: ItemDetail; send: Send }) {
                     onSubmit={() => send({ type: "start" })}
                 />
             )}
-            {canCommand(status, "expand") && item.kind === "quick" && (
+            {owner && canCommand(status, "expand") && item.kind === "quick" && (
                 <button type="button" onClick={() => setConfirm("expand")}>
                     展开为标准事项
                 </button>
             )}
-            {canCommand(status, "reopen") && (
+            {owner && canCommand(status, "reopen") && (
                 <Form
                     submit="重开纠错"
                     onSubmit={() => send({ type: "reopen" })}
                 />
             )}
-            {canCommand(status, "restore") && (
+            {owner && canCommand(status, "restore") && (
                 <Form
                     submit="恢复处理"
                     onSubmit={() => send({ type: "restore" })}
                 />
             )}
-            {canCommand(status, "cancel") && (
+            {owner && canCommand(status, "cancel") && (
                 <button
                     type="button"
                     className="quiet"
@@ -211,6 +226,7 @@ function Controls({ item, send }: { item: ItemDetail; send: Send }) {
                     onClose={() => setConfirm(undefined)}
                 >
                     <Form
+                        replacesForms
                         submit={"确认" + actions[confirm]}
                         danger={confirm === "cancel"}
                         onSubmit={async () => {
@@ -242,6 +258,28 @@ function QuickDelivery({
         (r) => r.roundId === item.roundId && r.status === "pending",
     );
     const latest = item.candidates.at(-1);
+    const delivered = item.candidates.find((v) => v.id === item.deliveredId);
+    const signed = new Map<
+        string,
+        ItemDetail["rounds"][number]["signatures"][number]
+    >();
+    for (const round of item.rounds) {
+        const signature = round.signatures[0];
+        if (signature) signed.set(round.candidateId, signature);
+    }
+    function signatureOf(id: string) {
+        const signature = signed.get(id);
+        return (
+            signature && (
+                <p className="meta prose-text">
+                    {signature.verdict === "returned"
+                        ? "退回原因：" + signature.reason
+                        : "已签署并交付"}{" "}
+                    · {when(signature.createdAt)}
+                </p>
+            )
+        );
+    }
     const baseline = active && {
         roundId: active.roundId,
         agreementId: active.agreementId,
@@ -260,20 +298,18 @@ function QuickDelivery({
                     <div className="meta">
                         验收条件：{item.agreements.at(-1)?.conditions[0].body}
                     </div>
-                    {item.rounds
-                        .filter((r) => r.candidateId === latest.id)
-                        .flatMap((r) =>
-                            r.signatures.map((s) => (
-                                <div className="meta" key={r.roundId}>
-                                    {s.reason
-                                        ? "退回原因：" + s.reason
-                                        : "已签署并交付 · " + when(s.createdAt)}
-                                </div>
-                            )),
+                    {signatureOf(latest.id)}
+                    {delivered &&
+                        (item.status !== "done" ||
+                            delivered.id !== latest.id) && (
+                            <strong>
+                                当前认可并交付：V{delivered.version}
+                            </strong>
                         )}
                     {owner && baseline && (
                         <div className="row wrap">
                             <Form
+                                replacesForms
                                 submit={"确认结果 V" + latest.version}
                                 onSubmit={() =>
                                     send({ type: "accept", baseline })
@@ -328,25 +364,84 @@ function QuickDelivery({
                 <details>
                     <summary>查看之前的结果</summary>
                     {item.candidates.slice(0, -1).map((v) => (
-                        <p key={v.id} className="prose-text">
-                            V{v.version} · {v.body}
-                        </p>
+                        <div key={v.id} className="result">
+                            <p className="prose-text">
+                                V{v.version} · {v.body}
+                            </p>
+                            {signatureOf(v.id)}
+                        </div>
                     ))}
                 </details>
             )}
         </section>
     );
 }
-function summary(item: ItemDetail) {
+function sourceChanged(before: ItemDetail, after: ItemDetail) {
+    return (
+        before.sourceStatus !== after.sourceStatus ||
+        before.source?.revision !== after.source?.revision ||
+        before.locatedSource?.revision !== after.locatedSource?.revision
+    );
+}
+
+function summary(item: ItemDetail, person: StandardProps["person"]) {
+    const { source, sourceStatus, locatedSource, assigneeId } = item;
+    const last = item.history.at(-1);
     return [
-        item.source?.quote,
-        ...item.questions.map(
-            (q) => q.decisions.at(-1)?.body ?? q.answers.at(-1)?.body ?? q.body,
+        last &&
+            `最近操作：${person(last.actorId)} · ${actions[last.command.slice(5) as keyof typeof actions]}`,
+        assigneeId && `已指派：${person(assigneeId)}`,
+        source && `原文修订 ${source.revision}：${source.quote}`,
+        sourceStatus === "current"
+            ? "原文仍为当前修订"
+            : locations[sourceStatus],
+        locatedSource &&
+            sourceStatus !== "current" &&
+            `最新定位 · 修订 ${locatedSource.revision}：${locatedSource.quote}`,
+        ...item.questions.flatMap((q, i) => {
+            const answer = q.answers.at(-1);
+            const decision = q.decisions.at(-1);
+            return [
+                `问题 ${i + 1} · ${q.blocking ? "需正式决定" : "不阻塞送验"}：${q.body}`,
+                ...(answer?.itemRevision === null && q.answers.length > 1
+                    ? q.answers.map((a) => `升级前答复（先后不明）：${a.body}`)
+                    : [answer && `答复 ${q.answers.length}：${answer.body}`]),
+                decision && `决定 ${q.decisions.length}：${decision.body}`,
+            ];
+        }),
+        ...item.agreements.flatMap((agreement) =>
+            agreement.status === "superseded"
+                ? []
+                : agreementSummary(agreement, person),
         ),
-        item.candidates.at(-1)?.body ?? item.title,
+        ...candidateSummary(item, person),
     ]
         .filter(Boolean)
         .join("\n");
+}
+
+// Inspect mounted forms only. A submission can discard edits in a sibling
+// (e.g. expanding a quick item while its result is still being written).
+function hasDraft(root: HTMLElement | null, submitted?: HTMLFormElement) {
+    if (!root) return false;
+    const changed = root.querySelector<HTMLButtonElement>(
+        '[data-conditions-changed="true"]',
+    );
+    if (changed && changed.form !== submitted) return true;
+    for (const field of root.querySelectorAll<
+        HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+    >("input,textarea,select")) {
+        if (field.form === submitted) continue;
+        if (field instanceof HTMLSelectElement) {
+            if (!field.selectedOptions[0]?.defaultSelected) return true;
+        } else if (
+            field instanceof HTMLInputElement &&
+            field.type === "checkbox"
+        ) {
+            if (field.checked !== field.defaultChecked) return true;
+        } else if (field.value !== field.defaultValue) return true;
+    }
+    return false;
 }
 function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
     const { api, session } = useLogin();
@@ -355,7 +450,17 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
     const [resetKey, reset] = useState(0);
     const [revoked, setRevoked] = useState(false);
     const [refreshError, setRefreshError] = useState("");
+    const [writing, setWriting] = useState(false);
     const check = useRef(0);
+    const forms = useRef<HTMLDivElement>(null);
+    useBlocker({
+        disabled: revoked,
+        shouldBlockFn: ({ current, next }) =>
+            current.pathname !== next.pathname &&
+            hasDraft(forms.current) &&
+            !window.confirm("事项中有未提交的内容，确定放弃并离开？"),
+        enableBeforeUnload: () => hasDraft(forms.current),
+    });
     const post = useOperation(item.workspaceId);
     const owner = session.user.id === item.ownerId;
     const path = "/items/" + item.id;
@@ -375,15 +480,24 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
             const next = await load();
             if (request !== check.current) return;
             setRefreshError("");
-            if (next.revision !== item.revision) setConflict(next);
-            else setItem(next);
+            if (next.revision !== item.revision || sourceChanged(item, next))
+                setConflict(next);
         } catch (e) {
             if (request === check.current) setRefreshError(message(e));
         }
     }
     const send: Send = async (intent) => {
+        setWriting(true);
         try {
-            await post(path + "/commands", "item." + intent.type, {
+            await apply(intent);
+        } finally {
+            setWriting(false);
+        }
+    };
+    const apply: Send = async (intent) => {
+        let receipt;
+        try {
+            receipt = await post(path + "/commands", "item." + intent.type, {
                 ...intent,
                 revision: item.revision,
             });
@@ -393,11 +507,20 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                 check.current++;
                 setConflict(latest);
             }
+            if (e instanceof ApiError && e.status === 422 && item.source)
+                await checkUpdates();
             if (e instanceof ApiError && e.status === 404) await load();
             throw e;
         }
         const updated = await load();
         check.current++;
+        if (
+            updated.revision !== receipt.revision ||
+            (intent.type !== "reselect" && sourceChanged(item, updated))
+        ) {
+            setConflict(updated);
+            return;
+        }
         setItem((current) =>
             current.revision > updated.revision ? current : updated,
         );
@@ -441,12 +564,20 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                 <div className="conflict stack" role="alert">
                     <h2>验收或操作依据已有变化</h2>
                     <p>
-                        当前页为修订 {item.revision}，最新为修订{" "}
-                        {conflict.revision}。切换将放弃本页未提交的内容。
+                        {item.revision === conflict.revision
+                            ? "事项修订未变，请核对原文与定位状态。"
+                            : `当前页为修订 ${item.revision}，最新为修订 ${conflict.revision}。`}
+                        切换将放弃本页未提交的内容。
                     </p>
                     <Compare
-                        before={{ label: "本页依据", text: summary(item) }}
-                        after={{ label: "最新依据", text: summary(conflict) }}
+                        before={{
+                            label: "本页依据",
+                            text: summary(item, person),
+                        }}
+                        after={{
+                            label: "最新依据",
+                            text: summary(conflict, person),
+                        }}
                     />
                     <button
                         type="button"
@@ -461,7 +592,25 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                     </button>
                 </div>
             )}
-            <div key={resetKey}>
+            <div
+                key={resetKey}
+                ref={forms}
+                inert={writing}
+                onSubmitCapture={(event) => {
+                    const form = event.target;
+                    if (
+                        form instanceof HTMLFormElement &&
+                        form.dataset.replacesForms &&
+                        hasDraft(forms.current, form) &&
+                        !window.confirm(
+                            "此操作可能会放弃其他表单中未提交的内容，确定继续？",
+                        )
+                    ) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }
+                }}
+            >
                 {standard ? (
                     <div className="review-columns">
                         <section
@@ -480,15 +629,14 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                         </section>
                     </div>
                 ) : (
-                    <QuickDelivery
-                        key={item.revision}
-                        item={item}
-                        send={send}
-                        owner={owner}
-                    />
+                    <QuickDelivery item={item} send={send} owner={owner} />
                 )}
-                {owner && (
+                {(owner ||
+                    (standard &&
+                        item.assigneeId === session.user.id &&
+                        canCommand(item.status, "start"))) && (
                     <Controls
+                        owner={owner}
                         key={item.status + item.kind}
                         item={item}
                         send={send}

@@ -101,20 +101,22 @@ export async function detail(client: PoolClient, userId: string, id: string) {
 }
 export async function addQuestion(
     client: PoolClient,
-    workspaceId: string,
-    itemId: string,
+    item: Pick<Item, "id" | "workspaceId" | "anchorId">,
     authorId: string,
     question: NonNullable<CreateItem["question"]>,
+    revision: number,
 ) {
     await client.query(
-        `insert into questions(workspace_id,item_id,author_id,respondent_id,body,blocking) values ($1,$2,$3,$4,$5,$6)`,
+        `insert into questions(workspace_id,item_id,author_id,respondent_id,body,blocking,anchor_id,item_revision) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
         [
-            workspaceId,
-            itemId,
+            item.workspaceId,
+            item.id,
             authorId,
             question.respondentId,
             question.body,
             question.blocking,
+            item.anchorId,
+            revision,
         ],
     );
 }
@@ -177,10 +179,10 @@ export async function create(
             if (question)
                 await addQuestion(
                     client,
-                    workspaceId,
-                    item.id,
+                    { workspaceId, id: item.id, anchorId: anchor },
                     actorId,
                     question,
+                    item.revision,
                 );
             return item;
         },

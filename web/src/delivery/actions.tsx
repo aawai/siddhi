@@ -20,6 +20,7 @@ export function SubmitCandidate({
     const { decisionIds } = agreement.snapshot;
     return (
         <Form
+            replacesForms
             submit={`提交候选 V${version}`}
             onSubmit={(data) =>
                 send({
@@ -124,40 +125,39 @@ export function Sign({
     const { roundId, candidateId, agreementId, evidence } = round;
     const baseline = { roundId, candidateId, agreementId, evidence };
     return (
-        <div className="row wrap">
-            <Form
-                submit={`验收通过 V${version}`}
-                onSubmit={() => send({ type: "accept", baseline })}
-            />
-            <button type="button" onClick={() => setReturning(true)}>
-                退回修改
-            </button>
-            {returning && (
-                <Dialog
-                    title={`退回 V${version} 修改`}
-                    onClose={() => setReturning(false)}
+        <div className="stack">
+            <div className="row wrap">
+                <Form
+                    replacesForms
+                    submit={`验收通过 V${version}`}
+                    onSubmit={() => send({ type: "accept", baseline })}
+                />
+                <button
+                    type="button"
+                    aria-expanded={returning}
+                    onClick={() => setReturning(!returning)}
                 >
-                    <Form
-                        submit={`确认退回 V${version}`}
-                        onSubmit={(data) =>
-                            send({
-                                type: "return",
-                                baseline,
-                                reason: String(data.get("reason")),
-                            })
-                        }
-                    >
-                        <label>
-                            退回理由
-                            <textarea
-                                name="reason"
-                                required
-                                maxLength={100000}
-                            />
-                        </label>
-                    </Form>
-                </Dialog>
-            )}
+                    {returning ? "收起退回理由" : "退回修改"}
+                </button>
+            </div>
+            <div hidden={!returning}>
+                <Form
+                    replacesForms
+                    submit={`确认退回 V${version}`}
+                    onSubmit={(data) =>
+                        send({
+                            type: "return",
+                            baseline,
+                            reason: String(data.get("reason")),
+                        })
+                    }
+                >
+                    <label>
+                        退回理由
+                        <textarea name="reason" required maxLength={100000} />
+                    </label>
+                </Form>
+            </div>
         </div>
     );
 }
@@ -186,6 +186,7 @@ export function Abandon({
                 >
                     <Form
                         danger
+                        replacesForms
                         submit={`确认放弃 V${candidate.version}`}
                         onSubmit={() =>
                             send({ type: "abandon", candidateId: candidate.id })

@@ -50,6 +50,15 @@ test("S02: AC2 absent or failed is not a return; a signed round admits only its 
         403,
         "FORBIDDEN",
     );
+    await rejected(
+        await flow.post(a, {
+            type: "return",
+            baseline: { ...old, evidence: old.evidence.slice(1) },
+            reason,
+        }),
+        409,
+        "SIGNATURE_STALE",
+    );
     const returned = await flow.send(a, {
         type: "return",
         baseline: old,
@@ -62,6 +71,12 @@ test("S02: AC2 absent or failed is not a return; a signed round admits only its 
         422,
         "INVALID_TRANSITION",
     );
+    await rejected(
+        await flow.post(b, flow.candidate(firstDraft)),
+        422,
+        "INVALID_TRANSITION",
+    );
+    assert.deepEqual(await flow.read(), returned);
     const next = await flow.send(b, flow.candidate(secondDraft));
     assert.equal(next.candidates[1].parentId, first.candidateId);
     await rejected(

@@ -1,5 +1,9 @@
 // Adapted from Searcher web/src/features/documents/document-find.ts @ cd5f95efd3e5ff2d879d3cd89dcdb6feb4ce7d5a.
-import { Fragment, type Node as ProseNode } from "@milkdown/kit/prose/model";
+import {
+    Fragment,
+    type Mark,
+    type Node as ProseNode,
+} from "@milkdown/kit/prose/model";
 
 interface FindRange {
     from: number;
@@ -13,7 +17,11 @@ export interface DocumentHit extends FindRange {
 
 export type ReplaceScope = "current" | "selection" | "all";
 
-export function findDocumentText(doc: ProseNode, query: string) {
+export function findDocumentText(
+    doc: ProseNode,
+    query: string,
+    range?: FindRange,
+) {
     const hits: DocumentHit[] = [];
     if (!query) return hits;
     const literal = new RegExp(
@@ -21,6 +29,15 @@ export function findDocumentText(doc: ProseNode, query: string) {
         "giu",
     );
     function scan(text: string, start: number, protectedText: boolean) {
+        // Match inside the selection, not over the full run: an earlier
+        // overlapping match outside the selection must not consume its prefix.
+        if (range) {
+            const lo = Math.max(0, range.from - start);
+            const hi = Math.min(text.length, range.to - start);
+            if (hi <= lo) return;
+            text = text.slice(lo, hi);
+            start += lo;
+        }
         for (let m; (m = literal.exec(text));) {
             const from = start + m.index;
             hits.push({
@@ -32,6 +49,8 @@ export function findDocumentText(doc: ProseNode, query: string) {
         }
     }
     doc.descendants((block, pos) => {
+        if (range && (pos >= range.to || pos + block.nodeSize <= range.from))
+            return false;
         if (!block.isTextblock) return;
         // Join adjacent styles for literal search. Never splice across an atom,
         // link boundary, code span, or block when replacing.
@@ -39,9 +58,21 @@ export function findDocumentText(doc: ProseNode, query: string) {
         let start = 0;
         const boundaries: number[] = [];
         const protectedRuns: FindRange[] = [];
-        let previousLink: string | undefined;
+        let link: Mark | undefined;
+        let linkStart = 0;
+        let protectedStart = 0;
+        let bare = false;
+        function closeLink(to: number) {
+            if (link && bare && link.attrs.href.length === to - linkStart) {
+                // The whole URL supersedes any code spans inside it. Keep the
+                // intervals ordered for the linear intersection scan.
+                protectedRuns.length = protectedStart;
+                protectedRuns.push({ from: linkStart, to });
+            }
+        }
         function flush() {
             if (!text) return;
+            closeLink(start + text.length);
             const first = hits.length;
             scan(
                 text,
@@ -72,16 +103,24 @@ export function findDocumentText(doc: ProseNode, query: string) {
                 flush();
                 return;
             }
-            const link = node.marks.find((m) => m.type.name === "link")?.attrs
-                .href as string | undefined;
+            const mark = node.marks.find((m) => m.type.name === "link");
             if (!text) start = from;
-            else if (link !== previousLink) boundaries.push(from);
-            previousLink = link;
+            if (!text || (mark !== link && !(link && mark?.eq(link)))) {
+                if (text) {
+                    closeLink(from);
+                    boundaries.push(from);
+                }
+                link = mark;
+                linkStart = from;
+                protectedStart = protectedRuns.length;
+                bare = true;
+            }
+            if (link && bare)
+                bare = link.attrs.href.startsWith(node.text, from - linkStart);
             if (
                 node.marks.some(
                     (m) => m.type.spec.code || m.type.name === "inlineCode",
-                ) ||
-                link === node.text
+                )
             ) {
                 protectedRuns.push({ from, to: from + node.nodeSize });
             }

@@ -104,8 +104,10 @@ identityRoutes.post("/redeem", async (c) => {
     );
 });
 identityRoutes.post("/logout", async (c) => {
-    await authorized(c, (client, actor) =>
-        accounts.logout(client, actor, sessionHash(c)!),
+    await authorized(
+        c,
+        (client, actor) => accounts.logout(client, actor, sessionHash(c)!),
+        "logout",
     );
     deleteCookie(c, sessionCookie(c), cookieOptions(c));
     return c.json({ ok: true });

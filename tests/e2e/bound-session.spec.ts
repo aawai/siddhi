@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import {
     blankWriter,
     documents,
@@ -129,6 +129,161 @@ test("a pending private create belongs to one user and workspace; an old editor 
         await owner.close();
     }
 });
+
+async function selectLine(page: Page) {
+    await editor(page).click();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("Shift+End");
+}
+
+for (const mode of [
+    "asking",
+    "reselecting",
+    "losing the committed question response",
+]) {
+    const reselect = mode === "reselecting";
+    const lost = mode === "losing the committed question response";
+    test(`revoking access while ${mode} removes the document and selection dialog`, async ({
+        page,
+        browser,
+    }) => {
+        const owner = await browser.newPage();
+        const handle = reselect
+            ? "重选撰稿人"
+            : lost
+              ? "查单撰稿人"
+              : "选区撰稿人";
+        const text = "项目内部选区资料";
+        const title = "项目内部文档";
+        try {
+            await ownerLogin(owner);
+            const project = await createTeam(
+                owner,
+                handle + "团队",
+                handle + "项目",
+            );
+            await inviteMember(owner, page, handle);
+            await page.goto(project);
+            await page.getByRole("link", { name: "写文档" }).click();
+            await page.getByLabel("文档标题").fill(title);
+            await editor(page).fill(text);
+            await save(page).click();
+            await expect(
+                page.getByText("修订 1 · 已保存", { exact: true }),
+            ).toBeVisible();
+            await expect(page).toHaveURL(/\/documents\/[^/]+$/);
+            const path = "/api/v1" + new URL(page.url()).pathname;
+            await selectLine(page);
+            await page.getByRole("button", { name: "选区提问" }).click();
+            const dialog = page.getByRole("dialog");
+            await dialog.getByLabel("指定答复人").selectOption({ label: "甲" });
+            const submit = dialog.getByRole("button", {
+                name: reselect ? "确认新选区" : "创建并提问",
+            });
+            if (reselect) {
+                await dialog
+                    .getByRole("button", { name: "创建并提问" })
+                    .click();
+                await page
+                    .getByRole("link", { name: /查看原文 · 修订 1/ })
+                    .click();
+                await page.getByRole("link", { name: "打开最新正文" }).click();
+                await editor(page).fill(text + "更新");
+                await save(page).click();
+                await expect(
+                    page.getByText("修订 2 · 已保存", { exact: true }),
+                ).toBeVisible();
+                await page.getByRole("link", { name: "返回事项" }).click();
+                await page
+                    .getByRole("link", { name: "在最新正文重选" })
+                    .click();
+                await selectLine(page);
+                await page
+                    .getByRole("button", { name: "更新事项原文" })
+                    .click();
+            } else if (!lost) {
+                await owner.goto(page.url());
+                await selectLine(owner);
+                await owner.getByRole("button", { name: "选区提问" }).click();
+                const question = owner.getByRole("dialog");
+                await question
+                    .getByLabel("指定答复人")
+                    .selectOption({ label: handle });
+                await question.getByLabel("事项标题").fill("保留问题草稿");
+            }
+            await expect(dialog.locator("blockquote")).toContainText(text);
+            const identity = session.parse(
+                await (await page.request.get("/api/v1/session")).json(),
+            );
+            let pending: Route | undefined;
+            if (lost) {
+                let hold!: (route: Route) => void;
+                const sent = new Promise<Route>((resolve) => {
+                    hold = resolve;
+                });
+                await page.route("/api/v1/items", hold, { times: 1 });
+                await submit.click();
+                pending = await sent;
+                const response = await pending.fetch();
+                await expect(response).toBeOK();
+            }
+            const revoked = await owner.request.post(
+                "/api/v1" + new URL(project).pathname + "/access",
+                {
+                    headers: { Origin: new URL(project).origin },
+                    data: { userId: identity.user!.id, grant: false },
+                },
+            );
+            await expect(revoked).toBeOK();
+            const checked = page.waitForResponse(path);
+            if (pending) {
+                const { operationId } = pending.request().postDataJSON();
+                const receipt = page.waitForResponse(
+                    (r) =>
+                        r
+                            .url()
+                            .endsWith("/receipts/item.create/" + operationId) &&
+                        r.request().method() === "GET",
+                );
+                await pending.abort();
+                expect((await receipt).status()).toBe(404);
+            } else await submit.click();
+            expect((await checked).status()).toBe(404);
+            await expect(
+                page.getByRole("heading", { name: "文档不可用" }),
+            ).toBeVisible();
+            await expect(dialog).toHaveCount(0);
+            await expect(editor(page)).toHaveCount(0);
+            await expect(page.getByLabel("文档标题")).toHaveCount(0);
+            await expect(page.getByText(text)).toHaveCount(0);
+            if (!reselect && !lost) {
+                const question = owner.getByRole("dialog");
+                const readable = owner.waitForResponse(path);
+                await question
+                    .getByRole("button", { name: "创建并提问" })
+                    .click();
+                expect((await readable).status()).toBe(200);
+                await expect(question.getByRole("alert")).toBeVisible();
+                await expect(question.getByLabel("事项标题")).toHaveValue(
+                    "保留问题草稿",
+                );
+                await expect(editor(owner)).toHaveText(text);
+                await expect(question.getByLabel("指定答复人")).toHaveValue("");
+                await question
+                    .getByLabel("指定答复人")
+                    .selectOption({ label: "甲" });
+                await question
+                    .getByRole("button", { name: "创建并提问" })
+                    .click();
+                await expect(
+                    owner.getByRole("heading", { name: "保留问题草稿" }),
+                ).toBeVisible();
+            }
+        } finally {
+            await owner.close();
+        }
+    });
+}
 
 test("a revoked project check conceals the draft and grant restoration only reconciles the original create", async ({
     page,

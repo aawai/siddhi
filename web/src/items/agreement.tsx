@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { canCommand } from "../../../shared/transitions.ts";
 import { when } from "../resource.tsx";
 import { Form } from "../ui.tsx";
+import { MemberSelect } from "../member-select.tsx";
 import { basisMatches, sourceCurrent, type StandardProps } from "./standard.ts";
 
 type Agreement = StandardProps["item"]["agreements"][number];
@@ -18,6 +19,24 @@ const statuses = {
     superseded: "已替代",
 };
 
+export function agreementSummary(
+    agreement: Agreement,
+    person: StandardProps["person"],
+) {
+    const { snapshot, version, status, conditions, acceptorId } = agreement;
+    return [
+        `约定 A${version} · ${statuses[status]} · 执行人 ${person(snapshot.assigneeId)} · 验收人 ${person(acceptorId)}`,
+        snapshot.sourceRevision && `依据原文修订 ${snapshot.sourceRevision}`,
+        ...fields.map(
+            (field) =>
+                snapshot[field] && `${labels[field]}：${snapshot[field]}`,
+        ),
+        ...conditions.map(
+            (c, i) =>
+                `AC${i + 1} · 修订 ${c.revision} · ${c.required ? "必需" : "可选"}：${c.body}`,
+        ),
+    ];
+}
 function changes(before: Agreement, after: Agreement) {
     const left = before.snapshot;
     const right = after.snapshot;
@@ -58,6 +77,7 @@ function Snapshot({
     before?: Agreement;
 }) {
     const { snapshot: s } = agreement;
+    const decisionIds = new Set(s.decisionIds);
     const oldSource =
         !sourceCurrent(item) ||
         s.sourceRevision !== (item.source?.revision ?? null);
@@ -123,7 +143,7 @@ function Snapshot({
                 <p>交付终点：候选稿</p>
                 {item.questions.map((q, i) => {
                     const index = q.decisions.findIndex((d) =>
-                        s.decisionIds.includes(d.id),
+                        decisionIds.has(d.id),
                     );
                     if (index < 0) return null;
                     return (
@@ -164,6 +184,7 @@ function Draft({
     return (
         <Form
             className="stack action-form"
+            replacesForms
             submit="保存草案"
             onSubmit={(data) =>
                 send({
@@ -192,22 +213,12 @@ function Draft({
                     return (
                         <label key={role}>
                             {role}
-                            <select
+                            <MemberSelect
                                 name={role}
-                                required
-                                defaultValue={
-                                    members.some((m) => m.id === id) ? id : ""
-                                }
-                            >
-                                <option disabled value="">
-                                    请选择成员
-                                </option>
-                                {members.map((m) => (
-                                    <option key={m.id} value={m.id}>
-                                        {m.handle}
-                                    </option>
-                                ))}
-                            </select>
+                                members={members}
+                                initialId={id}
+                                placeholder="请选择成员"
+                            />
                         </label>
                     );
                 })}
@@ -264,6 +275,10 @@ function Draft({
             ))}
             <button
                 type="button"
+                data-conditions-changed={
+                    rows.length !== (base?.conditions.length ?? 1) ||
+                    rows.some((row, i) => row.key !== i)
+                }
                 disabled={rows.length >= 100}
                 onClick={() => setRows([...rows, { key: next.current++ }])}
             >

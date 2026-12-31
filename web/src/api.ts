@@ -1,10 +1,10 @@
 import type { ZodType } from "zod";
-import { apiError } from "../../shared/http.ts";
+import { apiError, maxRequestBytes, tooLarge } from "../../shared/http.ts";
 
 export class ApiError extends Error {
     readonly code: string;
     readonly details: Record<string, unknown>;
-    readonly requestId: string;
+    readonly requestId?: string;
     readonly status: number;
     constructor(
         status: number,
@@ -12,7 +12,7 @@ export class ApiError extends Error {
             code: string;
             message: string;
             details: Record<string, unknown>;
-            requestId: string;
+            requestId?: string;
         },
     ) {
         super(info.message);
@@ -85,6 +85,21 @@ export function createApiClient(expected?: {
             );
         },
         post(path, data, schema, extra) {
+            const body = JSON.stringify(data);
+            // UTF-8 uses at most three bytes per UTF-16 unit. Only measure
+            // the boundary cases. A rejected body must never enter polling.
+            if (
+                body.length > maxRequestBytes ||
+                (body.length > maxRequestBytes / 3 &&
+                    new Blob([body]).size > maxRequestBytes)
+            )
+                return Promise.reject(
+                    new ApiError(413, {
+                        code: "TOO_LARGE",
+                        message: tooLarge,
+                        details: {},
+                    }),
+                );
             const values = headers(extra);
             values.set("Content-Type", "application/json");
             return request(
@@ -93,7 +108,7 @@ export function createApiClient(expected?: {
                 {
                     method: "POST",
                     headers: values,
-                    body: JSON.stringify(data),
+                    body,
                 },
                 onExpired,
             );

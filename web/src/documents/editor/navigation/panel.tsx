@@ -26,8 +26,12 @@ function Find({
     const [scope, setScope] = useState<ReplaceScope>("current");
     const [index, setIndex] = useState(0);
     const [preview, setPreview] = useState<ReplacePreview | string>();
-    const { doc } = view.state;
-    const hits = useMemo(() => findDocumentText(doc, query), [doc, query]);
+    const { doc, selection } = view.state;
+    const range = scope === "selection" ? selection : undefined;
+    const hits = useMemo(
+        () => findDocumentText(doc, query, range),
+        [doc, query, range],
+    );
     const hit = hits[index];
     const locked = hits.reduce(
         (count, item) => count + Number(item.protected),
@@ -137,6 +141,7 @@ function Find({
                                 value={scope}
                                 onChange={(e) => {
                                     setScope(e.target.value as ReplaceScope);
+                                    setIndex(0);
                                     setPreview(undefined);
                                 }}
                             >

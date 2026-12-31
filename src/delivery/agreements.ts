@@ -54,6 +54,54 @@ async function validSnapshot(
     );
     return true;
 }
+// Resuming work must not restore a grant or silently fall back from a
+// disputed draft to an older active agreement. Preserve the audit trail.
+export async function recheckForResume(client: PoolClient, item: Item) {
+    const { rows } = await client.query<Agreement>(
+        `select id,snapshot,acceptor_id as "acceptorId" from agreements
+           where item_id=$1 and status in ('active','draft','pending')`,
+        [item.id],
+    );
+    const invalidated: string[] = [];
+    for (const agreement of rows) {
+        try {
+            if (await validSnapshot(client, item, item.ownerId, agreement))
+                continue;
+        } catch (error) {
+            if (!(error instanceof Rejection && error.code === "NOT_FOUND"))
+                throw error;
+        }
+        invalidated.push(agreement.id);
+    }
+    if (invalidated.length) {
+        if (item.agreementId) {
+            if (!invalidated.includes(item.agreementId))
+                invalidated.push(item.agreementId);
+            await abandon(client, item);
+            item.agreementId = null;
+            item.assigneeId = null;
+        }
+        await client.query(
+            "update agreements set status='superseded' where id=any($1::uuid[])",
+            [invalidated],
+        );
+    }
+    // A provisional assignment may predate the first proposal.
+    if (!item.agreementId && item.assigneeId) {
+        try {
+            await resourceAccess(
+                client,
+                itemScope(item),
+                item.assigneeId,
+                true,
+            );
+        } catch (error) {
+            if (!(error instanceof Rejection && error.code === "NOT_FOUND"))
+                throw error;
+            item.assigneeId = null;
+        }
+    }
+}
 async function nextConditions(
     client: PoolClient,
     item: Item,

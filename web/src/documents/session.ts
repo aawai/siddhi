@@ -33,7 +33,14 @@ type Attempt = { operationId: string; edits: number } & (
       }
     | { command: "document.save"; target: string; snapshot: SaveDocument }
 );
-type Phase = "idle" | "saving" | "checking" | "unknown" | "retry";
+type Phase =
+    | "idle"
+    | "saving"
+    | "checking"
+    | "source"
+    | "unknown"
+    | "retry"
+    | "stale";
 function freeze(
     { workspace, project }: Place,
     base: DocumentDetail | undefined,
@@ -82,7 +89,7 @@ export function useDocumentSession(
     initial?: DocumentDetail,
     marker?: string,
 ) {
-    const { api } = useLogin();
+    const { api, refresh } = useLogin();
     const navigate = useNavigate();
     const [base, setBase] = useState(initial);
     const [draft, setDraft] = useState<Draft>(() => initial ?? emptyDraft());
@@ -93,19 +100,57 @@ export function useDocumentSession(
     const [revoked, setRevoked] = useState(false);
     const [conflict, setConflict] = useState<DocumentDetail>();
     const pending = useRef<Attempt | null>(null);
+    const created = useRef<string | null>(null);
     const token = useRef<string | null>(null);
     const edits = useRef(0);
     const flight = useRef<AbortController | null>(null);
+    const source = useRef<{ resume?: () => void } | null>(null);
+    const sourceGeneration = useRef(0);
+    function sourceOpen(open: boolean) {
+        if (open) {
+            sourceGeneration.current++;
+            source.current ??= {};
+        } else {
+            source.current?.resume?.();
+            source.current = null;
+        }
+    }
+    async function loadDocument(id: string) {
+        try {
+            return await api.get("/documents/" + id, documentDetail);
+        } catch (error) {
+            if (error instanceof ApiError && error.status === 404)
+                setRevoked(true);
+            throw error;
+        }
+    }
+    async function checkAccess(reason: unknown): Promise<never> {
+        // A missing respondent or item does not revoke document access.
+        if (base && reason instanceof ApiError && reason.status === 404) {
+            await loadDocument(base.id);
+            // The document is still readable. Refresh choices before allowing
+            // the author to resubmit to a member who may have lost access.
+            await refresh();
+        }
+        throw reason;
+    }
     useEffect(
         () => () => {
             flight.current?.abort();
+            source.current?.resume?.();
         },
         [],
     );
     useBlocker({
         disabled: !dirty || revoked,
-        shouldBlockFn: () =>
-            !window.confirm("尚有未保存的编辑，确定放弃并离开？"),
+        shouldBlockFn: () => {
+            if (!window.confirm("尚有未保存的编辑，确定放弃并离开？"))
+                return true;
+            // An explicit in-app departure ends this draft. A browser reload
+            // instead keeps the marker so /write resolves to the saved document.
+            if (marker && created.current) clearMarker(marker, created.current);
+            return false;
+        },
         enableBeforeUnload: dirty && !revoked,
     });
     function edit(change: Partial<Draft>) {
@@ -118,12 +163,22 @@ export function useDocumentSession(
         setDirty(changed);
         setEditorKey((n) => n + 1);
     }
+    async function openCreated(id: string) {
+        await navigate({
+            to: "/documents/$id",
+            params: { id },
+            replace: true,
+            ignoreBlocker: true,
+        });
+        if (marker && created.current) clearMarker(marker, created.current);
+    }
     function resolve(remote: DocumentDetail, keepDraft: boolean) {
         setBase(remote);
         setConflict(undefined);
         setError("");
         if (!keepDraft) {
             reset(remote, false);
+            if (!initial) void openCreated(remote.id);
             return;
         }
         // Retired block IDs cannot be resurrected as an old anchor.
@@ -136,23 +191,58 @@ export function useDocumentSession(
         reset({ ...draft, body: { type: "doc", content } }, true);
     }
     function finish(attempt: Attempt) {
-        if (marker && attempt.command === "document.create")
+        if (marker && attempt.command === "document.create" && !created.current)
             clearMarker(marker, attempt.operationId);
         pending.current = null;
         token.current = null;
         setPhase("idle");
+    }
+    async function readLatest(id: string, signal: AbortSignal) {
+        setPhase("checking");
+        let remote: DocumentDetail;
+        let generation: number;
+        do {
+            while (source.current) {
+                setPhase("source");
+                const dialog = source.current;
+                await new Promise<void>((resume) => {
+                    dialog.resume = resume;
+                });
+                signal.throwIfAborted();
+                setPhase("checking");
+            }
+            // Even a dialog opened and cancelled entirely during the GET
+            // invalidates its result. Only repeat the authorized read.
+            generation = sourceGeneration.current;
+            remote = await api.get(
+                "/documents/" + id,
+                documentDetail,
+                AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+            );
+            signal.throwIfAborted();
+        } while (generation !== sourceGeneration.current);
+        return remote;
+    }
+    async function readConflict(id: string, signal: AbortSignal) {
+        try {
+            const remote = await readLatest(id, signal);
+            setConflict(remote);
+            setPhase("idle");
+        } catch (reason) {
+            if (!signal.aborted) setPhase("stale");
+            throw reason;
+        }
     }
     async function committed(
         attempt: Attempt,
         saved: Receipt,
         signal: AbortSignal,
     ) {
-        const remote = await api.get(
-            "/documents/" + saved.id,
-            documentDetail,
-            AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-        );
-        signal.throwIfAborted();
+        const remote = await readLatest(saved.id, signal);
+        // Until we leave /write, a reload must recover this exact create,
+        // even while a later revision save is in flight.
+        if (attempt.command === "document.create")
+            created.current = attempt.operationId;
         finish(attempt);
         setBase(remote);
         if (edits.current !== attempt.edits) {
@@ -164,13 +254,7 @@ export function useDocumentSession(
             setDraft(remote);
             setDirty(false);
         }
-        if (!initial)
-            await navigate({
-                to: "/documents/$id",
-                params: { id: saved.id },
-                replace: true,
-                ignoreBlocker: true,
-            });
+        if (!initial) await openCreated(saved.id);
     }
     async function reconcile(attempt: Attempt, signal: AbortSignal) {
         setPhase("checking");
@@ -226,18 +310,9 @@ export function useDocumentSession(
                     reason.code === "IDEMPOTENCY_CONFLICT"
                 )
                     throw reason;
-                if (reason.code === "DOCUMENT_STALE") {
-                    const remote = await api.get(
-                        path,
-                        documentDetail,
-                        AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-                    );
-                    signal.throwIfAborted();
-                    finish(attempt);
-                    setConflict(remote);
-                    return;
-                }
                 finish(attempt);
+                if (!creating && reason.code === "DOCUMENT_STALE")
+                    return readConflict(attempt.target, signal);
                 setError(message(reason));
                 return;
             }
@@ -259,9 +334,11 @@ export function useDocumentSession(
         const controller = new AbortController();
         flight.current = controller;
         setError("");
-        const attempt =
-            pending.current ?? freeze(place, base, draft, edits.current);
         try {
+            if (phase === "stale")
+                return await readConflict(base!.id, controller.signal);
+            const attempt =
+                pending.current ?? freeze(place, base, draft, edits.current);
             if (
                 marker &&
                 attempt.command === "document.create" &&
@@ -300,6 +377,9 @@ export function useDocumentSession(
         draft,
         dirty,
         editorKey,
+        sourceOpen,
+        loadDocument,
+        checkAccess,
         phase,
         error,
         revoked,

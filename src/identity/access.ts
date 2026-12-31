@@ -6,14 +6,22 @@ export type Principal = { id: string; handle: string; localOwner: boolean };
 export async function currentActor(
     client: PoolClient,
     sessionHash: string | undefined,
-    lock = false,
+    mode: "read" | "write" | "logout" = "read",
 ) {
     if (!sessionHash) return null;
+    // A receipt check must not queue behind the original request. Both hold
+    // the session against revocation; logout alone needs to delete its row.
+    const lock =
+        mode === "read"
+            ? ""
+            : mode === "logout"
+              ? "for share of a for update of s"
+              : "for share of a,s";
     const { rows } = await client.query<Principal>(
         `select a.id,a.handle,a.local_owner as "localOwner"
         from accounts a join sessions s on a.id=s.user_id join installation i using (generation)
         where s.token_hash=$1 and s.expires_at>clock_timestamp() and a.disabled_at is null and not i.safe_mode
-        ${lock ? "for share of a for update of s" : ""}`,
+        ${lock}`,
         [sessionHash],
     );
     return rows[0] ?? null;

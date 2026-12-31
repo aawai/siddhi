@@ -78,6 +78,7 @@ type Props = {
     readOnly?: boolean;
     focusRange?: SelectionRange | null;
     onChange: (body: Body) => void;
+    onSourceOpen: (open: boolean) => void;
     onSelection: (selection: SelectionRange | null) => void;
 };
 
@@ -166,10 +167,8 @@ function Toolbar({ editor }: { editor: Editor }) {
 function MarkdownSource({
     editor,
     readOnly,
-}: {
-    editor: Editor;
-    readOnly?: boolean;
-}) {
+    onSourceOpen,
+}: Pick<Props, "readOnly" | "onSourceOpen"> & { editor: Editor }) {
     const title = useId();
     const dialog = useRef<HTMLDialogElement>(null);
     const field = useRef<HTMLTextAreaElement>(null);
@@ -182,6 +181,7 @@ function MarkdownSource({
         original.current = markdown(ctx, view.state.doc);
         field.current!.value = original.current;
         dialog.current!.showModal();
+        if (!readOnly) onSourceOpen(true);
         field.current!.focus();
     }
     function apply() {
@@ -212,14 +212,15 @@ function MarkdownSource({
     }
     function download() {
         const link = document.createElement("a");
-        link.href = URL.createObjectURL(
+        const url = URL.createObjectURL(
             new Blob([field.current!.value], {
                 type: "text/markdown;charset=utf-8",
             }),
         );
+        link.href = url;
         link.download = "文档.md";
         link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
     return (
         <>
@@ -236,6 +237,10 @@ function MarkdownSource({
                 ref={dialog}
                 aria-labelledby={title}
                 className="source-dialog"
+                onClose={(event) => {
+                    if (!readOnly && !event.currentTarget.open)
+                        onSourceOpen(false);
+                }}
             >
                 <div className="stack">
                     <h2 id={title}>Markdown 源码</h2>
@@ -400,13 +405,7 @@ export function DocumentEditor(props: Props) {
     useEffect(() => {
         if (editor && focusRange)
             reveal(editor.ctx.get(editorViewCtx), focusRange);
-    }, [
-        editor,
-        focusRange?.blockId,
-        focusRange?.start,
-        focusRange?.end,
-        focusRange?.quote,
-    ]);
+    }, [editor, focusRange]);
     const view = editor?.ctx.get(editorViewCtx);
     const doc = view?.state.doc;
     const stats = useMemo(
@@ -426,7 +425,11 @@ export function DocumentEditor(props: Props) {
                         <Navigation view={view} outline={stats.outline} />
                     )}
                     {editor && (
-                        <MarkdownSource editor={editor} readOnly={readOnly} />
+                        <MarkdownSource
+                            editor={editor}
+                            readOnly={readOnly}
+                            onSourceOpen={props.onSourceOpen}
+                        />
                     )}
                 </div>
                 {warning && (

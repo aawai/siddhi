@@ -262,3 +262,295 @@ test("Markdown 重复导入导出稳定，拒绝网页、图片和不安全链�
     expect(blockIds(next)).not.toContain(blockIds(single).at(-1));
     expect(outbound).toEqual([]);
 });
+
+async function applyMarkdown(
+    page: Page,
+    value: string | ((current: string) => string),
+) {
+    await page.getByRole("button", { name: "Markdown", exact: true }).click();
+    const field = page.getByRole("textbox", { name: "Markdown 源码" });
+    await field.fill(
+        typeof value === "string" ? value : value(await field.inputValue()),
+    );
+    await page.getByRole("button", { name: "应用到正文" }).click();
+    await expect(field).not.toBeVisible();
+}
+
+test("Markdown 交换章节时重复段落的锚点跟随各自章节", async ({ page }) => {
+    await start(page, "同文异处");
+    const sections = ["## 甲节\n\n相同正文", "## 乙节\n\n相同正文"];
+    await applyMarkdown(page, sections.join("\n\n"));
+    await save(page).click();
+    const first = await saved(page, 1);
+    const [a, one, b, two] = blockIds(first);
+    await applyMarkdown(page, sections.reverse().join("\n\n"));
+    await save(page).click();
+    const second = await saved(page, 2);
+    expect(blockIds(second)).toEqual([b, two, a, one]);
+    await applyMarkdown(page, "### 甲节\n\n相同正文\n\n### 乙节\n\n相同正文");
+    await save(page).click();
+    expect(blockIds(await saved(page, 3))).toEqual([a, one, b, two]);
+    await unchanged(page, first);
+});
+
+test("重复正文交换加粗格式不交换锚点，前插编辑仍跟随原节", async ({ page }) => {
+    await start(page, "同文改写");
+    await applyMarkdown(page, "## 甲节\n\n**相同正文**\n\n## 乙节\n\n相同正文");
+    await save(page).click();
+    const ids = blockIds(await saved(page, 1));
+    await applyMarkdown(page, "## 甲节\n\n相同正文\n\n## 乙节\n\n**相同正文**");
+    await save(page).click();
+    expect(blockIds(await saved(page, 2))).toEqual(ids);
+    await applyMarkdown(page, "## 甲节\n\n相同正文\n\n## 乙节\n\n相同正文");
+    await save(page).click();
+    expect(blockIds(await saved(page, 3))).toEqual(ids);
+    await applyMarkdown(
+        page,
+        "## 甲节\n\n相同正文\n\n## 乙节\n\n新增前文相同正文",
+    );
+    await save(page).click();
+    expect(blockIds(await saved(page, 4))).toEqual(ids);
+});
+
+test("重复正文跨章节且数量改变时不按位置借用旧块身份", async ({ page }) => {
+    await start(page, "移动副本");
+    await applyMarkdown(page, "## 甲\n\n正文\n\n## 乙\n\n正文\n\n附录");
+    await save(page).click();
+    const old = blockIds(await saved(page, 1));
+    await applyMarkdown(page, "### 甲\n\n说明\n\n### 乙\n\n正文\n\n正文");
+    await save(page).click();
+    const [a, intro, b, one, two] = blockIds(await saved(page, 2));
+    expect([a, b]).toEqual([old[0], old[2]]);
+    for (const id of [intro, one, two]) expect(old).not.toContain(id);
+});
+
+test("源码追加段落时连续链接的空格、强调和标题标记不拆分", async ({ page }) => {
+    await start(page, "组合链接");
+    const link = "[甲 **乙** 丙](https://example.org)";
+    await applyMarkdown(page, "## " + link + "&#10;续行\n\n" + link);
+    await save(page).click();
+    const first = await saved(page, 1);
+    await applyMarkdown(page, (current) => current + "\n\n附录");
+    await save(page).click();
+    const second = await saved(page, 2);
+    expect(second.body.content.slice(0, 2)).toEqual(first.body.content);
+    await expect(body(page).locator("a")).toHaveText(["甲 乙 丙", "甲 乙 丙"]);
+    await expect(body(page).locator("a strong")).toHaveText(["乙", "乙"]);
+    await page.reload();
+    await expect(
+        body(page).getByRole("link", { name: "甲 乙 丙", exact: true }),
+    ).toHaveCount(2);
+});
+
+test("全部替换保护跨加粗的裸网址，普通链接标签仍可编辑", async ({ page }) => {
+    await start(page, "网址保护");
+    await applyMarkdown(
+        page,
+        "[https://**example**.org](https://example.org) 与 [站点 **example**](https://example.org)",
+    );
+    await page.keyboard.press("Control+f");
+    const find = page.getByRole("dialog", { name: "查找和替换" });
+    await find.getByLabel("查找内容").fill("example");
+    await find.getByLabel("替换为").fill("新版");
+    await find.getByLabel("替换范围").selectOption("all");
+    await expect(find.getByRole("status")).toContainText(
+        "1 处代码或链接受保护",
+    );
+    await find.getByRole("button", { name: "预览替换" }).click();
+    await find.getByRole("button", { name: "确认替换" }).click();
+    await saveParagraphs(page, 1, "https://example.org 与 站点 新版");
+    await page.reload();
+    await expect(body(page).locator("strong")).toHaveText(["example", "新版"]);
+    await expect(body(page).locator("a").first()).toHaveAttribute(
+        "href",
+        "https://example.org",
+    );
+});
+
+test("剪切重贴保留链接与加粗，选区内重叠替换不影响前文", async ({ page }) => {
+    await start(page, "剪切和替换");
+    await applyMarkdown(
+        page,
+        "**格式**与[原文](https://example.org/)\n\n人人人",
+    );
+    const keys = page.keyboard;
+    await keys.press("Control+Home");
+    await keys.press("Shift+End");
+    await keys.press("Control+x");
+    await expect(body(page).locator("strong, a")).toHaveCount(0);
+    await keys.press("Control+v");
+    await expect(body(page).locator("strong")).toHaveText("格式");
+    await expect(body(page).locator("a")).toHaveAttribute(
+        "href",
+        "https://example.org/",
+    );
+    await keys.press("Control+End");
+    await keys.press("Shift+ArrowLeft");
+    await keys.press("Shift+ArrowLeft");
+    await keys.press("Control+f");
+    const find = page.getByRole("dialog", { name: "查找和替换" });
+    await find.getByLabel("查找内容").fill("人人");
+    await find.getByLabel("替换为").fill("乙");
+    await find.getByLabel("替换范围").selectOption("selection");
+    await find.getByRole("button", { name: "预览替换" }).click();
+    await find.getByRole("button", { name: "确认替换" }).click();
+    await saveParagraphs(page, 1, "格式与原文", "人乙");
+    await page.reload();
+    await expect(body(page).locator("strong")).toHaveText("格式");
+    await expect(body(page).locator("a")).toHaveAttribute(
+        "href",
+        "https://example.org/",
+    );
+});
+
+test("标题和段尾硬换行在编辑无关 Markdown 后保持，普通折行仍是软换行", async ({
+    page,
+}) => {
+    await start(page, "保留换行");
+    await applyMarkdown(page, "## 标题\n\n普通\n折行");
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.insertText("副标题");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.press("Control+End");
+    await page.keyboard.press("Shift+Enter");
+    await save(page).click();
+    const first = await saved(page, 1);
+    const breaks = first.body.content.map((b) =>
+        b.content
+            ?.filter((n) => n.type === "hardbreak")
+            .map((n) => n.attrs?.isInline),
+    );
+    expect(breaks).toEqual([
+        [false, false],
+        [true, false],
+    ]);
+    await applyMarkdown(page, (current) => current + "\n\n附录");
+    await save(page).click();
+    const second = await saved(page, 2);
+    expect(second.body.content.slice(0, 2)).toEqual(first.body.content);
+    expect(plainText(second.body.content[2])).toBe("附录");
+});
+
+test("普通软折行改为标题或删至段尾后，源码往返保留软折行", async ({ page }) => {
+    await start(page, "软折行");
+    await applyMarkdown(page, "甲\n乙\n\n段尾\n删");
+    await page.keyboard.press("Control+Home");
+    await page.getByRole("button", { name: "二级标题" }).click();
+    await expect(body(page).locator("h2")).toHaveText("甲 乙");
+    await body(page).locator("p").click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.press("Backspace");
+    await save(page).click();
+    const first = await saved(page, 1);
+    expect(first.body.content.map(plainText)).toEqual(["甲\n乙", "段尾\n"]);
+    for (const block of first.body.content)
+        expect(block.content?.[1]).toMatchObject({
+            type: "hardbreak",
+            attrs: { isInline: true },
+        });
+    await applyMarkdown(page, (current) => current + "\n\n附录");
+    await save(page).click();
+    expect((await saved(page, 2)).body.content.slice(0, 2)).toEqual(
+        first.body.content,
+    );
+});
+
+test("各级标题允许键入硬换行，改级与源码再导入不折叠，代码块不插入硬换行", async ({
+    page,
+}) => {
+    await start(page, "标题折行");
+    const levels = [1, 2, 3, 4, 5, 6];
+    await applyMarkdown(
+        page,
+        levels.map((n) => "#".repeat(n) + " 标题" + n).join("\n\n") +
+            "\n\n~~~\n代码\n~~~",
+    );
+    for (const level of levels) {
+        await body(page).getByRole("heading", { level }).click();
+        await page.keyboard.press("End");
+        await page.keyboard.press("Shift+Enter");
+        await page.keyboard.insertText("续行");
+    }
+    await body(page).locator("pre").click();
+    await page.keyboard.press("End");
+    await page.keyboard.press("Shift+Enter");
+    await save(page).click();
+    const first = await saved(page, 1);
+    expect(first.body.content.map(plainText)).toEqual([
+        ...levels.map((n) => "标题" + n + "\n续行"),
+        "代码",
+    ]);
+    await applyMarkdown(page, (current) =>
+        current.replace("## 标题2", "### 标题2"),
+    );
+    await save(page).click();
+    const second = await saved(page, 2);
+    expect(second.body.content[1].attrs.level).toBe(3);
+    expect(second.body.content.map((b) => b.content)).toEqual(
+        first.body.content.map((b) => b.content),
+    );
+    await page.reload();
+    await expect(body(page).locator('br[data-type="hardbreak"]')).toHaveCount(
+        6,
+    );
+});
+
+test("段尾换行后追加文字与软折行，转义实体与代码保留字面值", async ({
+    page,
+}) => {
+    await start(page, "混合换行");
+    await page.keyboard.insertText("甲");
+    await page.keyboard.press("Shift+Enter");
+    await applyMarkdown(
+        page,
+        (current) =>
+            current.trimEnd() +
+            "乙\n丙\\&#10;丁&#10;戊\n己&#10;庚\n\n" +
+            "`&#10;`\n\n~~~\n&#10;\n~~~",
+    );
+    await save(page).click();
+    const first = await saved(page, 1);
+    expect(first.body.content.map(plainText)).toEqual([
+        "甲\n乙\n丙&#10;丁\n戊\n己\n庚",
+        "&#10;",
+        "&#10;",
+    ]);
+    expect(
+        first.body.content[0].content
+            ?.filter((n) => n.type === "hardbreak")
+            .map((n) => n.attrs?.isInline),
+    ).toEqual([false, true, false, true, false]);
+    await applyMarkdown(page, (current) => current + "\n\n附录");
+    await save(page).click();
+    expect((await saved(page, 2)).body.content.slice(0, 3)).toEqual(
+        first.body.content,
+    );
+});
+
+test("键入超出 Markdown 范围的标题和序号保留原文，合法前缀继续转换", async ({
+    page,
+}) => {
+    await start(page, "输入范围");
+    const keys = page.keyboard;
+    await keys.type("####### ");
+    await keys.press("Enter");
+    await keys.type("1000000000. ");
+    await keys.press("Enter");
+    await keys.type("###### ");
+    await keys.insertText("六级");
+    await keys.press("Enter");
+    await keys.type("3. ");
+    await keys.insertText("第三项");
+    await expect(body(page).locator("h6")).toHaveText("六级");
+    await expect(body(page).locator("ol")).toHaveAttribute("start", "3");
+    await save(page).click();
+    const first = await saved(page, 1);
+    expect(first.body.content.map(plainText)).toEqual([
+        "####### ",
+        "1000000000. ",
+        "六级",
+        "第三项",
+    ]);
+});

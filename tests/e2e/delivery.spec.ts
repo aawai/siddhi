@@ -1,4 +1,4 @@
-import { expect, test as base, type Page } from "@playwright/test";
+import { expect, test as base, type Page, type Route } from "@playwright/test";
 import {
     itemCommand,
     itemDetail,
@@ -69,7 +69,7 @@ async function command(page: Page, label: string) {
     return response;
 }
 
-async function prepare(actors: Actors, group: string, draft: string) {
+async function prepare(actors: Actors, group: string, draft?: string) {
     const { owner, executor, outsider } = actors;
     const handle = group + "乙";
     const title = group + " · 核对超时规则";
@@ -174,7 +174,7 @@ async function prepare(actors: Actors, group: string, draft: string) {
     const updated = await readItem(owner);
     expect(updated.questions[0].decisions).toEqual(item.questions[0].decisions);
     expect(updated.agreementId).toBe(item.agreementId);
-    await submit(executor, 1, draft);
+    if (draft) await submit(executor, 1, draft);
     return { itemUrl, revisionUrl };
 }
 
@@ -233,6 +233,9 @@ test("S02: missing and failed AC2 each reject review without a return", async ({
     const links = await prepare(actors, "缺项核对", failedDraft);
     await verify(executor, 1, 1);
     await verify(executor, 1, 3);
+    await owner.reload();
+    await choice(owner, "AC2 结果").selectOption("pass");
+    await field(owner, "AC2 证据").fill("待与乙的核对结果比较");
     for (const missing of [true, false]) {
         if (!missing) await verify(executor, 1, 2, "fail");
         const before = await readItem(owner);
@@ -268,7 +271,178 @@ test("S02: missing and failed AC2 each reject review without a return", async ({
         });
     }
     await capture(executor, info, "delivery-rejected");
+    expect((await command(owner, "记录 AC2")).status()).toBe(409);
+    await expect(field(owner, "AC2 证据")).toHaveValue("待与乙的核对结果比较");
+    const changes = owner.locator(".conflict ins");
+    await expect(changes.filter({ hasText: failure })).toContainText(
+        "AC2 证据 1 · 未通过",
+    );
+    await expect(owner.locator(".conflict")).toContainText("候选 V1 · 约定 A1");
     await denyPrivateLinks(outsider, links);
+});
+
+test("S02: source-only conflicts retain local edits and let the assignee retire the candidate", async ({
+    actors,
+}) => {
+    const { owner, executor } = actors;
+    await prepare(actors, "复核原文");
+    await expect(button(executor, "取消事项")).toHaveCount(0);
+    expect((await command(executor, "开始处理")).ok()).toBe(true);
+    await expect(executor.getByText("进行中", { exact: true })).toBeVisible();
+    await submit(executor, 1, firstDraft);
+    const before = await readItem(owner);
+    const original = executor.getByRole("link", { name: /查看原文 · 修订 1/ });
+    // Successful answer and candidate forms must no longer block navigation.
+    await original.press("Enter");
+    await executor.getByRole("link", { name: "返回事项" }).click();
+    await executor.getByText("提交新版本 V2", { exact: true }).click();
+    await field(executor, "候选正文").fill(secondDraft);
+    await field(executor, "落地证据 1").fill(receipt);
+    await button(executor, "放弃候选 V1").click();
+    const keepDraft = executor.waitForEvent("dialog").then(async (dialog) => {
+        const text = dialog.message();
+        await dialog.dismiss();
+        return text;
+    });
+    await button(executor, "确认放弃 V1").click();
+    expect(await keepDraft).toContain("未提交");
+    await executor.keyboard.press("Escape");
+    await expect(field(executor, "候选正文")).toHaveValue(secondDraft);
+    const dismiss = executor.waitForEvent("dialog").then(async (dialog) => {
+        const text = dialog.message();
+        await dialog.dismiss();
+        return text;
+    });
+    await original.press("Enter");
+    expect(await dismiss).toContain("未提交");
+    await expect(field(executor, "候选正文")).toHaveValue(secondDraft);
+
+    await owner.getByRole("link", { name: /查看原文 · 修订 1/ }).click();
+    await owner.getByRole("link", { name: "打开最新正文" }).click();
+    await owner.getByLabel("文档标题").fill("保存异常处理修订版");
+    await button(owner, "保存文档").click();
+    await expect(
+        owner.getByText("修订 2 · 已保存", { exact: true }),
+    ).toBeVisible();
+    expect((await readItem(executor)).revision).toBe(before.revision);
+    await button(executor, "检查更新").click();
+    await expect(executor.locator(".conflict")).toContainText(
+        "最新定位 · 修订 2",
+    );
+    await expect(field(executor, "候选正文")).toHaveValue(secondDraft);
+    await expect(field(executor, "落地证据 1")).toHaveValue(receipt);
+    await button(executor, "查看最新事项").click();
+    await expect(field(executor, "候选正文")).toHaveCount(0);
+    await expect(button(executor, "送验 V1")).toHaveCount(0);
+    await button(executor, "放弃候选 V1").click();
+    expect((await command(executor, "确认放弃 V1")).ok()).toBe(true);
+    await expect(
+        executor.getByRole("heading", { name: /候选 V1 · 约定 A1 · 已放弃/ }),
+    ).toBeVisible();
+    await original.click();
+    await executor.getByRole("link", { name: "返回事项" }).click();
+    await expect(original).toBeFocused();
+
+    await executor.goto("/spaces/" + before.workspaceId);
+    const item = executor.getByRole("link", {
+        name: /复核原文 · 核对超时规则/,
+    });
+    const doc = executor.getByRole("link", { name: /保存异常处理修订版/ });
+    await expect(item).toBeVisible();
+    await expect(doc).toBeVisible();
+    await owner
+        .getByRole("link", { name: "空间设置", exact: true })
+        .first()
+        .click();
+    const grant = owner.getByRole("checkbox", { name: "复核原文乙" });
+    await grant.click();
+    await expect(grant).not.toBeChecked();
+    let hold!: (route: Route) => void;
+    const pendingList = new Promise<Route>((resolve) => {
+        hold = resolve;
+    });
+    await executor.route(
+        "/api/v1/workspaces/" + before.workspaceId + "/documents",
+        hold,
+        { times: 1 },
+    );
+    await executor.evaluate('window.dispatchEvent(new Event("focus"))');
+    const held = await pendingList;
+    try {
+        await expect(item).toHaveCount(0);
+        await expect(doc).toHaveCount(0);
+    } finally {
+        await held.continue();
+    }
+});
+
+test("S02: a return conflict preserves its draft; compare a receipt-only revision by decision", async ({
+    actors,
+}) => {
+    const { owner, executor } = actors;
+    await prepare(actors, "复核回执", firstDraft);
+    await sendForReview(actors, 1);
+    const explanation = "改动位置没有注明对应段落。";
+    await button(owner, "退回修改").click();
+    await field(owner, "退回理由").fill(explanation);
+    await executor.getByText("补充答复", { exact: true }).click();
+    await field(executor, "答复内容").fill("统一使用段落号定位");
+    expect((await command(executor, "提交答复")).ok()).toBe(true);
+    expect((await command(owner, "确认退回 V1")).status()).toBe(409);
+    await expect(owner.locator(".conflict")).toContainText(
+        "统一使用段落号定位",
+    );
+    await button(owner, "查看最新事项").click({ trial: true });
+    await button(owner, "收起退回理由").click();
+    await button(owner, "退回修改").click();
+    await expect(field(owner, "退回理由")).toHaveValue(explanation);
+    // Switching to the new basis is an explicit discard, not a retry.
+    await button(owner, "查看最新事项").click();
+    await button(owner, "退回修改").click();
+    await field(owner, "退回理由").fill(explanation);
+    expect((await command(owner, "确认退回 V1")).ok()).toBe(true);
+    await executor.reload();
+    const corrected = "第 1 段第 1 句";
+    const evidence = "第 1 段要求先核对原操作，再处理重试";
+    await field(executor, "候选正文").fill(firstDraft);
+    await field(executor, "改动位置 1").fill(corrected);
+    await field(executor, "落地证据 1").fill(evidence);
+    expect((await command(executor, "提交候选 V2")).ok()).toBe(true);
+    await owner.reload();
+    await button(owner, "比较 V1 与 V2").click();
+    const changed = owner.getByRole("region", { name: "落地回执差异" });
+    await expect(changed).toContainText(decision);
+    await expect(changed.locator("del")).toContainText("首句写明先核对原操作");
+    await expect(changed.locator("del")).toContainText(receipt);
+    await expect(changed.locator("ins")).toContainText(corrected);
+    await expect(changed.locator("ins")).toContainText(evidence);
+
+    // Editing an agreement and an extra question must not assign either one
+    // to the remaining member when the chosen executor leaves the project.
+    await button(owner, "重拟约定").click();
+    await owner.getByText("追加问题", { exact: true }).click();
+    const respondent = choice(owner, "指定答复人");
+    await respondent.selectOption({ label: "复核回执乙" });
+    const assignee = choice(owner, "执行人");
+    const previous = (await readItem(owner)).assigneeId!;
+    await expect(assignee).toHaveValue(previous);
+    await expect(respondent).toHaveValue(previous);
+    const settings = await owner.context().newPage();
+    await settings.goto(owner.url());
+    await settings
+        .getByRole("link", { name: "空间设置", exact: true })
+        .first()
+        .click();
+    const access = settings.getByRole("checkbox", { name: "复核回执乙" });
+    await access.click();
+    await expect(access).not.toBeChecked();
+    await settings.close();
+    await owner.evaluate('window.dispatchEvent(new Event("focus"))');
+    await expect(assignee).toHaveValue("");
+    await expect(respondent).toHaveValue("");
+    await expect(choice(owner, "验收人")).toHaveValue(
+        (await readItem(owner)).ownerId,
+    );
 });
 
 async function sendForReview({ owner, executor }: Actors, version: number) {
@@ -376,6 +550,9 @@ test("S02: return a passing V1, reject stale signoff and deliver only rechecked 
     expect(await rejected.json()).toMatchObject({
         error: { code: "SIGNATURE_STALE" },
     });
+    await expect(stale.locator(".conflict")).toContainText(
+        "第 2 轮验收 · V2 · 待签署",
+    );
     await button(stale, "查看最新事项").click();
     await expect(button(stale, "验收通过 V2")).toBeVisible();
     await stale.close();

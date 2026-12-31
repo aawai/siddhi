@@ -41,13 +41,21 @@ export function Delivery({ item, send, userId, person }: StandardProps) {
     const agreement = editable && !waiting ? active : undefined;
     const executor = agreement?.snapshot.assigneeId === userId;
     const acceptor = agreement?.acceptorId === userId;
-    const current =
+    const candidate =
         latest &&
         latest.id === item.candidateId &&
-        latest.agreementId === agreement?.id &&
         (latest.status === "submitted" || latest.status === "review")
             ? latest
             : undefined;
+    const current =
+        candidate && candidate.agreementId === agreement?.id
+            ? candidate
+            : undefined;
+    const abandon = candidate &&
+        userId === item.assigneeId &&
+        canCommand(item.status, "abandon") && (
+            <Abandon candidate={candidate} send={send} />
+        );
     const submitted =
         current?.status === "submitted" && canCommand(item.status, "verify");
     const pending =
@@ -102,6 +110,7 @@ export function Delivery({ item, send, userId, person }: StandardProps) {
             {current && submitted && (executor || userId === item.ownerId) && (
                 <Form
                     key={item.evidence.at(-1)?.id}
+                    replacesForms
                     submit={`送验 V${current.version}`}
                     onSubmit={() =>
                         send({ type: "requestReview", candidateId: current.id })
@@ -134,12 +143,13 @@ export function Delivery({ item, send, userId, person }: StandardProps) {
                         </p>
                         {editor}
                     </details>
-                    {canCommand(item.status, "abandon") && (
-                        <Abandon candidate={current} send={send} />
-                    )}
+                    {abandon}
                 </div>
             ) : (
-                editor
+                <>
+                    {editor}
+                    {abandon}
+                </>
             )}
             {agreement && !current && !executor && (
                 <p className="muted">

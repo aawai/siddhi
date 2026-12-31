@@ -71,6 +71,16 @@ async function readRevision(
     return detail;
 }
 
+async function holdSave(page: Page, path: string) {
+    let hold!: (route: Route) => void;
+    const pending = new Promise<Route>((resolve) => {
+        hold = resolve;
+    });
+    await page.route(path, hold, { times: 1 });
+    await save(page).click();
+    return pending;
+}
+
 async function start(page: Page, name: string) {
     await ownerLogin(page);
     const project = new URL(
@@ -90,13 +100,7 @@ async function start(page: Page, name: string) {
         if (pathname.endsWith("/check")) checks.push(request);
     });
     // Hold only the first create. Later retries and the other tab use the real API.
-    let hold!: (route: Route) => void;
-    const pending = new Promise<Route>((resolve) => {
-        hold = resolve;
-    });
-    await page.route(documents, hold, { times: 1 });
-    await save(page).click();
-    const route = await pending;
+    const route = await holdSave(page, documents);
     const request = route.request();
     const snapshot = createDocument.parse(request.postDataJSON());
     const { operationId } = snapshot;
@@ -137,6 +141,344 @@ async function start(page: Page, name: string) {
         expectDocuments,
     };
 }
+
+for (const apply of [false, true]) {
+    test(`S06: first save waits for Markdown ${apply ? "application" : "cancellation"}`, async ({
+        page,
+    }) => {
+        const { route, writes, expectDocuments } = await start(
+            page,
+            apply ? "源码应用" : "源码取消",
+        );
+        await page
+            .getByRole("button", { name: "Markdown", exact: true })
+            .click();
+        const field = page.getByRole("textbox", { name: "Markdown 源码" });
+        await field.fill(local.text);
+        const response = await route.fetch();
+        const first = receipt.parse(await response.json());
+        await route.fulfill({ response });
+        await expect(
+            page
+                .getByText("请应用或取消 Markdown 编辑", { exact: true })
+                .first(),
+        ).toBeVisible();
+        await expect(field).toHaveValue(local.text);
+        await expect(field).toBeFocused();
+        if (apply) {
+            await page.getByRole("button", { name: "应用到正文" }).click();
+            await expect(body(page)).toHaveText(local.text);
+            await expect(save(page)).toBeEnabled();
+            await readRevision(page, first.id, 1, original);
+            await save(page).click();
+            await saved(page, first.id, 2, { ...original, text: local.text });
+        } else {
+            await page
+                .getByRole("button", { name: "取消", exact: true })
+                .click();
+            await saved(page, first.id, 1, original);
+        }
+        expect(writes).toHaveLength(apply ? 2 : 1);
+        await expectDocuments([first.id]);
+    });
+}
+
+test("S06: lost create response waits for Markdown before comparing a newer revision", async ({
+    page,
+    context,
+}) => {
+    const { route, snapshot, expectChecks } = await start(page, "源码核对");
+    const first = receipt.parse(await (await route.fetch()).json());
+    await page.getByRole("button", { name: "Markdown", exact: true }).click();
+    const field = page.getByRole("textbox", { name: "Markdown 源码" });
+    await field.fill(local.text);
+    await route.abort();
+    await expect(
+        page.getByText("请应用或取消 Markdown 编辑", { exact: true }).first(),
+    ).toBeVisible();
+    expectChecks(snapshot);
+    const other = await context.newPage();
+    await other.goto("/documents/" + first.id);
+    await edit(other, remote);
+    await save(other).click();
+    await saved(other, first.id, 2, remote);
+    await other.close();
+    await expect(field).toHaveValue(local.text);
+    await page.getByRole("button", { name: "应用到正文" }).click();
+    const conflict = page
+        .getByRole("alert")
+        .filter({ hasText: "文档已被修改" });
+    await expect(conflict).toContainText(local.text);
+    await expect(conflict).toContainText(remote.text);
+    await conflict
+        .getByRole("button", { name: "保留草稿，基于新版继续编辑" })
+        .click();
+    await save(page).click();
+    await saved(page, first.id, 3, { ...original, text: local.text });
+});
+
+test("S06: discarding later edits after recovering a create opens the exact document across reload", async ({
+    page,
+    context,
+}) => {
+    const { route, writes, expectDocuments } = await start(
+        page,
+        "放弃后续编辑",
+    );
+    const first = receipt.parse(await (await route.fetch()).json());
+    await edit(page, local);
+    const other = await context.newPage();
+    await other.goto(`/documents/${first.id}`);
+    await edit(other, remote);
+    await save(other).click();
+    await saved(other, first.id, 2, remote);
+    await other.close();
+    await route.abort();
+    await page.getByRole("button", { name: "放弃草稿，读取新版" }).click();
+    await saved(page, first.id, 2, remote);
+    await page.reload();
+    await saved(page, first.id, 2, remote);
+    await edit(page, local);
+    await save(page).click();
+    await saved(page, first.id, 3, local);
+    expect(writes.map((r) => new URL(r.url()).pathname)).toEqual([
+        documents,
+        `${documents}/${first.id}`,
+    ]);
+    await expectDocuments([first.id]);
+});
+
+test("S06: reloading with later unsaved edits recovers the confirmed create", async ({
+    page,
+}) => {
+    const { route, writes, check, expectDocuments } = await start(
+        page,
+        "后续编辑刷新",
+    );
+    const response = await route.fetch();
+    const first = receipt.parse(await response.json());
+    await edit(page, local);
+    await route.fulfill({ response });
+    await expect(save(page)).toBeEnabled();
+    await expect(body(page)).toHaveText(local.text);
+    const checked = page.waitForResponse(check);
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.reload();
+    expect((await checked).request().postData()).toBe("null");
+    await saved(page, first.id, 1, original);
+    expect(writes).toHaveLength(1);
+    await expectDocuments([first.id]);
+});
+
+test("S06: stale writes wait for Markdown and failed conflict reads retry only the latest revision", async ({
+    page,
+    context,
+}) => {
+    const { route, writes, checks } = await start(page, "过期读取");
+    const created = await route.fetch();
+    const first = receipt.parse(await created.json());
+    await route.fulfill({ response: created });
+    await saved(page, first.id, 1, original);
+    const path = `${documents}/${first.id}`;
+    const other = await context.newPage();
+    await other.goto(`/documents/${first.id}`);
+    await edit(other, remote);
+    await save(other).click();
+    await saved(other, first.id, 2, remote);
+    await edit(page, local);
+    const stale = await holdSave(page, path);
+    const rejected = await stale.fetch();
+    expect(rejected.status()).toBe(409);
+    expect(await rejected.json()).toMatchObject({
+        error: { code: "DOCUMENT_STALE" },
+    });
+    await page.getByRole("button", { name: "Markdown", exact: true }).click();
+    const markdown = "在源码中继续撰写";
+    await page.getByRole("textbox", { name: "Markdown 源码" }).fill(markdown);
+    const reads: string[] = [];
+    await page.route(path, (r) => {
+        reads.push(r.request().method());
+        return reads.length <= 2 ? r.abort() : r.continue();
+    });
+    await stale.fulfill({ response: rejected });
+    await expect(
+        page.getByText("请应用或取消 Markdown 编辑", { exact: true }).first(),
+    ).toBeVisible();
+    expect(reads).toEqual([]);
+    const next = { ...remote, text: "源码窗口打开期间的新修订" };
+    await edit(other, next);
+    await save(other).click();
+    await saved(other, first.id, 3, next);
+    await other.close();
+    await page.getByRole("button", { name: "应用到正文" }).click();
+    const retry = page.getByRole("button", { name: "重新读取最新修订" });
+    await retry.click();
+    await expect(retry).toBeEnabled();
+    await expect(body(page)).toHaveText(markdown);
+    await retry.click();
+    const conflict = page
+        .getByRole("alert")
+        .filter({ hasText: "文档已被修改" });
+    await expect(conflict).toContainText("最新修订 3");
+    await expect(conflict).toContainText(next.text);
+    await expect(conflict).toContainText(markdown);
+    expect(reads).toEqual(["GET", "GET", "GET"]);
+    expect(checks).toHaveLength(0);
+    expect(writes).toHaveLength(2);
+    await conflict
+        .getByRole("button", { name: "保留草稿，基于新版继续编辑" })
+        .click();
+    await save(page).click();
+    await saved(page, first.id, 4, { ...local, text: markdown });
+    expect(writes[2].postDataJSON().base.revision).toBe(3);
+});
+
+test("S06: reopening Markdown during the post-save read requires another authorized read after cancel", async ({
+    page,
+    context,
+}) => {
+    const { route, writes } = await start(page, "源码重开");
+    const created = await route.fetch();
+    const first = receipt.parse(await created.json());
+    await route.fulfill({ response: created });
+    await saved(page, first.id, 1, original);
+    const path = documents + "/" + first.id;
+    await edit(page, local);
+    const saving = await holdSave(page, path);
+    const response = await saving.fetch();
+    const markdown = page.getByRole("button", {
+        name: "Markdown",
+        exact: true,
+    });
+    const cancel = page.getByRole("button", { name: "取消", exact: true });
+    const waiting = page
+        .getByText("请应用或取消 Markdown 编辑", { exact: true })
+        .first();
+    await markdown.click();
+    await saving.fulfill({ response });
+    await expect(waiting).toBeVisible();
+    let hold!: (route: Route) => void;
+    const reading = new Promise<Route>((resolve) => {
+        hold = resolve;
+    });
+    await page.route(path, hold, { times: 1 });
+    await cancel.click();
+    const request = await reading;
+    const old = await request.fetch();
+    await markdown.click();
+    const field = page.getByRole("textbox", { name: "Markdown 源码" });
+    await field.fill("取消前保留");
+    await request.fulfill({ response: old });
+    await expect(waiting).toBeVisible();
+    const other = await context.newPage();
+    await other.goto("/documents/" + first.id);
+    await edit(other, remote);
+    await save(other).click();
+    await saved(other, first.id, 3, remote);
+    await other.close();
+    await expect(field).toHaveValue("取消前保留");
+    const refreshed = page.waitForResponse(path);
+    await cancel.click();
+    expect((await refreshed).status()).toBe(200);
+    await saved(page, first.id, 3, remote);
+    expect(writes).toHaveLength(2);
+});
+
+test("S06: a failed read after Markdown application keeps the edit and checks without writing again", async ({
+    page,
+}) => {
+    const { route, writes, snapshot, expectChecks } = await start(
+        page,
+        "源码读取中断",
+    );
+    const response = await route.fetch();
+    const first = receipt.parse(await response.json());
+    await page.getByRole("button", { name: "Markdown", exact: true }).click();
+    await page.getByRole("textbox", { name: "Markdown 源码" }).fill(local.text);
+    await route.fulfill({ response });
+    await expect(
+        page.getByText("请应用或取消 Markdown 编辑", { exact: true }).first(),
+    ).toBeVisible();
+    await page.route(documents + "/" + first.id, (r) => r.abort(), {
+        times: 1,
+    });
+    await page.getByRole("button", { name: "应用到正文" }).click();
+    await page.getByRole("button", { name: "继续核对" }).click();
+    await expect(save(page)).toBeEnabled();
+    await expect(body(page)).toHaveText(local.text);
+    expectChecks(snapshot);
+    expect(writes).toHaveLength(1);
+    await readRevision(page, first.id, 1, original);
+});
+
+test("S06: automatic reload invalidates the previous editor selection", async ({
+    page,
+    context,
+}) => {
+    const { route } = await start(page, "新版选区");
+    const response = await route.fetch();
+    const first = receipt.parse(await response.json());
+    await route.fulfill({ response });
+    await saved(page, first.id, 1, original);
+    const path = documents + "/" + first.id;
+    await title(page).fill(local.title);
+    const saveRoute = await holdSave(page, path);
+    await body(page).click();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("Shift+End");
+    await expect
+        .poll(() => page.evaluate<string>("getSelection().toString()"))
+        .toBe(original.text);
+    const result = await saveRoute.fetch();
+    const other = await context.newPage();
+    await other.goto("/documents/" + first.id);
+    await saved(other, first.id, 2, { ...original, title: local.title });
+    await edit(other, remote);
+    await save(other).click();
+    await saved(other, first.id, 3, remote);
+    await other.close();
+    await saveRoute.fulfill({ response: result });
+    await saved(page, first.id, 3, remote);
+    const ask = page.getByRole("button", { name: "选区提问" });
+    await expect(ask).toBeDisabled();
+    await body(page).click();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.press("Shift+End");
+    await expect(ask).toBeEnabled();
+});
+
+test("S06: oversized offline create is never sent and a shorter draft saves normally", async ({
+    page,
+    context,
+}) => {
+    await ownerLogin(page);
+    await page.getByRole("link", { name: "写文档" }).click();
+    await title(page).fill(original.title);
+    // Below one million characters but above 1 MiB in UTF-8 once wrapped in JSON.
+    await body(page).fill("稿".repeat(349510));
+    await expect(save(page)).toBeEnabled();
+    const requests: Request[] = [];
+    page.on("request", (request) => {
+        if (request.method() === "POST") requests.push(request);
+    });
+    await context.setOffline(true);
+    await save(page).click();
+    await expect(
+        page.getByText("内容不能超过 1 MiB", { exact: true }),
+    ).toBeVisible();
+    await expect(save(page)).toBeEnabled();
+    expect(requests).toHaveLength(0);
+    expect(await page.evaluate("Object.keys(sessionStorage)")).toEqual([]);
+    await context.setOffline(false);
+    await body(page).fill(original.text);
+    await expect(body(page)).toHaveText(original.text);
+    const created = page.waitForResponse(documents);
+    await save(page).click();
+    const first = receipt.parse(await (await created).json());
+    await saved(page, first.id, 1, original);
+    await readRevision(page, first.id, 1, original);
+    expect(requests).toHaveLength(1);
+});
 
 test("S06: a negative check allows only the frozen create; later edits save as a new revision", async ({
     page,

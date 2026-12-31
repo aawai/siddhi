@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { History, MessageSquarePlus, Save } from "lucide-react";
 import {
@@ -22,7 +22,7 @@ import {
 } from "../resource.tsx";
 import { Notice } from "../ui.tsx";
 import { DocumentEditor, type SelectionRange } from "./editor.tsx";
-import { Question, Reselect } from "./question.tsx";
+import { Question } from "./question.tsx";
 import { clearMarker, useDocumentSession, type Draft } from "./session.ts";
 
 type Search = Partial<
@@ -63,6 +63,7 @@ function Versions({ doc, search }: { doc: DocumentDetail; search: Search }) {
                         search={{
                             revision: v.revision,
                             fromItem: search.fromItem,
+                            reviewItemRevision: search.reviewItemRevision,
                             queue: search.queue,
                         }}
                     >
@@ -83,8 +84,10 @@ const labels = {
     idle: "保存文档",
     saving: "保存中…",
     checking: "正在核对…",
+    source: "请应用或取消 Markdown 编辑",
     unknown: "继续核对",
     retry: "重试原保存",
+    stale: "重新读取最新修订",
 };
 function Writer({
     initial,
@@ -103,6 +106,9 @@ function Writer({
         draft,
         dirty,
         editorKey,
+        sourceOpen,
+        loadDocument,
+        checkAccess,
         phase,
         error,
         revoked,
@@ -111,13 +117,27 @@ function Writer({
         edit,
         save,
     } = useDocumentSession(place, initial, marker);
-    const [selection, setSelection] = useState<SelectionRange | null>(null);
+    const { blockId, start, end } = search;
+    const focus = useMemo(
+        () => focusRange(initial, { blockId, start, end }),
+        [initial, blockId, start, end],
+    );
+    const [selected, setSelection] = useState<{
+        key: number;
+        range: SelectionRange;
+    } | null>(null);
+    const selection = selected?.key === editorKey ? selected.range : null;
     const [asking, setAsking] = useState<Source>();
+    const [heldQuestion, holdQuestion] = useState<FormData>();
+    const [reviewRevision, setReviewRevision] = useState(
+        search.reviewItemRevision,
+    );
     const [composing, setComposing] = useState(false);
     if (revoked) return <NotFound title="文档不可用" />;
     const readOnly = !!search.revision;
-    const reviewing = search.fromItem && search.reviewItemRevision;
-    const busy = phase === "saving" || phase === "checking";
+    const reviewing = search.fromItem && reviewRevision;
+    const busy =
+        phase === "saving" || phase === "checking" || phase === "source";
     const canSave =
         !readOnly &&
         !busy &&
@@ -128,15 +148,19 @@ function Writer({
     const clean = base && !dirty && !busy && !conflict && !composing;
     const status = busy
         ? labels[phase]
-        : phase === "unknown"
-          ? "保存结果未知"
-          : phase === "retry"
-            ? "确认未提交"
-            : dirty
-              ? "有未保存的编辑"
-              : base
-                ? "修订 " + base.revision + (readOnly ? " · 只读" : " · 已保存")
-                : "新文档";
+        : phase === "stale"
+          ? "文档已被修改，本地草稿已保留"
+          : phase === "unknown"
+            ? "保存结果未知"
+            : phase === "retry"
+              ? "确认未提交"
+              : dirty
+                ? "有未保存的编辑"
+                : base
+                  ? "修订 " +
+                    base.revision +
+                    (readOnly ? " · 只读" : " · 已保存")
+                  : "新文档";
     return (
         <article
             className="writer"
@@ -183,6 +207,7 @@ function Writer({
                         params={{ id: base.id }}
                         search={{
                             fromItem: search.fromItem,
+                            reviewItemRevision: search.reviewItemRevision,
                             queue: search.queue,
                         }}
                     >
@@ -246,6 +271,11 @@ function Writer({
                     )}
                 </div>
             )}
+            {heldQuestion && !asking && (
+                <p className="save-hint" role="status">
+                    提问草稿已保留，请重新选择原文后点击「选区提问」。
+                </p>
+            )}
             {error && <Notice>{error}</Notice>}
             {phase === "unknown" && (
                 <Notice>保存结果未知。请继续核对原操作，不要重新创建。</Notice>
@@ -268,19 +298,13 @@ function Writer({
                     <div className="row wrap">
                         <button
                             type="button"
-                            onClick={() => {
-                                setSelection(null);
-                                resolve(conflict, true);
-                            }}
+                            onClick={() => resolve(conflict, true)}
                         >
                             保留草稿，基于新版继续编辑
                         </button>
                         <button
                             type="button"
-                            onClick={() => {
-                                setSelection(null);
-                                resolve(conflict, false);
-                            }}
+                            onClick={() => resolve(conflict, false)}
                         >
                             放弃草稿，读取新版
                         </button>
@@ -292,9 +316,12 @@ function Writer({
                 initial={draft.body}
                 saved={base?.body}
                 readOnly={readOnly}
-                focusRange={focusRange(initial, search)}
+                focusRange={editorKey === 0 ? focus : null}
+                onSourceOpen={sourceOpen}
                 onChange={(body) => edit({ body })}
-                onSelection={setSelection}
+                onSelection={(range) =>
+                    setSelection(range && { key: editorKey, range })
+                }
                 status={status}
                 hint={
                     readOnly
@@ -307,25 +334,32 @@ function Writer({
                 }
             />
             {base && <Versions doc={base} search={search} />}
-            {asking &&
-                base &&
-                (search.fromItem && search.reviewItemRevision ? (
-                    <Reselect
-                        itemId={search.fromItem}
-                        revision={search.reviewItemRevision}
-                        workspaceId={workspace.id}
-                        source={asking}
-                        queue={search.queue}
-                        close={() => setAsking(undefined)}
-                    />
-                ) : (
-                    <Question
-                        doc={base}
-                        place={place}
-                        source={asking}
-                        close={() => setAsking(undefined)}
-                    />
-                ))}
+            {asking && base && (
+                <Question
+                    doc={base}
+                    place={place}
+                    source={asking}
+                    queue={search.queue}
+                    review={
+                        search.fromItem && reviewRevision
+                            ? { id: search.fromItem, revision: reviewRevision }
+                            : undefined
+                    }
+                    draft={heldQuestion}
+                    loadDocument={loadDocument}
+                    checkAccess={checkAccess}
+                    rebase={(remote, data, revision) => {
+                        if (revision) setReviewRevision(revision);
+                        else holdQuestion(data);
+                        setAsking(undefined);
+                        resolve(remote, false);
+                    }}
+                    close={() => {
+                        holdQuestion(undefined);
+                        setAsking(undefined);
+                    }}
+                />
+            )}
         </article>
     );
 }

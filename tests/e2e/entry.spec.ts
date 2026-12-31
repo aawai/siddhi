@@ -12,6 +12,7 @@ test("development proxy and production deep links, offline invitation and privat
     baseURL,
     browser,
 }, info) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
     const ready = await request.get("/api/ready");
     expect(ready.status()).toBe(200);
     expect(await ready.json()).toEqual({ status: "ready" });

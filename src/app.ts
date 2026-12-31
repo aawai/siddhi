@@ -3,6 +3,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import type { HttpBindings, Http2Bindings } from "@hono/node-server";
 import { bodyLimit } from "hono/body-limit";
+import { maxRequestBytes, tooLarge } from "../shared/http.ts";
 import type { Database } from "./database/instance.ts";
 import {
     listenerPolicy,
@@ -127,13 +128,13 @@ export function createApp(options: AppOptions = {}) {
         app.use(
             "/api/v1/*",
             bodyLimit({
-                maxSize: 1024 * 1024,
+                maxSize: maxRequestBytes,
                 onError: (c) => {
                     // The transport can still be receiving the rejected body. Do not
                     // let a subsequent request race the adapter's bounded drain.
                     if (c.env.incoming.httpVersionMajor === 1)
                         c.header("Connection", "close");
-                    return problem(c, 413, "TOO_LARGE", "内容不能超过 1 MiB");
+                    return problem(c, 413, "TOO_LARGE", tooLarge);
                 },
             }),
         );

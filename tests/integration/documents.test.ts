@@ -196,6 +196,12 @@ test("S06: a negative check fences late writes; retries bind the original reques
         "INVALID_INPUT",
     );
     await transaction(db.pool, async (client) => {
+        // The original write is still operating under the same browser session.
+        const active = await client.query(
+            "select from sessions where user_id=$1 for share",
+            [executorId],
+        );
+        assert.equal(active.rowCount, 1);
         await lockOperation(client, {
             actorId: executorId,
             workspaceId,

@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { CreateDocument, SaveDocument } from "../../shared/documents.ts";
 import { receipt } from "../../shared/items.ts";
 import {
@@ -31,10 +31,29 @@ export async function checkSave(
         operationId +
         "/check?target=" +
         (target ?? "workspace");
+    // A rejected frozen payload (e.g. too many blocks) cannot be retried.
+    // Still fence this exact operation before letting the user save a correction.
+    let payload = snapshot;
     // Poll only the check endpoint. No timer may reissue the business command.
     for (let n = 0; n < 6; n++) {
         signal.throwIfAborted();
-        const result = await api.post(path, snapshot, reconciliation);
+        let result;
+        try {
+            result = await api.post(path, payload, reconciliation);
+        } catch (error) {
+            if (
+                !payload ||
+                !(
+                    error instanceof ApiError &&
+                    error.status === 400 &&
+                    error.code === "INVALID_INPUT"
+                )
+            )
+                throw error;
+            signal.throwIfAborted();
+            payload = null;
+            result = await api.post(path, null, reconciliation);
+        }
         signal.throwIfAborted();
         if (result.state !== "processing") return result;
         if (n < 5)
@@ -45,6 +64,16 @@ export async function checkSave(
 
 export function useOperation(workspaceId: string) {
     const { api } = useLogin();
+    const active = useRef(false);
+    useLayoutEffect(() => {
+        active.current = true;
+        return () => {
+            active.current = false;
+        };
+    }, []);
+    function checkActive() {
+        if (!active.current) throw new DOMException("页面已关闭", "AbortError");
+    }
     const prior = useRef<{ key: string; operationId: string } | null>(null);
     return async (path: string, command: string, data: object) => {
         const key = JSON.stringify([path, command, data]);
@@ -55,23 +84,21 @@ export function useOperation(workspaceId: string) {
         try {
             result = await api.post(path, { ...data, operationId }, receipt);
         } catch (error) {
+            checkActive();
             if (error instanceof ApiError && error.status < 500) throw error;
-            try {
-                result = await api.get(
-                    "/workspaces/" +
-                        workspaceId +
-                        "/receipts/" +
-                        command +
-                        "/" +
-                        operationId,
-                    receipt,
-                );
-            } catch (checkError) {
-                if (checkError instanceof ApiError && checkError.status === 404)
-                    throw error;
-                throw checkError;
-            }
+            // Preserve a receipt 404: the feature must recheck access to its
+            // document or item before continuing to display the old content.
+            result = await api.get(
+                "/workspaces/" +
+                    workspaceId +
+                    "/receipts/" +
+                    command +
+                    "/" +
+                    operationId,
+                receipt,
+            );
         }
+        checkActive();
         if (prior.current?.operationId === operationId) prior.current = null;
         return result;
     };

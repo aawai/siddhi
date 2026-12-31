@@ -1,4 +1,4 @@
-# M1-02b · 人工交付契约 v1.2
+# M1-02b · 人工交付契约 v1.3
 
 对应 [项目计划 9.5](../plans/SIDDHI_PROJECT_PLAN.md)。首版人工协作；前置 [工具链探针](../probes/M1-02-reylo.md)。依据 [schema.sql](../../reylo/schema.sql) 与 [迁移顺序](../../reylo/reylo.lock)，运行库与测试走同一迁移。安装元数据为 20261231123712，以下新增对象为 20261231124958。20261231131159、20261231131200 强制文档类型存在，并区分隔离冻结和实际切换时刻。20261231144407 增加 document_write_fences：与 receipts 相同的复合主键，外键指向空间成员；记录代次、目标、可选原请求摘要和重试许可，不回填已有回执，不保存正文。所有独立实体用 PG 的 uuidv7()；外部操作与编辑块采用客户端生成的随机 UUID，不按时间推断顺序。
 
@@ -15,7 +15,7 @@
 
 ## HTTP /api/v1
 
-JSON 格式。操作者由服务端会话确定，客户端不能覆盖身份、任意设置状态或传入签署人。契约：[身份](../../shared/identity.ts)、[文档](../../shared/documents.ts)、[事项和验收](../../shared/items.ts)。GET /session 返回会话及可见空间；POST /setup、/login、/logout、/redeem、/teams 处理账号与空间；POST /workspaces/:id/projects、/workspaces/:id/invitations、/projects/:id/access、/workspaces/:id/disable 管理协作范围。GET /projects/:id 仅返回获准访问的项目。会话顶层的 localOwner 仅表示当前登录人是否为本机所有者；跨空间停用只能由同时拥有团队的本机所有者执行。设置、登录、兑换、退出、成员授权和停用成功返回 `{ "ok": true }`，团队和项目创建返回 `{ "id": "UUID" }`。邀请响应仅一次携带 token、expiresAt；用链接片段传递邀请码，兑换时由新成员设置自己的口令。GET /workspaces/:id/items 和 /workspaces/:id/documents 只列当前可见记录。POST /documents、/documents/:id、/items 和 /items/:id/commands 分别创建、保存文档、创建事项和追加事项命令；GET /documents/:id 和 /items/:id 读取详情。文档详情接受 `?revision=正整数` 查阅指定版本，仍按当前范围授权。列表按最近更新返回可见的摘要数组。事项详情 source 固定原文，locatedSource 仅在能可靠定位到当前修订时返回，不覆盖原位置；源文不可见时两者均为空。GET /workspaces/:id/receipts/:command/:operationId 重查原操作，权限与读原资源相同。命令名为 `document.create`、`document.save`、`item.create` 或 `item.` 加命令 type；无回执返回相同的 404。
+JSON 格式。修订号为正的 32 位有符号整数，越界返回 400 INVALID_INPUT。操作者由服务端会话确定，客户端不能覆盖身份、任意设置状态或传入签署人。契约：[身份](../../shared/identity.ts)、[文档](../../shared/documents.ts)、[事项和验收](../../shared/items.ts)。GET /session 返回会话及可见空间；POST /setup、/login、/logout、/redeem、/teams 处理账号与空间；POST /workspaces/:id/projects、/workspaces/:id/invitations、/projects/:id/access、/workspaces/:id/disable 管理协作范围。GET /projects/:id 仅返回获准访问的项目。会话顶层的 localOwner 仅表示当前登录人是否为本机所有者；跨空间停用只能由同时拥有团队的本机所有者执行。设置、登录、兑换、退出、成员授权和停用成功返回 `{ "ok": true }`，团队和项目创建返回 `{ "id": "UUID" }`。邀请响应仅一次携带 token、expiresAt；用链接片段传递邀请码，兑换时由新成员设置自己的口令。GET /workspaces/:id/items 和 /workspaces/:id/documents 只列当前可见记录。POST /documents、/documents/:id、/items 和 /items/:id/commands 分别创建、保存文档、创建事项和追加事项命令；GET /documents/:id 和 /items/:id 读取详情。文档详情接受 `?revision=正整数` 查阅指定版本，仍按当前范围授权。列表按最近更新返回可见的摘要数组。事项详情 source 固定原文，locatedSource 仅在能可靠定位到当前修订时返回，不覆盖原位置；源文不可见时两者均为空。GET /workspaces/:id/receipts/:command/:operationId 重查原操作，权限与读原资源相同。命令名为 `document.create`、`document.save`、`item.create` 或 `item.` 加命令 type；无回执返回相同的 404。
 
 创建事项请求、回执：
 
@@ -99,13 +99,22 @@ JSON 格式。操作者由服务端会话确定，客户端不能覆盖身份、
 - 标准 submit 附 agreementId、body 和 implementations，每项为 {decisionId, change, evidence}，与当前约定内正式决定一一对应；仅快速事项用单独的 body。回执是该候选不可变的一部分，不是逐条件通过证据，也不是签署。退回的稿件不可原样再次送验。verify 绑定 candidateId、conditionId、conditionRevision、verdict 与 body；requestReview 绑定 candidateId。验收或退回必须带本轮完整 baseline，前驱候选的任何依据均不可用于新版。
 - 决定、约定、交稿和签署均在事项行锁内核对当前依据，来源头使用共享锁。更正决定、重选原文、阻塞性追问、提出新约定或替换候选时终止待签轮次，不动既有退回、认可、交付和发布事实。换版后验收方须重新逐项检查。M1 只对整份约定保守复核，不提前启用 M2 条款级复用。
 
+### 复核顺序与恢复（M1-06 修订）
+
+- 20261231154657～20261231154700 迁移加入问题及答复的同空间锚点、问题、答复、证据和轮次的事项修订，并在线更换证据索引。历史无可证实定位时返回 null，不猜测旧选区；修订 0 表示本字段引入前的记录，不改已冻结的轮次。新写入在事项行锁内取生效修订。证据的 itemRevision 在升级前为 null；同条件仅有一条旧证据时可核对，多条旧记录无法判定先后时须新增核对，不能以 ID 顺序代替通过结论（[升级反例](../../tests/pg/evidence-upgrade.test.ts)）。新证据按事项修订排序，同条件最后一次核对为准；正式决定沿前驱链排列，不依赖数据库时钟或 UUID 的先后。问题与答复各自的 sourceRevision 对应当前或历史选区，不随重选漂移。升级前的答复 itemRevision 也为 null；有多条且没有新答复时并列展示，不指定最新答复。
+- 取消后恢复、签署后重开均复核已有约定的来源、决定和人员权限。失效提案不能自动退回旧授权；失效约定结束，未验稿弃用，须重新确认分工，原签署、退回和交付不变。快速事项和标准事项在同约定下原样重交退回稿（含仅调整落地回执次序）返回 422，不生成新稿。升级前已提交的同稿也不能送验或认可。退回仍要求当前的人员、约定、轮次、候选与完整冻结证据一致，但不要求历史证据重新证明通过，因而也能附理由退回无法判定顺序的待验稿；已经签署的历史不变。版本比较按决定 ID 对齐改动位置及落地证据，不能只比正文。
+
 ## Searcher 文档会话的移植边界
 
 依据 [Searcher 固定修订的编辑会话](https://github.com/aawai/searcher/blob/cd5f95efd3e5ff2d879d3cd89dcdb6feb4ce7d5a/web/src/features/documents/document-session.ts) 和 [丢响应反例](https://github.com/aawai/searcher/blob/cd5f95efd3e5ff2d879d3cd89dcdb6feb4ce7d5a/web/src/features/documents/document-session.test.ts#L2237-L2299)，按作者授权移植。编辑器沿用 Milkdown 命令、选区工具、大纲和文内查找；序列化与保存改接带稳定块 ID 的文档树。M1 始终显式保存，首次保存前显示目标和可见范围。输入法组字、只读历史和冲突待处理时不写入。跨重开草稿、编辑后防抖自动保存、附件与旧系统导入按 M2-01 验收。
 
+同一编辑器内剪切、复制保留富文本，不从系统剪贴板解析外来 HTML。Markdown 无身份元数据，重复段落按已认出的前文分组匹配，无法排除歧义时不沿用旧 ID。标题内及段尾的硬换行用 `&#10;` 表示；普通段落中的自然折行仍是软换行。
+
 ### 查单与防串号
 
+- 写入和查单在同一会话上共享锁，退出与撤销仍排他。JSON 请求上限 1 MiB（UTF-8）；客户端发送前检查，超限直接保留编辑并提示缩减，不进入未知状态；服务端独立拒绝超限请求。保存结果抵达时若正在编辑 Markdown 源码，先等待应用或取消，再重读最新有权正文，判断是否还有新编辑。
+
 - GET /session 登录后返回 epoch（安装 ID 与恢复代次），未登录时为 null。已登录页面固定携带 `X-Expected-User-Id`、`X-Expected-Epoch`；服务端先按当前 Cookie 认证，再比对两个条件。不符返回 401 ACCOUNT_CHANGED / EPOCH_CHANGED，丢弃页面中的旧数据。旧客户端其他接口未带条件时仍只按当前会话授权，不能据此发起新查单。M1 只在 sessionStorage 按 epoch、用户、空间和项目（或直属空间）保存创建操作 ID；请求、基准、后续编辑和重试许可只在内存，恢复后不扫描别的命名空间。
-- 旧 GET 回执接口只证明成功；404 不证明未提交。新接口 `POST /workspaces/:id/receipts/:command/:operationId/check?target=…` 必须带两个预期条件。创建时 target 为项目 UUID 或 workspace，保存时为文档 UUID。请求体为原始冻结的 JSON 请求（用于服务器计算规范摘要，非保存命令），刷新后传 JSON null。服务端重验当前范围、目标和回执资源。拒绝不一致的范围、命令、操作编号；查单不写文档、版本、业务审计和待投递事件。
+- 旧 GET 回执接口只证明成功；404 不证明未提交。新接口 `POST /workspaces/:id/receipts/:command/:operationId/check?target=…` 必须带两个预期条件。创建时 target 为项目 UUID 或 workspace，保存时为文档 UUID。请求体为原始冻结的 JSON 请求（用于服务器计算规范摘要，非保存命令），刷新丢失快照后传 JSON null。冻结负载查单返回 400 INVALID_INPUT 时，仍用同一编号、目标和 JSON null 核对；若未提交则隔离该编号，修正内容只可手动另存为新操作。服务端重验当前范围、目标和回执资源。拒绝不一致的范围、命令、操作编号；查单不写文档、版本、业务审计和待投递事件。
 - [响应](../../shared/reconciliation.ts)：取得同键事务锁后已提交则返回 `{"state":"committed","receipt":…}`，当前权限下另取最新修订；无后续编辑读取新版，有后续编辑则保留，远端又改变时并列比较。拿不到锁返回 `{"state":"processing"}`；不同恢复代次的旧隔离记录返回 `{"state":"unknown"}`。在途只可继续核对，等待超时、网络失败或 404 不能重发、不能自动新建，撤权后隐藏正文。
 - **确认未提交**必须在同键事务锁内重查回执并原子设置隔离记录。先查单则迟到的原写入不能提交；先写入则查单只能看到在途或提交结果。返回 `{"state":"absent","retryToken":"UUID"}` 后才允许手动携带 `X-Document-Retry` 重试同一编号、同一目标、同一冻结负载。再次核对未提交会换发许可并使旧许可失效；同键异内容 409 IDEMPOTENCY_CONFLICT，旧许可或迟到的未授权写入 409 WRITE_FENCED。原快照丢失时 retryToken 为 null，永久结束旧操作，明确提醒后只能重新编辑并显式保存为新操作。成功仍由 receipts 去重，旧提交正常可查。反例见 [文档测试](../../tests/integration/documents.test.ts)。

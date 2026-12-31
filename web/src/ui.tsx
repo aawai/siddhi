@@ -1,4 +1,6 @@
 import {
+    createContext,
+    useContext,
     useEffect,
     useId,
     useRef,
@@ -45,6 +47,7 @@ export function Notice({ children }: { children: ReactNode }) {
         </p>
     );
 }
+const DialogBusy = createContext<((busy: boolean) => void) | null>(null);
 export function Dialog({
     title,
     onClose,
@@ -54,6 +57,7 @@ export function Dialog({
     onClose: () => void;
     children: ReactNode;
 }) {
+    const [busy, setBusy] = useState(false);
     const ref = useRef<HTMLDialogElement>(null);
     const label = useId();
     useEffect(() => {
@@ -72,19 +76,27 @@ export function Dialog({
         };
     }, []);
     return (
-        <dialog ref={ref} aria-labelledby={label} onCancel={onClose}>
+        <dialog
+            ref={ref}
+            aria-labelledby={label}
+            onCancel={(event) => {
+                event.preventDefault();
+                if (!busy) onClose();
+            }}
+        >
             <div className="dialog-heading">
                 <h2 id={label}>{title}</h2>
                 <button
                     type="button"
                     className="icon"
                     aria-label="关闭"
+                    disabled={busy}
                     onClick={onClose}
                 >
                     <X />
                 </button>
             </div>
-            {children}
+            <DialogBusy value={setBusy}>{children}</DialogBusy>
         </dialog>
     );
 }
@@ -93,20 +105,24 @@ export function Form({
     submit,
     children,
     danger = false,
+    replacesForms = false,
     className = "stack",
 }: {
     onSubmit: (data: FormData) => Promise<void>;
     submit: string;
     children?: ReactNode;
     danger?: boolean;
+    replacesForms?: boolean;
     className?: string;
 }) {
     const [error, setError] = useState("");
     const [pending, setPending] = useState(false);
+    const setDialogBusy = useContext(DialogBusy);
     async function handle(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault();
         if (pending) return;
         setPending(true);
+        setDialogBusy?.(true);
         setError("");
         try {
             await onSubmit(new FormData(event.currentTarget));
@@ -114,10 +130,17 @@ export function Form({
             setError(message(reason));
         } finally {
             setPending(false);
+            setDialogBusy?.(false);
         }
     }
     return (
-        <form className={className} onSubmit={handle} aria-busy={pending}>
+        <form
+            className={className}
+            onSubmit={handle}
+            aria-busy={pending}
+            inert={pending}
+            data-replaces-forms={replacesForms || undefined}
+        >
             {children}
             {error && <Notice>{error}</Notice>}
             <button

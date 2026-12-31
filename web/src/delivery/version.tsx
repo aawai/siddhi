@@ -21,13 +21,100 @@ const rounds = {
     invalidated: "已失效",
 };
 
-function Comparison({
-    before,
-    after,
-}: {
+export function candidateSummary(item: Item, person: StandardProps["person"]) {
+    const candidate = item.candidates.at(-1);
+    if (!candidate) return [];
+    const agreement = item.agreements.find(
+        (a) => a.id === candidate.agreementId,
+    )!;
+    const lines = [
+        `候选 V${candidate.version} · 约定 A${agreement.version} · ${statuses[candidate.status]}`,
+        candidate.body,
+    ];
+    candidate.implementations.forEach(({ change, evidence }, i) => {
+        lines.push(
+            `决定 ${i + 1} · 改动位置：${change}`,
+            `落地证据：${evidence}`,
+        );
+    });
+    const labels = new Map(
+        agreement.conditions.map((c, i) => [c.id, `AC${i + 1}`]),
+    );
+    const counts = new Map<string, number>();
+    const proofs = new Map<string, string>();
+    for (const entry of item.evidence) {
+        if (entry.candidateId !== candidate.id) continue;
+        const n = (counts.get(entry.conditionId) ?? 0) + 1;
+        counts.set(entry.conditionId, n);
+        const label = `${labels.get(entry.conditionId)} 证据 ${n}`;
+        proofs.set(entry.id, label);
+        lines.push(
+            `${label} · ${verdicts[entry.verdict]} · ${person(entry.authorId)}：${entry.body}`,
+        );
+    }
+    item.rounds.forEach((round, i) => {
+        if (round.candidateId !== candidate.id) return;
+        lines.push(
+            `第 ${i + 1} 轮验收 · V${candidate.version} · ${rounds[round.status]}：${round.evidence.map((e) => proofs.get(e.id)).join("、")}`,
+        );
+        for (const s of round.signatures)
+            lines.push(
+                `${person(s.signerId)} · ${s.verdict === "accepted" ? "签署通过" : `退回修改：${s.reason}`}`,
+            );
+    });
+    return lines;
+}
+
+type Versions = {
     before: Candidate;
     after: Candidate;
-}) {
+    decisions: Map<string, string>;
+};
+function ReceiptChanges({ before, after, decisions }: Versions) {
+    const previous = new Map(
+        before.implementations.map((r) => [r.decisionId, r]),
+    );
+    const current = new Map(
+        after.implementations.map((r) => [r.decisionId, r]),
+    );
+    function side(
+        version: number,
+        entry?: Candidate["implementations"][number],
+    ) {
+        return {
+            label: `V${version} · 落地回执`,
+            text: entry
+                ? `改动位置：${entry.change}\n落地证据：${entry.evidence}`
+                : "不含这条决定",
+        };
+    }
+    return Array.from(
+        new Set([...previous.keys(), ...current.keys()]),
+        (id) => {
+            const old = previous.get(id);
+            const next = current.get(id);
+            if (
+                old?.change === next?.change &&
+                old?.evidence === next?.evidence
+            )
+                return null;
+            return (
+                <section
+                    key={id}
+                    className="stack delivery-receipt"
+                    aria-label="落地回执差异"
+                >
+                    <p className="prose-text">决定：{decisions.get(id)}</p>
+                    <Compare
+                        before={side(before.version, old)}
+                        after={side(after.version, next)}
+                    />
+                </section>
+            );
+        },
+    );
+}
+function Comparison({ before, after, decisions }: Versions) {
     const [open, setOpen] = useState(false);
     return (
         <>
@@ -39,10 +126,20 @@ function Comparison({
                 比较 V{before.version} 与 V{after.version}
             </button>
             {open && (
-                <Compare
-                    before={{ label: `V${before.version}`, text: before.body }}
-                    after={{ label: `V${after.version}`, text: after.body }}
-                />
+                <>
+                    <Compare
+                        before={{
+                            label: `V${before.version}`,
+                            text: before.body,
+                        }}
+                        after={{ label: `V${after.version}`, text: after.body }}
+                    />
+                    <ReceiptChanges
+                        before={before}
+                        after={after}
+                        decisions={decisions}
+                    />
+                </>
             )}
         </>
     );
@@ -94,7 +191,13 @@ export function Version({
                 </p>
             </div>
             <p className="prose-text delivery-text">{candidate.body}</p>
-            {before && <Comparison before={before} after={candidate} />}
+            {before && (
+                <Comparison
+                    before={before}
+                    after={candidate}
+                    decisions={decisions}
+                />
+            )}
             {candidate.implementations.map(
                 ({ decisionId, change, evidence }, i) => (
                     <div key={decisionId} className="delivery-receipt">
@@ -125,6 +228,10 @@ export function Version({
                     condition.id + ":" + condition.revision,
                 );
                 const latest = entries?.at(-1);
+                const unordered =
+                    latest?.itemRevision === null &&
+                    entries &&
+                    entries.length > 1;
                 return (
                     <div key={condition.id} className="stack delivery-check">
                         <div className="row wrap between">
@@ -132,15 +239,35 @@ export function Version({
                                 {label} · 修订 {condition.revision} ·{" "}
                                 {condition.required ? "必需" : "可选"}
                             </strong>
-                            <strong data-verdict={latest?.verdict}>
-                                {latest ? verdicts[latest.verdict] : "未核对"}
+                            <strong
+                                data-verdict={
+                                    unordered ? "review" : latest?.verdict
+                                }
+                            >
+                                {unordered
+                                    ? "历史顺序不明"
+                                    : latest
+                                      ? verdicts[latest.verdict]
+                                      : "未核对"}
                             </strong>
                         </div>
                         <p className="prose-text">{condition.body}</p>
+                        {unordered && candidate.status === "submitted" && (
+                            <p className="notice">
+                                旧证据无法确定先后，请重新核对这条条件。
+                            </p>
+                        )}
+                        {unordered && candidate.status === "review" && (
+                            <p className="notice">
+                                旧证据无法确定先后，请执行人重新交稿并逐条核对。
+                            </p>
+                        )}
                         {entries?.map((entry, j) => (
                             <div key={entry.id}>
                                 <p className="meta">
                                     证据 {j + 1} · {verdicts[entry.verdict]} ·{" "}
+                                    {entry.itemRevision === null &&
+                                        "升级前记录 · "}
                                     {person(entry.authorId)} ·{" "}
                                     {when(entry.createdAt)}
                                 </p>

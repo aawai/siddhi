@@ -152,6 +152,69 @@ export function identities() {
     });
 }
 
+// Only unique matches may establish context for repeated paragraphs. A
+// heading can change both level and position in a single Markdown edit.
+function pairUnique(
+    before: string[],
+    after: string[],
+    source: (number | undefined)[],
+    used: Set<number>,
+) {
+    const groups = new Map<string, { old: number[]; next: number[] }>();
+    for (let i = 0; i < before.length; i++) {
+        if (used.has(i)) continue;
+        const key = before[i];
+        const group = groups.get(key);
+        if (group) group.old.push(i);
+        else groups.set(key, { old: [i], next: [] });
+    }
+    for (let i = 0; i < after.length; i++) {
+        if (source[i] === undefined) groups.get(after[i])?.next.push(i);
+    }
+    for (const [key, { old, next }] of groups) {
+        if (old.length === 1 && next.length === 1) {
+            source[next[0]] = old[0];
+            used.add(old[0]);
+        } else if (next.length) continue;
+        groups.delete(key);
+    }
+    return groups;
+}
+
+// A moved paragraph can establish local context, but cannot take a
+// repeated neighbour across a recognized section boundary.
+function contexts(
+    blocks: ProseNode[],
+    matched: (i: number) => number | undefined,
+) {
+    let section = -1;
+    let anchor = -1;
+    return blocks.map((block, i) => {
+        const id = matched(i);
+        if (id !== undefined) {
+            anchor = id;
+            if (block.type === "heading") section = id;
+        }
+        return section + ":" + anchor;
+    });
+}
+
+function byAnchor(
+    indices: Iterable<number>,
+    anchors: string[],
+    skip?: (i: number) => boolean,
+) {
+    const runs = new Map<string, number[]>();
+    for (const i of indices) {
+        if (skip?.(i)) continue;
+        const key = anchors[i];
+        const run = runs.get(key);
+        if (run) run.push(i);
+        else runs.set(key, [i]);
+    }
+    return runs;
+}
+
 // Markdown contains no identity metadata. Reserve exact text matches first
 // (including moved blocks and repeated paragraphs), then pair local edits
 // between those anchors. A split/merge inherits the first block's identity.
@@ -163,38 +226,80 @@ export function fromMarkdown(previous: Node, parsed: Node): Node {
     const next = after.map(plainText);
     const source: (number | undefined)[] = Array.from({ length: next.length });
     const used = new Set<number>();
-    // Same words with different formatting (e.g. a title and a paragraph)
-    // can also trade places. Match structure before falling back to words.
-    for (const exact of [true, false]) {
-        const matching = new Map<string, number[]>();
-        for (let i = old.length - 1; i >= 0; i--) {
-            if (used.has(i)) continue;
-            const key = exact ? JSON.stringify(before[i]) : old[i];
-            const bucket = matching.get(key);
-            if (bucket) bucket.push(i);
-            else matching.set(key, [i]);
-        }
-        const keys = exact ? after.map((block) => JSON.stringify(block)) : next;
-        const counts = new Map<string, number>();
-        for (let i = 0; i < keys.length; i++) {
-            if (source[i] === undefined)
-                counts.set(keys[i], (counts.get(keys[i]) ?? 0) + 1);
-        }
-        // A changed number of identical Markdown paragraphs gives no
-        // evidence of which copy survived. Never silently move its anchors.
-        for (const [key, bucket] of matching) {
-            const count = counts.get(key);
-            if (count && count !== bucket.length) {
-                matching.delete(key);
-                if (!exact) for (const index of bucket) used.add(index);
+    // A heading and a paragraph can share the same words. Recognize the
+    // heading independently of level, never inline formatting across sections.
+    pairUnique(
+        old.map(
+            (text, i) => (before[i].type === "heading" ? "h:" : "b:") + text,
+        ),
+        next.map(
+            (text, i) => (after[i].type === "heading" ? "h:" : "b:") + text,
+        ),
+        source,
+        used,
+    );
+    const repeated = pairUnique(old, next, source, used);
+    const ambiguous = new Set<number>();
+    if (repeated.size) {
+        const structure = (block: ProseNode) => JSON.stringify(block);
+        const oldShape = before.map(structure);
+        const newShape = after.map(structure);
+        const left = contexts(before, (i) => (used.has(i) ? i : undefined));
+        const right = contexts(after, (i) => source[i]);
+        const edits = new Set<number>();
+        for (const group of repeated.values()) {
+            const runs = byAnchor(group.old, left);
+            let unresolved = false;
+            for (const [key, targets] of byAnchor(group.next, right)) {
+                const originals = runs.get(key);
+                // Preserve identical runs in order. Never let a changed run
+                // borrow an unrelated ID via the local edit fallback below.
+                if (
+                    originals?.length === targets.length &&
+                    (targets.length === 1 ||
+                        targets.every(
+                            (j, k) =>
+                                oldShape[originals[k]] === newShape[j] &&
+                                (k === 0 ||
+                                    oldShape[originals[k] - 1] ===
+                                        newShape[j - 1]) &&
+                                originals[k] - originals[0] === j - targets[0],
+                        ))
+                ) {
+                    targets.forEach((j, k) => {
+                        source[j] = originals[k];
+                        used.add(originals[k]);
+                    });
+                } else {
+                    unresolved = true;
+                    for (const j of targets) ambiguous.add(j);
+                }
+            }
+            for (const i of group.old) {
+                if (used.has(i)) continue;
+                // An ownerless copy could be a move, not an edit.
+                if (unresolved) used.add(i);
+                else edits.add(i);
             }
         }
-        for (let i = 0; i < next.length; i++) {
-            if (source[i] !== undefined) continue;
-            const found = matching.get(keys[i])?.pop();
-            if (found !== undefined) {
-                source[i] = found;
-                used.add(found);
+        if (edits.size) {
+            // Compare all remaining candidates, not just repeated text.
+            // Only a single unmatched pair in the same context is unique.
+            const originals = byAnchor(old.keys(), left, (i) => used.has(i));
+            const targets = byAnchor(
+                next.keys(),
+                right,
+                (i) => source[i] !== undefined,
+            );
+            for (const i of edits) {
+                const candidates = targets.get(left[i]);
+                if (
+                    originals.get(left[i])?.length === 1 &&
+                    candidates?.length === 1 &&
+                    !ambiguous.has(candidates[0])
+                )
+                    source[candidates[0]] = i;
+                used.add(i);
             }
         }
     }
@@ -214,7 +319,7 @@ export function fromMarkdown(previous: Node, parsed: Node): Node {
             (right - left === 1 && next.slice(first, i).join("") === old[left])
         ) {
             for (let j = first; j < i && left < right; j++, left++) {
-                if (!used.has(left)) {
+                if (!used.has(left) && !ambiguous.has(j)) {
                     source[j] = left;
                     used.add(left);
                 }

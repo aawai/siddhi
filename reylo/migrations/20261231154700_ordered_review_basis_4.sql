@@ -1,0 +1,6 @@
+alter table answers validate constraint answers_item_revision_check;
+alter table answers validate constraint answers_workspace_id_anchor_id_fkey;
+alter table evidence validate constraint evidence_item_revision_check;
+alter table questions validate constraint questions_item_revision_check;
+alter table questions validate constraint questions_workspace_id_anchor_id_fkey;
+alter table review_rounds validate constraint review_rounds_item_revision_check;

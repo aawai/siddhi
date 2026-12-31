@@ -12,7 +12,8 @@ import {
 } from "../support/delivery.ts";
 
 test("S02: decisions are append-only, ordinary replies never confirm, and source changes require a new approved basis", async (t) => {
-    const people = await threePeople(t, await database(t));
+    const db = await database(t);
+    const people = await threePeople(t, db);
     const { a, b, c, executorId, outsiderId } = people;
     const flow = await selection(people, "适用修订");
     const { questionId, post, send, decision, proposal } = flow;
@@ -126,6 +127,16 @@ test("S02: decisions are append-only, ordinary replies never confirm, and source
     assert.deepEqual(moved.rounds[0].signatures, []);
     await rejected(await post(a, proposal()), 422, "INVALID_TRANSITION");
     await rejected(await post(b, flow.review()), 422, "INVALID_TRANSITION");
+    // Simulate UUIDs allocated on a database clock that moved backwards.
+    await db.pool.query(
+        "alter table answers alter column id set default uuidv7(interval '-1 day'); alter table decisions alter column id set default uuidv7(interval '-1 day')",
+    );
+    const replied = await send(b, { ...answer, body: "补充新选区的处理" });
+    assert.equal(replied.questions[0].sourceRevision, 1);
+    assert.deepEqual(
+        replied.questions[0].answers.map((a) => a.sourceRevision),
+        [1, 1, 2],
+    );
     const corrected = await send(a, {
         ...decision(),
         body: "先按原操作编号核对",
@@ -181,6 +192,11 @@ test("S02: decisions are append-only, ordinary replies never confirm, and source
         "INVALID_TRANSITION",
     );
     await rejected(await post(b, flow.review()), 422, "INVALID_TRANSITION");
+    await rejected(
+        await post(b, { ...flow.verify(1), conditionRevision: 2147483648 }),
+        400,
+        "INVALID_INPUT",
+    );
     const fresh = await flow.checkAndSend();
     const final = await send(a, { type: "accept", baseline: baseline(fresh) });
     assert.equal(final.acceptedId, fresh.candidateId);
@@ -189,7 +205,8 @@ test("S02: decisions are append-only, ordinary replies never confirm, and source
 });
 
 test("S02: new blocking questions, rejection, cancellation and version substitution stop the old round without moving delivery", async (t) => {
-    const people = await threePeople(t, await database(t));
+    const db = await database(t);
+    const people = await threePeople(t, db);
     const { a, b, actorId, executorId } = people;
     const flow = await selection(people, "新疑问");
     await flow.agree();
@@ -201,7 +218,14 @@ test("S02: new blocking questions, rejection, cancellation and version substitut
     );
     await flow.send(b, flow.candidate(firstDraft));
     for (const index of [0, 1, 2]) await flow.send(b, flow.verify(index));
-    await flow.send(a, flow.verify(1, "fail"));
+    await db.pool.query(
+        "alter table evidence alter column id set default uuidv7(interval '-1 day')",
+    );
+    const failed = await flow.send(a, flow.verify(1, "fail"));
+    assert.equal(failed.evidence.at(-1)?.verdict, "fail");
+    await db.pool.query(
+        "alter table evidence alter column id set default uuidv7()",
+    );
     await rejected(
         await flow.post(b, flow.review()),
         422,
@@ -274,6 +298,61 @@ test("S02: new blocking questions, rejection, cancellation and version substitut
     assert.equal(restored.deliveredId, signed.deliveredId);
     assert.deepEqual(restored.rounds, signed.rounds);
     assert.equal(restored.assigneeId, executorId);
+});
+
+test("S02: resuming a cancelled or signed item rechecks the assignment and preserves prior delivery", async (t) => {
+    const people = await threePeople(t, await database(t));
+    const { a, b, executorId, projectId } = people;
+    const access = (grant: boolean) =>
+        a.write("/projects/" + projectId + "/access", {
+            userId: executorId,
+            grant,
+        });
+    const flow = await selection(people, "恢复须复核");
+    const active = await flow.agree();
+    await flow.send(b, flow.candidate(firstDraft));
+    await flow.checkAndSend();
+    const proposed = await flow.send(a, flow.proposal());
+    await flow.send(a, {
+        type: "requestConfirmation",
+        agreementId: proposed.agreements[1].id,
+    });
+    await flow.send(a, { type: "cancel" });
+    const delivered = await signedDelivery(people);
+    await access(false);
+    const resumed = await flow.send(a, { type: "restore" });
+    assert.equal(resumed.status, "working");
+    assert.equal(resumed.assigneeId, null);
+    assert.equal(resumed.agreementId, null);
+    assert.equal(resumed.candidateId, null);
+    assert.deepEqual(
+        resumed.agreements.map((v) => v.status),
+        ["superseded", "superseded"],
+    );
+    assert.equal(resumed.candidates[0].status, "abandoned");
+    assert.equal(resumed.rounds[0].status, "invalidated");
+    const path = "/items/" + delivered.id;
+    await a.write(path + "/commands", {
+        type: "reopen",
+        operationId: crypto.randomUUID(),
+        revision: delivered.revision,
+    });
+    const reopened = await a.read<typeof delivered>(path);
+    assert.equal(reopened.assigneeId, null);
+    assert.equal(reopened.agreementId, null);
+    assert.equal(reopened.deliveredId, delivered.deliveredId);
+    assert.equal(reopened.acceptedId, delivered.acceptedId);
+    assert.deepEqual(reopened.candidates, delivered.candidates);
+    assert.deepEqual(reopened.rounds, delivered.rounds);
+    await access(true);
+    await rejected(
+        await flow.post(b, {
+            ...flow.candidate(secondDraft),
+            agreementId: active.agreementId!,
+        }),
+        422,
+        "INVALID_TRANSITION",
+    );
 });
 
 test("S02: racing submit and accept cannot transfer a signature to a replacement", async (t) => {

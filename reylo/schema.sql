@@ -161,6 +161,8 @@ create table item_source_history (
 );
 create table questions (
     id uuid primary key default uuidv7(),
+    item_revision integer not null default 0 check (item_revision >= 0),
+    anchor_id uuid,
     workspace_id uuid not null,
     item_id uuid not null,
     author_id uuid not null,
@@ -171,18 +173,22 @@ create table questions (
     unique (workspace_id,id),
     foreign key (workspace_id,item_id) references items(workspace_id,id),
     foreign key (workspace_id,author_id) references members,
-    foreign key (workspace_id,respondent_id) references members
+    foreign key (workspace_id,respondent_id) references members,
+    foreign key (workspace_id,anchor_id) references anchors(workspace_id,id)
 );
 create index item_questions on questions(item_id);
 create table answers (
     id uuid primary key default uuidv7(),
+    item_revision integer not null default 0 check (item_revision >= 0),
+    anchor_id uuid,
     workspace_id uuid not null,
     question_id uuid not null,
     body text not null,
     author_id uuid not null,
     created_at timestamptz not null default now(),
     foreign key (workspace_id,question_id) references questions(workspace_id,id),
-    foreign key (workspace_id,author_id) references members
+    foreign key (workspace_id,author_id) references members,
+    foreign key (workspace_id,anchor_id) references anchors(workspace_id,id)
 );
 create index question_answers on answers(question_id);
 create table decisions (
@@ -254,6 +260,7 @@ create table candidates (
 );
 create table evidence (
     id uuid primary key default uuidv7(),
+    item_revision integer not null default 0 check (item_revision >= 0),
     workspace_id uuid not null,
     item_id uuid not null,
     agreement_id uuid not null,
@@ -271,9 +278,10 @@ create table evidence (
     foreign key (agreement_id,candidate_id) references candidates(agreement_id,id),
     foreign key (agreement_id,condition_id,condition_revision) references conditions(agreement_id,id,revision)
 );
-create index item_evidence on evidence(item_id,id);
+create index item_evidence on evidence(item_id,item_revision,id);
 create table review_rounds (
     id uuid primary key default uuidv7(),
+    item_revision integer not null default 0 check (item_revision >= 0),
     item_id uuid not null,
     agreement_id uuid not null,
     candidate_id uuid not null,

@@ -10,6 +10,7 @@ import {
     assign,
     confirm,
     propose,
+    recheckForResume,
 } from "../delivery/agreements.ts";
 import { manualDelivery } from "../delivery/manual.ts";
 import { discuss, reselect, staleDecision } from "./discussion.ts";
@@ -54,14 +55,12 @@ async function execute(
             item.status = "cancelled";
             break;
         case "restore":
-            if (!owner) forbidden();
-            item.status = "working";
-            break;
         case "reopen":
             if (!owner) forbidden();
+            if (item.kind === "standard") await recheckForResume(client, item);
             item.status = "working";
             item.roundId = null;
-            item.candidateId = null;
+            if (command.type === "reopen") item.candidateId = null;
             break;
         case "accept":
         case "return":

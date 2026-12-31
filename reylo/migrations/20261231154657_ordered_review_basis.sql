@@ -1,0 +1,12 @@
+alter table answers add column anchor_id uuid;
+alter table answers add column item_revision integer default 0 not null;
+alter table evidence add column item_revision integer default 0 not null;
+alter table questions add column anchor_id uuid;
+alter table questions add column item_revision integer default 0 not null;
+alter table review_rounds add column item_revision integer default 0 not null;
+alter table answers add constraint answers_item_revision_check check (item_revision >= 0) not valid;
+alter table answers add constraint answers_workspace_id_anchor_id_fkey foreign key (workspace_id, anchor_id) references anchors(workspace_id, id) not valid;
+alter table evidence add constraint evidence_item_revision_check check (item_revision >= 0) not valid;
+alter table questions add constraint questions_item_revision_check check (item_revision >= 0) not valid;
+alter table questions add constraint questions_workspace_id_anchor_id_fkey foreign key (workspace_id, anchor_id) references anchors(workspace_id, id) not valid;
+alter table review_rounds add constraint review_rounds_item_revision_check check (item_revision >= 0) not valid;

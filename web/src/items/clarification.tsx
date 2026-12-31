@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { canCommand } from "../../../shared/transitions.ts";
 import { when } from "../resource.tsx";
 import { Form } from "../ui.tsx";
+import { MemberSelect } from "../member-select.tsx";
 import { sourceCurrent, type StandardProps } from "./standard.ts";
 import "./clarification.css";
 
@@ -12,7 +13,7 @@ function Entry({
     label,
     person,
 }: {
-    entry: Question["answers"][number];
+    entry: Question["answers"][number] | Question["decisions"][number];
     label: string;
     person: StandardProps["person"];
 }) {
@@ -22,7 +23,10 @@ function Entry({
             tabIndex={-1}
         >
             <p className="meta">
-                {label} · {person(entry.authorId)} ·{" "}
+                {label}
+                {entry.sourceRevision !== null &&
+                    ` · 原文修订 ${entry.sourceRevision}`}{" "}
+                · {person(entry.authorId)} ·{" "}
                 <time dateTime={entry.createdAt}>{when(entry.createdAt)}</time>
             </p>
             <p className="prose-text">{entry.body}</p>
@@ -55,6 +59,7 @@ function Thread({
     send,
 }: Omit<StandardProps, "members"> & { question: Question }) {
     const answer = q.answers.at(-1);
+    const unordered = answer?.itemRevision === null && q.answers.length > 1;
     const decision = q.decisions.at(-1);
     const sourceRevision = item.source?.revision ?? null;
     const current = sourceCurrent(item);
@@ -71,13 +76,11 @@ function Thread({
               : "已答复";
     const editable = canCommand(item.status, "answer");
     function decisionEntry(d: Question["decisions"][number], index: number) {
-        const source =
-            d.sourceRevision === null ? "" : ` · 原文修订 ${d.sourceRevision}`;
         return (
             <Entry
                 key={d.id}
                 entry={d}
-                label={`决定 ${index + 1}${source}`}
+                label={`决定 ${index + 1}`}
                 person={person}
             />
         );
@@ -89,13 +92,32 @@ function Thread({
                     {status} · {person(q.respondentId)}
                 </h3>
                 <p className="meta">
-                    {person(q.authorId)} 提问 · {when(q.createdAt)} ·{" "}
+                    {person(q.authorId)} 提问
+                    {q.sourceRevision !== null &&
+                        ` · 原文修订 ${q.sourceRevision}`}{" "}
+                    · {when(q.createdAt)} ·{" "}
                     {q.blocking ? "需正式决定" : "不阻塞送验"}
                 </p>
                 <p className="prose-text">{q.body}</p>
             </div>
-            {answer && (
-                <Entry entry={answer} label="最新答复" person={person} />
+            {unordered ? (
+                <>
+                    <p className="notice">
+                        升级前的答复无法确定先后，请逐条复核。
+                    </p>
+                    {q.answers.map((a) => (
+                        <Entry
+                            key={a.id}
+                            entry={a}
+                            label="升级前答复"
+                            person={person}
+                        />
+                    ))}
+                </>
+            ) : (
+                answer && (
+                    <Entry entry={answer} label="最新答复" person={person} />
+                )
             )}
             {decision && decisionEntry(decision, q.decisions.length - 1)}
             {stale && (
@@ -103,18 +125,26 @@ function Thread({
                     原文已变化或不可用，旧决定不能作为新约定的依据。
                 </p>
             )}
-            {(q.answers.length > 1 || q.decisions.length > 1) && (
+            {((!unordered && q.answers.length > 1) ||
+                q.decisions.length > 1) && (
                 <details className="extra">
                     <summary>查看以往答复与决定</summary>
                     <div className="stack">
-                        {q.answers.slice(0, -1).map((a, i) => (
-                            <Entry
-                                key={a.id}
-                                entry={a}
-                                label={`答复 ${i + 1}`}
-                                person={person}
-                            />
-                        ))}
+                        {!unordered &&
+                            q.answers
+                                .slice(0, -1)
+                                .map((a, i) => (
+                                    <Entry
+                                        key={a.id}
+                                        entry={a}
+                                        label={
+                                            a.itemRevision === null
+                                                ? "升级前答复"
+                                                : `答复 ${i + 1}`
+                                        }
+                                        person={person}
+                                    />
+                                ))}
                         {q.decisions.slice(0, -1).map(decisionEntry)}
                     </div>
                 </details>
@@ -154,6 +184,7 @@ function Thread({
                 >
                     <Form
                         className="stack action-form"
+                        replacesForms
                         submit="确认决定"
                         onSubmit={(data) =>
                             send({
@@ -200,6 +231,7 @@ export function Clarification(props: StandardProps) {
                 >
                     <Form
                         className="stack action-form"
+                        replacesForms
                         submit="提出问题"
                         onSubmit={(data) =>
                             send({
@@ -221,22 +253,14 @@ export function Clarification(props: StandardProps) {
                         </label>
                         <label>
                             指定答复人
-                            <select
+                            <MemberSelect
                                 name="respondent"
-                                required
-                                defaultValue={
+                                members={members}
+                                initialId={
                                     members.length === 1 ? members[0].id : ""
                                 }
-                            >
-                                <option value="" disabled>
-                                    选择答复人
-                                </option>
-                                {members.map((m) => (
-                                    <option key={m.id} value={m.id}>
-                                        {m.handle}
-                                    </option>
-                                ))}
-                            </select>
+                                placeholder="选择答复人"
+                            />
                         </label>
                         <label className="check">
                             <input

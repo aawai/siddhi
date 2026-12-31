@@ -55,8 +55,8 @@ export async function manualDelivery(
     }
     if (!executor && actorId !== agreement.acceptorId) forbidden();
     const result = await client.query(
-        `insert into evidence(workspace_id,item_id,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body)
-      select $1,$2,agreement_id,$4,id,revision,$7,$8,$9 from conditions where agreement_id=$3 and id=$5 and revision=$6`,
+        `insert into evidence(workspace_id,item_id,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body,item_revision)
+      select $1,$2,agreement_id,$4,id,revision,$7,$8,$9,$10 from conditions where agreement_id=$3 and id=$5 and revision=$6`,
         [
             item.workspaceId,
             item.id,
@@ -67,6 +67,7 @@ export async function manualDelivery(
             actorId,
             input.verdict,
             input.body,
+            item.revision + 1,
         ],
     );
     if (!result.rowCount) invalid("请重新核对条件及修订");

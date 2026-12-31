@@ -89,7 +89,7 @@ export async function discuss(
             command.respondentId,
             true,
         );
-        await addQuestion(client, item.workspaceId, item.id, actorId, command);
+        await addQuestion(client, item, actorId, command, item.revision + 1);
         if (command.blocking) await invalidateRound(client, item);
         return;
     }
@@ -102,8 +102,15 @@ export async function discuss(
     if (command.type === "answer") {
         if (respondentId !== actorId) forbidden();
         await client.query(
-            "insert into answers(workspace_id,question_id,body,author_id) values($1,$2,$3,$4)",
-            [item.workspaceId, questionId, body, actorId],
+            "insert into answers(workspace_id,question_id,body,author_id,anchor_id,item_revision) values($1,$2,$3,$4,$5,$6)",
+            [
+                item.workspaceId,
+                questionId,
+                body,
+                actorId,
+                item.anchorId,
+                item.revision + 1,
+            ],
         );
         return;
     }
@@ -144,7 +151,7 @@ export async function currentBasis(
         `select q.blocking,d.id as "decisionId",d.anchor_id as "anchorId"
          from questions q left join decisions d on d.question_id=q.id and not exists
              (select from decisions n where n.question_id=q.id and n.predecessor_id=d.id)
-         where q.item_id=$1 order by q.id`,
+         where q.item_id=$1 order by q.item_revision,q.id`,
         [item.id],
     );
     const decisionIds: string[] = [];

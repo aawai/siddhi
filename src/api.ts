@@ -93,12 +93,17 @@ export function requireSession(c: RequestContext, actor: Principal | null) {
 export function authorized<T>(
     c: RequestContext,
     run: (client: PoolClient, actor: Principal) => Promise<T>,
+    mode: "write" | "logout" = "write",
 ) {
     const readOnly = c.req.method === "GET" || c.req.method === "HEAD";
     return transaction(
         c.get("db").pool,
         async (client) => {
-            const actor = await currentActor(client, sessionHash(c), !readOnly);
+            const actor = await currentActor(
+                client,
+                sessionHash(c),
+                readOnly ? "read" : mode,
+            );
             return run(client, requireSession(c, actor));
         },
         readOnly,

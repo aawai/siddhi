@@ -117,14 +117,16 @@ function Recent({ workspace, project }: Place) {
             </div>
         );
     if (!list) return <p role="status">正在读取…</p>;
-    const matches = (entry: ItemSummary | DocumentSummary) =>
-        !project || entry.projectId === project.id;
+    const labels = new Map(workspace.projects.map((p) => [p.id, p.name]));
+    const matches = ({ projectId }: ItemSummary | DocumentSummary) =>
+        project
+            ? projectId === project.id
+            : projectId === null || labels.has(projectId);
     const items = list.items.filter(
             (entry) =>
                 matches(entry) && (status === "all" || entry.status === status),
         ),
         docs = list.docs.filter(matches);
-    const labels = new Map(workspace.projects.map((p) => [p.id, p.name]));
     function info(entry: ItemSummary | DocumentSummary) {
         return (
             <span className="meta row wrap">

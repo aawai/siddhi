@@ -72,6 +72,14 @@ test("S02: an authorized selection opens the original revision, returns to its q
             "核对 A+B，保留 A+B 字面值，再检查 A+B。",
         );
         await page.once("dialog", (dialog) => dialog.accept()).reload();
+        await expect(body).toContainText(heading);
+        await page
+            .getByRole("navigation")
+            .getByRole("link", { name: "工作台", exact: true })
+            .click();
+        await page.getByLabel("筛选事项").selectOption("pending");
+        const documentRow = page.getByRole("link", { name: /保存处理规范/ });
+        await documentRow.press("Enter");
         await body.click();
         await page.keyboard.press("Control+Home");
         await page.keyboard.press("Shift+End");
@@ -101,10 +109,11 @@ test("S02: an authorized selection opens the original revision, returns to its q
         });
         expect(item.questions[0].body).toBe(heading);
         await page
-            .getByRole("navigation")
-            .getByRole("link", { name: "工作台", exact: true })
-            .click();
-        await page.getByLabel("筛选事项").selectOption("pending");
+            .getByRole("main")
+            .getByRole("link", { name: "返回工作台" })
+            .press("Enter");
+        await expect(documentRow).toBeFocused();
+        await expect(page.getByLabel("筛选事项")).toHaveValue("pending");
         const row = page.getByRole("link", { name: /核对超时规则/ });
         await row.press("Enter");
         const original = page.getByRole("link", { name: /查看原文 · 修订 1/ });
@@ -138,6 +147,12 @@ test("S02: an authorized selection opens the original revision, returns to its q
         ).toBeVisible();
         await page.getByRole("link", { name: "返回事项" }).click();
         await page.getByRole("link", { name: "在最新正文重选" }).click();
+        await page.getByText("修订记录 · 2", { exact: true }).click();
+        await page.getByRole("link", { name: "修订 1 · 保存处理规范" }).click();
+        await expect(body).toHaveAttribute("contenteditable", "false");
+        await expect(body).toContainText(heading);
+        await page.getByRole("link", { name: "打开最新正文" }).click();
+        await expect(body).toHaveAttribute("contenteditable", "true");
         await body.click();
         await page.keyboard.press("Control+Home");
         await page.keyboard.press("Shift+End");
@@ -149,6 +164,9 @@ test("S02: an authorized selection opens the original revision, returns to its q
         await expect(
             page.getByRole("link", { name: /查看原文 · 修订 2/ }),
         ).toBeFocused();
+        await expect(
+            page.getByRole("main").getByRole("link", { name: "返回工作台" }),
+        ).toBeVisible();
         await page.getByText("查看之前的选区", { exact: true }).click();
         await expect(
             page.getByRole("link", { name: "修订 1 · " + heading }),
