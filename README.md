@@ -13,13 +13,16 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-访问 <http://127.0.0.1:5174>。页面通过开发代理请求 `/api/health`，显示连接结果。无需数据库、模型密钥或执行节点。
+访问 <http://127.0.0.1:5174>。Vite 代理 `/api` 到本机 API 服务。`/api/health` 仅表示进程存活；`/api/ready` 在服务可用时返回 200，不可用时返回 503。
 
 ## 检查与运行构建版本
 
 ```sh
 pnpm check
 pnpm build
+pnpm test:unit
+pnpm exec playwright install chromium
+pnpm test:e2e
 pnpm start
 ```
 

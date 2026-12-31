@@ -1,0 +1,32 @@
+import { serve } from "@hono/node-server";
+import { once } from "node:events";
+import { createApp, type AppOptions } from "./app.ts";
+
+export async function listen(
+    options: AppOptions & { port: number; hostname?: string },
+) {
+    let draining = false;
+    const app = createApp({
+        ...options,
+        ready: () => !draining && (options.ready?.() ?? true),
+    });
+    const server = serve({
+        fetch: app.fetch,
+        hostname: options.hostname ?? "127.0.0.1",
+        port: options.port,
+    });
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string")
+        throw new Error("Expected TCP listener");
+    let pending: Promise<void> | undefined;
+    return {
+        port: address.port,
+        stop() {
+            draining = true;
+            return (pending ??= new Promise<void>((resolve, reject) =>
+                server.close((error) => (error ? reject(error) : resolve())),
+            ));
+        },
+    };
+}
