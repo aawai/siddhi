@@ -15,7 +15,7 @@
 
 ## HTTP /api/v1
 
-JSON 格式。操作者由服务端会话确定，客户端不能覆盖身份、任意设置状态或传入签署人。契约：[身份](../../shared/identity.ts)、[文档](../../shared/documents.ts)、[事项和验收](../../shared/items.ts)。GET /session 返回会话及可见空间；POST /setup、/login、/logout、/redeem、/teams 处理账号与空间；POST /workspaces/:id/projects、/workspaces/:id/invitations、/projects/:id/access、/workspaces/:id/disable 管理协作范围。GET /projects/:id 仅返回获准访问的项目。会话顶层的 localOwner 仅表示当前登录人是否为本机所有者；跨空间停用只能由同时拥有团队的本机所有者执行。设置、登录、兑换、退出、成员授权和停用成功返回 `{ "ok": true }`，团队和项目创建返回 `{ "id": "UUID" }`。邀请响应仅一次携带 token、expiresAt；用链接片段传递邀请码，兑换时由新成员设置自己的口令。GET /workspaces/:id/items 和 /workspaces/:id/documents 只列当前可见记录。POST /documents、/documents/:id、/items 和 /items/:id/commands 分别创建、保存文档、创建事项和追加事项命令；GET /documents/:id 和 /items/:id 读取详情。GET /workspaces/:id/receipts/:command/:operationId 重查原操作，权限与读原资源相同。
+JSON 格式。操作者由服务端会话确定，客户端不能覆盖身份、任意设置状态或传入签署人。契约：[身份](../../shared/identity.ts)、[文档](../../shared/documents.ts)、[事项和验收](../../shared/items.ts)。GET /session 返回会话及可见空间；POST /setup、/login、/logout、/redeem、/teams 处理账号与空间；POST /workspaces/:id/projects、/workspaces/:id/invitations、/projects/:id/access、/workspaces/:id/disable 管理协作范围。GET /projects/:id 仅返回获准访问的项目。会话顶层的 localOwner 仅表示当前登录人是否为本机所有者；跨空间停用只能由同时拥有团队的本机所有者执行。设置、登录、兑换、退出、成员授权和停用成功返回 `{ "ok": true }`，团队和项目创建返回 `{ "id": "UUID" }`。邀请响应仅一次携带 token、expiresAt；用链接片段传递邀请码，兑换时由新成员设置自己的口令。GET /workspaces/:id/items 和 /workspaces/:id/documents 只列当前可见记录。POST /documents、/documents/:id、/items 和 /items/:id/commands 分别创建、保存文档、创建事项和追加事项命令；GET /documents/:id 和 /items/:id 读取详情。文档详情接受 `?revision=正整数` 查阅指定版本，仍按当前范围授权。列表按最近更新返回可见的摘要数组。事项详情 source 固定原文，locatedSource 仅在能可靠定位到当前修订时返回，不覆盖原位置；源文不可见时两者均为空。GET /workspaces/:id/receipts/:command/:operationId 重查原操作，权限与读原资源相同。命令名为 `document.create`、`document.save`、`item.create` 或 `item.` 加命令 type；无回执返回相同的 404。
 
 创建事项请求、回执：
 
@@ -73,7 +73,7 @@ JSON 格式。操作者由服务端会话确定，客户端不能覆盖身份、
 
 ## 稳定块与选区
 
-以 Milkdown/ProseMirror doc 的顶层节点为块，attrs.blockId 不进入 Markdown。首次创建、粘贴副本与新增块获得新 ID；插入前文不移动旧 ID。拆段保留首段，后段新建；合并取首段，删除的 ID 不复用。原文位置用块正文的 UTF-16 半开区间，保留空白；上下文指纹用选区及左右文。优先按原 ID 匹配；原块失踪、匹配不唯一或上下文冲突不得自动绑定同文副本。显示原修订与当前差异，由人重选。版本比较以规范文本为准，L0 不猜测语义。
+以 Milkdown/ProseMirror doc 的顶层节点为块，attrs.blockId 不进入 Markdown。首次创建、粘贴副本与新增块获得新 ID；插入前文不移动旧 ID。拆段保留首段，后段新建；合并取首段，删除的 ID 不复用。原文位置用块正文的 UTF-16 半开区间，保留空白，硬换行记一个换行符，块内嵌套块的相邻正文以换行分隔；上下文指纹用选区及左右文。优先按原 ID 匹配；原块失踪、匹配不唯一或上下文冲突不得自动绑定同文副本。显示原修订与当前差异，由人重选。版本比较以规范文本为准，L0 不猜测语义。
 
 ## 原子转换
 

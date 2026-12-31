@@ -169,6 +169,7 @@ const history = z.strictObject({
 export const itemDetail = itemSummary.extend({
     description: z.string(),
     source: source.nullable(),
+    locatedSource: source.nullable(),
     sourceStatus: z.enum([
         "none",
         "current",

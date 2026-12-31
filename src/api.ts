@@ -12,6 +12,21 @@ export function pathId(c: RequestContext, name = "id") {
     const result = id.safeParse(c.req.param(name));
     return result.success ? result.data : notFound();
 }
+// PostgreSQL text/jsonb rejects NUL and unpaired surrogates. Bound the depth
+// before invoking recursive validators on editor trees.
+function validJson(data: unknown, depth: number): boolean {
+    if (depth > 64) return false;
+    if (typeof data === "string")
+        return !data.includes("\0") && !/\p{Cs}/u.test(data);
+    if (Array.isArray(data))
+        return data.every((value) => validJson(value, depth + 1));
+    if (data && typeof data === "object") {
+        for (const [key, value] of Object.entries(data))
+            if (!validJson(key, depth + 1) || !validJson(value, depth + 1))
+                return false;
+    }
+    return true;
+}
 export async function input<T>(
     c: RequestContext,
     schema: z.ZodType<T>,
@@ -33,6 +48,7 @@ export async function input<T>(
         if (error instanceof SyntaxError) throw invalid;
         throw error;
     }
+    if (!validJson(data, 0)) throw invalid;
     const parsed = schema.safeParse(data);
     if (!parsed.success) throw invalid;
     if (
