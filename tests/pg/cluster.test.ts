@@ -11,6 +11,7 @@ import {
     stat,
     writeFile,
 } from "node:fs/promises";
+import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -160,3 +161,80 @@ for (const signal of ["SIGTERM", "SIGKILL"] as const) {
         );
     });
 }
+
+for (const target of ["supervisorPid", "pid"] as const) {
+    test(
+        "unexpected death of " +
+            target +
+            " ends readiness and allows clean reuse",
+        { timeout: 20000 },
+        async (t) => {
+            const root = await mkdtemp(join(tmpdir(), "siddhi-loss-"));
+            t.after(() => rm(root, { recursive: true, force: true }));
+            const options = {
+                pgdata: join(root, "pgdata"),
+                password: randomBytes(32).toString("hex"),
+            };
+            const cluster = await launchCluster({
+                ...options,
+                initialize: true,
+            });
+            await query(
+                cluster,
+                options.password,
+                "create table witness as select 92 as n",
+            );
+            process.kill(cluster[target], "SIGKILL");
+            const deadline = performance.now() + 10000;
+            while (
+                (cluster.running() ||
+                    (target === "supervisorPid" &&
+                        existsSync(join(options.pgdata, "postmaster.pid")))) &&
+                performance.now() < deadline
+            )
+                await delay(50);
+            assert.equal(cluster.running(), false);
+            await assert.rejects(cluster.stop(), { code: "PG_STOP_FAILED" });
+            if (target === "supervisorPid")
+                assert.equal(
+                    existsSync(join(options.pgdata, "postmaster.pid")),
+                    false,
+                );
+            const restart = await launchCluster({
+                ...options,
+                initialize: false,
+                systemId: cluster.systemId,
+            });
+            try {
+                assert.deepEqual(
+                    await query(restart, options.password, "table witness"),
+                    [{ n: 92 }],
+                );
+            } finally {
+                await restart.stop();
+                await rm(cluster.host, { recursive: true, force: true });
+            }
+        },
+    );
+}
+
+test("an already bound TCP port does not block a private Unix socket or lose its listener", async (t) => {
+    const server = createServer((socket) => socket.end("witness"));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+        server.close();
+    });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const { launch, options } = await fixture(t);
+    const cluster = await launch(true, address.port);
+    assert.deepEqual(await query(cluster, options.password, "select 1 as n"), [
+        { n: 1 },
+    ]);
+    await cluster.stop();
+    const socket = connect(address.port, "127.0.0.1");
+    const [message] = await once(socket, "data");
+    assert.equal(message.toString(), "witness");
+    socket.destroy();
+});

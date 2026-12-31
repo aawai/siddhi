@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
-import { readFile, writeFile, stat, readdir } from "node:fs/promises";
+import { listen } from "../../src/server.ts";
+import { rename, readFile, writeFile, stat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openDatabase } from "../../src/database/instance.ts";
@@ -61,3 +62,65 @@ test("exclusive use, SQL drift refusal, identity verification and persistent res
     await assert.rejects(openDatabase(root), { code: "MIGRATION_FAILED" });
     assert.equal(await readFile(path, "utf8"), original);
 });
+
+test("rejects a different cluster offline before changing its control files", async (t) => {
+    const root = await dataRoot(t);
+    const other = await dataRoot(t);
+    const managed = await openDatabase(root);
+    await managed.stop();
+    const unrelated = await openDatabase(other);
+    await unrelated.stop();
+    const paths = ["global/pg_control", "postmaster.opts"];
+    const unrelatedData = join(other, "pgdata");
+    const prior = await Promise.all(
+        paths.map((p) => readFile(join(unrelatedData, p))),
+    );
+    await rename(join(root, "pgdata"), join(root, "prior"));
+    await rename(unrelatedData, join(root, "pgdata"));
+    await assert.rejects(openDatabase(root), { code: "CLUSTER_MISMATCH" });
+    for (const [i, p] of paths.entries())
+        assert.deepEqual(await readFile(join(root, "pgdata", p)), prior[i]);
+});
+
+test("format mismatch fails a live readiness check and prevents restart before migration", async (t) => {
+    const root = await dataRoot(t);
+    const db = await openDatabase(root);
+    try {
+        await db.pool.query("update installation set format_version = 2");
+        assert.equal(await db.ready(), false);
+    } finally {
+        await db.stop();
+    }
+    await assert.rejects(openDatabase(root), { code: "IDENTITY_MISMATCH" });
+});
+
+test(
+    "blocked readiness returns 503 and the HTTP listener drains before releasing the lock",
+    { timeout: 12000 },
+    async (t) => {
+        const root = await dataRoot(t);
+        const db = await openDatabase(root);
+        const server = await listen({
+            ready: db.ready,
+            port: 0,
+            apiOnly: true,
+        });
+        const client = await db.pool.connect();
+        try {
+            await client.query(
+                "begin; lock table installation in access exclusive mode",
+            );
+            const response = await fetch(
+                "http://127.0.0.1:" + server.port + "/api/ready",
+                { signal: AbortSignal.timeout(5000) },
+            );
+            assert.equal(response.status, 503);
+            await server.stop();
+        } finally {
+            await client.query("rollback");
+            client.release();
+            await server.stop();
+            await db.stop();
+        }
+    },
+);

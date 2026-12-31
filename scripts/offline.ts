@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 // Reylo 0.13 falls back to the query cache only when no development URL is supplied.
 delete process.env.DATABASE_URL;
 delete process.env.REYLO_CONFIG;
+delete process.env.REYLO_ANALYSIS_URL;
 process.env.REYLO_OFFLINE = "1";
 const snapshots = fileURLToPath(new URL("../.reylo/queries/", import.meta.url));
 const target = fileURLToPath(

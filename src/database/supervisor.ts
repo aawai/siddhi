@@ -14,6 +14,9 @@ import { promisify } from "node:util";
 import { Client } from "pg";
 import type { ClusterOptions, Endpoint } from "./cluster.ts";
 import { pgBinary } from "./runtime.ts";
+import { errorCode } from "./storage.ts";
+
+type Launch = ClusterOptions & { port: number };
 
 const shutdown = new AbortController();
 const { signal } = shutdown;
@@ -94,11 +97,14 @@ async function ready(endpoint: Endpoint, pgdata: string, password: string) {
     throw new Error("PG_NOT_READY");
 }
 
-async function serve(options: Required<ClusterOptions>, host: string) {
+async function serve(options: Launch, host: string, systemId: string) {
     const { pgdata, port, password } = options;
     const server = spawn(
-        pgBinary("postgres"),
+        "/usr/bin/setpriv",
         [
+            "--pdeathsig",
+            "SIGINT",
+            pgBinary("postgres"),
             "-D",
             pgdata,
             "-c",
@@ -117,7 +123,13 @@ async function serve(options: Required<ClusterOptions>, host: string) {
         await exited;
         throw new Error("PG_SPAWN_FAILED");
     }
-    const endpoint = { host, port, pid: server.pid };
+    const endpoint = {
+        host,
+        port,
+        pid: server.pid,
+        supervisorPid: process.pid,
+        systemId,
+    };
     try {
         await ready(endpoint, pgdata, password);
         signal.throwIfAborted();
@@ -132,7 +144,10 @@ async function serve(options: Required<ClusterOptions>, host: string) {
 
 async function stop(server: ChildProcess, exited: Promise<unknown>) {
     // Signal only our unreaped child, never a PID read from the filesystem.
-    if (server.exitCode !== null || server.signalCode !== null) return;
+    if (server.exitCode !== null || server.signalCode !== null) {
+        process.exitCode = 1;
+        return;
+    }
     server.kill("SIGINT");
     const force = setTimeout(() => server.kill("SIGQUIT"), 10000);
     const kill = setTimeout(() => server.kill("SIGKILL"), 15000);
@@ -145,7 +160,7 @@ async function stop(server: ChildProcess, exited: Promise<unknown>) {
     }
 }
 
-process.once("message", async (options: Required<ClusterOptions>) => {
+process.once("message", async (options: Launch) => {
     let failure = options.initialize ? "PG_INIT_FAILED" : "PG_INVALID_DATA";
     let host: string | undefined;
     try {
@@ -154,11 +169,27 @@ process.once("message", async (options: Required<ClusterOptions>) => {
             await initialize(options.pgdata, options.password, host);
         }
         await verifyVersion(options.pgdata);
+        const { stdout } = await promisify(execFile)(
+            pgBinary("pg_controldata"),
+            ["-D", options.pgdata],
+            { signal, timeout: 5000 },
+        );
+        const systemId = /^Database system identifier:\s+(\d+)$/m.exec(
+            stdout,
+        )?.[1];
+        if (!systemId || (options.systemId && systemId !== options.systemId)) {
+            failure = "CLUSTER_MISMATCH";
+            throw new Error(failure);
+        }
         signal.throwIfAborted();
         failure = "PG_START_FAILED";
-        await serve(options, host);
-    } catch {
-        if (process.connected) process.send?.(failure);
+        await serve(options, host, systemId);
+    } catch (error) {
+        const stderr = (error as { stderr?: string }).stderr;
+        const cause = stderr?.includes("No space left on device")
+            ? "ENOSPC"
+            : errorCode(error);
+        if (process.connected) process.send?.({ error: failure, cause });
     } finally {
         if (host) await rm(host, { recursive: true, force: true });
         if (process.connected) process.disconnect?.();

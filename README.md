@@ -6,7 +6,7 @@
 
 ## 本地开发
 
-使用 Linux x86_64（glibc 2.36+）、Node.js 26 和 pnpm 12.10.1。以非 root 用户在仓库根目录执行：
+使用 Linux x86_64（glibc 2.36+、util-linux 的 `/usr/bin/setpriv`）、Node.js 26 和 pnpm 12.10.1。以非 root 用户在仓库根目录执行：
 
 ```sh
 pnpm install --frozen-lockfile

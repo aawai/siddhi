@@ -1,4 +1,6 @@
 import { homedir } from "node:os";
+import { access, constants } from "node:fs/promises";
+import { pgBinary } from "./runtime.ts";
 import { join } from "node:path";
 import pg from "pg";
 import { migrate } from "reylo";
@@ -32,6 +34,14 @@ async function initializeDatabase(
         ssl: false,
         connectionTimeoutMillis: 5000,
     });
+    admin.on("error", (error) =>
+        console.error(
+            JSON.stringify({
+                event: "bootstrap_connection",
+                code: errorCode(error),
+            }),
+        ),
+    );
     await admin.connect();
     try {
         await admin.query(
@@ -46,12 +56,26 @@ async function initializeDatabase(
 
 async function verifyIdentity(pool: pg.Pool, id: string) {
     const current = await state.run(pool);
-    if (!current || current.id !== id || current.pg_major !== 19)
+    if (
+        !current ||
+        current.id !== id ||
+        current.pg_major !== 19 ||
+        current.format_version !== 1
+    )
         throw failure("IDENTITY_MISMATCH");
     return current;
 }
 
 export async function openDatabase(directory = dataDirectory()) {
+    if (process.getuid?.() === 0) throw failure("UNPRIVILEGED_USER_REQUIRED");
+    try {
+        await access("/usr/bin/setpriv", constants.X_OK);
+        pgBinary("initdb");
+        pgBinary("pg_controldata");
+        pgBinary("postgres");
+    } catch (error) {
+        throw failure("PG_RUNTIME_UNAVAILABLE", error);
+    }
     const { root, release } = await lockRoot(directory);
     let cluster: Awaited<ReturnType<typeof launchCluster>> | undefined;
     let pool: pg.Pool | undefined;
@@ -67,11 +91,17 @@ export async function openDatabase(directory = dataDirectory()) {
         }
     }
     try {
-        const { keys, pgdata, id: existing } = await installation(root);
+        const {
+            keys,
+            pgdata,
+            id: existing,
+            systemId,
+        } = await installation(root);
         cluster = await launchCluster({
             pgdata,
             initialize: existing === null,
             password: keys.admin,
+            systemId,
         });
         const { host, port } = cluster;
         if (!existing) await initializeDatabase(host, port, keys);
@@ -82,7 +112,10 @@ export async function openDatabase(directory = dataDirectory()) {
             database: "siddhi",
             password: keys.application,
             ssl: false,
-            connectionTimeoutMillis: 5000,
+            connectionTimeoutMillis: 3000,
+            statement_timeout: 15000,
+            lock_timeout: 1500,
+            query_timeout: 18000,
         };
         const db = (pool = new pg.Pool(connection));
         db.on("error", (error) =>
@@ -105,10 +138,11 @@ export async function openDatabase(directory = dataDirectory()) {
         if (
             !current ||
             current.pg_major !== 19 ||
+            current.format_version !== 1 ||
             (existing && existing !== current.id)
         )
             throw failure("IDENTITY_MISMATCH");
-        if (!existing) await markInstalled(root, current.id);
+        if (!existing) await markInstalled(root, current.id, cluster.systemId);
         const { id, generation, safe_mode: safeMode } = current;
         let stopping: Promise<void> | undefined;
         return {
@@ -119,7 +153,7 @@ export async function openDatabase(directory = dataDirectory()) {
             connection,
             pool: db,
             async ready() {
-                if (stopping || safeMode) return false;
+                if (stopping || safeMode || !cluster?.running()) return false;
                 try {
                     const live = await verifyIdentity(db, id);
                     return live.generation === generation && !live.safe_mode;

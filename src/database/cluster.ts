@@ -7,12 +7,15 @@ export interface ClusterOptions {
     password: string;
     initialize: boolean;
     port?: number;
+    systemId?: string;
 }
 
 export interface Endpoint {
     host: string;
     port: number;
     pid: number;
+    supervisorPid: number;
+    systemId: string;
 }
 
 export async function launchCluster(options: ClusterOptions) {
@@ -37,10 +40,14 @@ export async function launchCluster(options: ClusterOptions) {
         env: { LC_ALL: "C", PATH: "/usr/bin:/bin" },
         stdio: ["ignore", "ignore", "ignore", "ipc"],
     });
+    let active = true;
     const closed = new Promise<number | null>((resolve) => {
         // There are no stdio streams to drain. Node may omit close after
         // the parent disconnects IPC; exit confirms the supervisor was reaped.
-        supervisor.once("exit", resolve);
+        supervisor.once("exit", (code) => {
+            active = false;
+            resolve(code);
+        });
         supervisor.on("error", () => {
             if (!supervisor.pid) resolve(null);
             else if (supervisor.connected) supervisor.disconnect();
@@ -51,13 +58,22 @@ export async function launchCluster(options: ClusterOptions) {
         if ((await closed) !== 0) throw failure("PG_STOP_FAILED");
     }
 
-    return new Promise<Endpoint & { stop: typeof stop }>((resolve, reject) => {
-        let reason = "PG_START_FAILED";
-        supervisor.once("message", (message: Endpoint | string) => {
-            if (typeof message === "string") reason = message;
-            else resolve({ ...message, stop });
-        });
-        void closed.then(() => reject(failure(reason)));
-        supervisor.send({ ...options, port });
-    });
+    return new Promise<Endpoint & { stop: typeof stop; running(): boolean }>(
+        (resolve, reject) => {
+            let reason = failure("PG_START_FAILED");
+            supervisor.once(
+                "message",
+                (message: Endpoint | { error: string; cause?: string }) => {
+                    if ("error" in message)
+                        reason = failure(
+                            message.error,
+                            message.cause ? failure(message.cause) : undefined,
+                        );
+                    else resolve({ ...message, stop, running: () => active });
+                },
+            );
+            void closed.then(() => reject(reason));
+            supervisor.send({ ...options, port });
+        },
+    );
 }

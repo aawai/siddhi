@@ -9,7 +9,7 @@ import { pgBinary } from "../../src/database/runtime.ts";
 import { openDatabase } from "../../src/database/instance.ts";
 
 const exec = promisify(execFile);
-test("an unrelated PostgreSQL service keeps its data and connection with port 5432 occupied", async (t) => {
+test("an unrelated PostgreSQL service keeps its data and connection on the same Unix socket port number", async (t) => {
     const original = await dataRoot(t);
     const data = join(original, "unmanaged");
     const managed = await dataRoot(t);

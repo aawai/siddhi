@@ -17,6 +17,7 @@ const markerName = ".siddhi-instance.json";
 const credentialsName = ".siddhi-pg.json";
 const marker = z.strictObject({
     installationId: z.uuid(),
+    systemId: z.string().regex(/^\d+$/),
     pgMajor: z.literal(19),
     formatVersion: z.literal(1),
 });
@@ -98,7 +99,7 @@ export async function installation(root: string) {
         await writePrivate(join(root, credentialsName), JSON.stringify(keys));
         for (const dir of ["objects", "backups", "journal"])
             await mkdir(join(root, dir), { mode: 0o700 });
-        return { keys, pgdata, id: null };
+        return { keys, pgdata, id: null, systemId: undefined };
     }
     if (!entries.includes(markerName)) throw failure("UNKNOWN_DIRECTORY");
     try {
@@ -110,15 +111,25 @@ export async function installation(root: string) {
         );
         for (const dir of ["pgdata", "objects", "backups", "journal"])
             await privatePath(join(root, dir), true);
-        return { keys, pgdata, id: info.installationId };
+        return {
+            keys,
+            pgdata,
+            id: info.installationId,
+            systemId: info.systemId,
+        };
     } catch (error) {
         throw failure("INVALID_INSTALLATION", error);
     }
 }
 
-export async function markInstalled(root: string, installationId: string) {
+export async function markInstalled(
+    root: string,
+    installationId: string,
+    systemId: string,
+) {
     const info = marker.parse({
         installationId,
+        systemId,
         pgMajor: 19,
         formatVersion: 1,
     });

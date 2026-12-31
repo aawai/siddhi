@@ -11,6 +11,7 @@ const tools = [
     "initdb",
     "postgres",
     "pg_ctl",
+    "pg_controldata",
     "pg_isready",
     "pg_dump",
     "pg_restore",
