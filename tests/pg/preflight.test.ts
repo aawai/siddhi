@@ -20,7 +20,8 @@ test("a missing runtime never claims the root and a corrected install can use it
     const fixture = await dataRoot(t);
     const data = join(fixture, "empty");
     await mkdir(data, { mode: 0o700 });
-    await cp("src/database", join(fixture, "src/database"), {
+    await symlink(resolve("shared"), join(fixture, "shared"));
+    await cp("src", join(fixture, "src"), {
         recursive: true,
     });
     await symlink(resolve("node_modules"), join(fixture, "node_modules"));

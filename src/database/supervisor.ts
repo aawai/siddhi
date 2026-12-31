@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { Client } from "pg";
 import type { ClusterOptions, Endpoint } from "./cluster.ts";
 import { pgBinary } from "./runtime.ts";
+import { systemIdentifier } from "./system-id.ts";
 import { errorCode, failure as databaseFailure } from "./storage.ts";
 import { monitorDiskSpace } from "./diagnostics.ts";
 
@@ -174,15 +175,8 @@ process.once("message", async (options: Launch) => {
             await initialize(options.pgdata, options.password, host);
         }
         await verifyVersion(options.pgdata);
-        const { stdout } = await promisify(execFile)(
-            pgBinary("pg_controldata"),
-            ["-D", options.pgdata],
-            { signal, timeout: 5000 },
-        );
-        const systemId = /^Database system identifier:\s+(\d+)$/m.exec(
-            stdout,
-        )?.[1];
-        if (!systemId || (options.systemId && systemId !== options.systemId)) {
+        const systemId = await systemIdentifier(options.pgdata, signal);
+        if (options.systemId && systemId !== options.systemId) {
             failure = "CLUSTER_MISMATCH";
             throw new Error(failure);
         }

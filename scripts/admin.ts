@@ -1,0 +1,74 @@
+import { join } from "node:path";
+import { z } from "zod";
+import { readFile } from "node:fs/promises";
+import { openDatabase } from "../src/database/instance.ts";
+import { createBackup } from "../src/database/backup.ts";
+import {
+    issueRecoveryToken,
+    reviewAccess,
+    resumeAccess,
+} from "../src/database/recovery-access.ts";
+import { errorCode, failure, readPrivate } from "../src/database/storage.ts";
+
+const [command, argument, confirmation] = process.argv.slice(2);
+async function run() {
+    if (
+        !command ||
+        ![
+            "backup",
+            "verify",
+            "restore",
+            "recovery-token",
+            "review",
+            "resume",
+        ].includes(command)
+    )
+        throw failure("INVALID_COMMAND");
+    const confirmed = command === "restore" || command === "resume";
+    const needsInput = confirmed || command === "verify";
+    if (confirmed && (!argument || confirmation !== "--confirm"))
+        throw failure("CONFIRMATION_REQUIRED");
+    if (process.argv.length !== (confirmed ? 5 : needsInput ? 4 : 3))
+        throw failure("INVALID_ARGUMENTS");
+    if (
+        (command === "verify" || command === "restore") &&
+        !z.uuidv7().safeParse(argument).success
+    )
+        throw failure("INVALID_BACKUP");
+    const db = await openDatabase(undefined, "admin");
+    try {
+        if (command === "backup") {
+            if (!(await db.ready())) throw failure("NOT_READY");
+            const point = await createBackup(db, "manual");
+            return { backup: point, warning: "仅本机备份不防整盘损坏。" };
+        }
+        if (command === "verify" || command === "restore") {
+            return await db.restore(argument!, command === "restore");
+        }
+        if (command === "recovery-token") {
+            await issueRecoveryToken(db);
+            return { file: "recovery-token", expiresInMinutes: 15 };
+        }
+        if (command === "review") return await reviewAccess(db);
+        const selection = JSON.parse(await readFile(argument!, "utf8"));
+        await resumeAccess(
+            db,
+            await readPrivate(join(db.root, "recovery-token")),
+            selection,
+        );
+        return { generation: db.generation, manualAccess: true };
+    } finally {
+        await db.stop();
+    }
+}
+try {
+    console.log(JSON.stringify(await run(), null, 2));
+} catch (error) {
+    console.error(
+        JSON.stringify({
+            code: errorCode(error),
+            cause: errorCode((error as Error).cause),
+        }),
+    );
+    process.exitCode = 1;
+}

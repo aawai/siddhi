@@ -6,3 +6,355 @@ create table installation (
     generation integer not null default 1 check (generation > 0),
     safe_mode boolean not null default false
 );
+
+create table accounts (
+    id uuid primary key default uuidv7(),
+    handle text not null unique,
+    password_hash text not null,
+    local_owner boolean not null default false,
+    disabled_at timestamptz,
+    created_at timestamptz not null default now()
+);
+create unique index one_local_owner on accounts (local_owner) where local_owner;
+create table sessions (
+    id uuid primary key default uuidv7(),
+    token_hash text not null unique,
+    user_id uuid not null references accounts,
+    generation integer not null check (generation > 0),
+    expires_at timestamptz not null
+);
+create index user_sessions on sessions(user_id);
+create table workspaces (
+    id uuid primary key default uuidv7(),
+    name text not null,
+    personal_owner uuid unique references accounts,
+    created_at timestamptz not null default now()
+);
+create table members (
+    workspace_id uuid not null references workspaces,
+    user_id uuid not null references accounts,
+    role text not null check (role in ('owner','member')),
+    active boolean not null default true,
+    primary key (workspace_id,user_id)
+);
+create table projects (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null references workspaces,
+    name text not null,
+    private boolean not null,
+    owner_id uuid not null,
+    archived_at timestamptz,
+    unique (workspace_id,id),
+    foreign key (workspace_id,owner_id) references members
+);
+create table project_members (
+    workspace_id uuid not null,
+    project_id uuid not null,
+    user_id uuid not null,
+    primary key (project_id,user_id),
+    foreign key (workspace_id,project_id) references projects(workspace_id,id),
+    foreign key (workspace_id,user_id) references members
+);
+create table invitations (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null references workspaces,
+    project_id uuid,
+    token_hash text not null unique,
+    generation integer not null check (generation > 0),
+    issuer_id uuid not null,
+    expires_at timestamptz not null,
+    used_by uuid references accounts,
+    revoked_at timestamptz,
+    foreign key (workspace_id,project_id) references projects(workspace_id,id),
+    foreign key (workspace_id,issuer_id) references members
+);
+
+create table documents (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null references workspaces,
+    project_id uuid,
+    author_id uuid not null,
+    private boolean not null default false,
+    revision integer not null default 1 check (revision >= 1),
+    updated_at timestamptz not null default now(),
+    unique (workspace_id,id),
+    foreign key (workspace_id,project_id) references projects(workspace_id,id),
+    foreign key (workspace_id,author_id) references members
+);
+create table document_revisions (
+    workspace_id uuid not null,
+    document_id uuid not null,
+    revision integer not null check (revision >= 1),
+    title text not null,
+    body jsonb not null check (jsonb_typeof(body) = 'object' and (body->>'type' = 'doc') is true),
+    digest text not null,
+    author_id uuid not null,
+    created_at timestamptz not null default now(),
+    primary key (document_id,revision),
+    foreign key (workspace_id,document_id) references documents(workspace_id,id),
+    foreign key (workspace_id,author_id) references members
+);
+alter table documents add constraint document_head foreign key (id,revision) references document_revisions(document_id,revision) deferrable initially deferred;
+create table document_blocks (
+    document_id uuid not null,
+    revision integer not null,
+    block_id uuid not null,
+    ordinal integer not null check(ordinal >= 0),
+    plain_text text not null,
+    primary key (document_id, revision, block_id),
+    unique (document_id, revision, ordinal),
+    foreign key (document_id,revision) references document_revisions
+);
+create table anchors (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    document_id uuid not null,
+    revision integer not null,
+    block_id uuid not null,
+    start_offset integer not null check (start_offset >= 0),
+    end_offset integer not null check (end_offset > start_offset),
+    quote text not null,
+    context_hash text not null,
+    unique (workspace_id,id),
+    foreign key (workspace_id,document_id) references documents(workspace_id,id),
+    foreign key (document_id,revision,block_id) references document_blocks
+);
+
+create table items (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null references workspaces,
+    project_id uuid,
+    owner_id uuid not null,
+    assignee_id uuid,
+    title text not null,
+    description text not null default '',
+    private boolean not null default false,
+    kind text not null check (kind in ('quick','standard')),
+    status text not null default 'pending' check (status in ('pending','working','review','done','cancelled')),
+    revision integer not null default 1 check (revision >= 1),
+    anchor_id uuid,
+    agreement_id uuid,
+    candidate_id uuid,
+    accepted_id uuid,
+    delivered_id uuid,
+    published_id uuid,
+    round_id uuid,
+    updated_at timestamptz not null default now(),
+    unique (workspace_id,id),
+    foreign key (workspace_id,project_id) references projects(workspace_id,id),
+    foreign key (workspace_id,owner_id) references members,
+    foreign key (workspace_id,assignee_id) references members,
+    foreign key (workspace_id,anchor_id) references anchors(workspace_id,id),
+    check (status <> 'review' or (agreement_id is not null and candidate_id is not null and round_id is not null)),
+    check (status <> 'done' or (accepted_id is not null and delivered_id is not null and round_id is not null))
+);
+create index workspace_items on items(workspace_id,updated_at desc,id);
+create index workspace_documents on documents(workspace_id,updated_at desc,id);
+create table questions (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    item_id uuid not null,
+    author_id uuid not null,
+    respondent_id uuid not null,
+    body text not null,
+    blocking boolean not null,
+    created_at timestamptz not null default now(),
+    unique (workspace_id,id),
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (workspace_id,author_id) references members,
+    foreign key (workspace_id,respondent_id) references members
+);
+create index item_questions on questions(item_id);
+create table answers (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    question_id uuid not null,
+    body text not null,
+    author_id uuid not null,
+    created_at timestamptz not null default now(),
+    foreign key (workspace_id,question_id) references questions(workspace_id,id),
+    foreign key (workspace_id,author_id) references members
+);
+create index question_answers on answers(question_id);
+create table decisions (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    question_id uuid not null,
+    predecessor_id uuid,
+    body text not null,
+    author_id uuid not null,
+    created_at timestamptz not null default now(),
+    unique (question_id,id),
+    unique nulls not distinct (question_id,predecessor_id),
+    foreign key (workspace_id,question_id) references questions(workspace_id,id),
+    foreign key (question_id,predecessor_id) references decisions(question_id,id),
+    foreign key (workspace_id,author_id) references members
+);
+
+create table agreements (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    item_id uuid not null,
+    version integer not null check (version >= 1),
+    status text not null check (status in ('draft','pending','active','superseded')),
+    snapshot jsonb not null check (jsonb_typeof(snapshot)='object'),
+    acceptor_id uuid not null,
+    author_id uuid not null,
+    created_at timestamptz not null default now(),
+    unique (item_id,version),
+    unique (item_id,id),
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (workspace_id,acceptor_id) references members,
+    foreign key (workspace_id,author_id) references members
+);
+create unique index active_agreement on agreements(item_id) where status='active';
+create unique index proposed_agreement on agreements(item_id) where status in ('draft','pending');
+create table conditions (
+    agreement_id uuid not null references agreements,
+    id uuid not null default uuidv7(),
+    revision integer not null default 1 check (revision >= 1),
+    ordinal integer not null check(ordinal >= 0),
+    body text not null,
+    required boolean not null default true,
+    primary key (agreement_id,id),
+    unique (agreement_id,id,revision),
+    unique (agreement_id,ordinal)
+);
+create table candidates (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    item_id uuid not null,
+    agreement_id uuid not null,
+    version integer not null check (version >= 1),
+    parent_id uuid,
+    author_id uuid not null,
+    body text not null,
+    digest text not null,
+    status text not null check (status in ('submitted','review','returned','accepted','abandoned')),
+    created_at timestamptz not null default now(),
+    unique (item_id,version),
+    unique (item_id,id),
+    unique (agreement_id,id),
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (workspace_id,author_id) references members,
+    foreign key (item_id,parent_id) references candidates(item_id,id),
+    foreign key (item_id,agreement_id) references agreements(item_id,id)
+);
+create table evidence (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    item_id uuid not null,
+    agreement_id uuid not null,
+    candidate_id uuid not null,
+    condition_id uuid not null,
+    condition_revision integer not null,
+    author_id uuid not null,
+    verdict text not null check (verdict in ('pass','fail','review')),
+    body text not null,
+    created_at timestamptz not null default now(),
+    unique (candidate_id,condition_id,id),
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (workspace_id,author_id) references members,
+    foreign key (item_id,candidate_id) references candidates(item_id,id),
+    foreign key (agreement_id,candidate_id) references candidates(agreement_id,id),
+    foreign key (agreement_id,condition_id,condition_revision) references conditions(agreement_id,id,revision)
+);
+create table review_rounds (
+    id uuid primary key default uuidv7(),
+    item_id uuid not null,
+    agreement_id uuid not null,
+    candidate_id uuid not null,
+    status text not null check (status in ('pending','signed','returned','invalidated')),
+    created_at timestamptz not null default now(),
+    unique (item_id,id),
+    unique (id,candidate_id),
+    foreign key (item_id,agreement_id) references agreements(item_id,id),
+    foreign key (agreement_id,candidate_id) references candidates(agreement_id,id)
+);
+create unique index pending_round on review_rounds(item_id) where status='pending';
+create table round_evidence (
+    round_id uuid not null,
+    candidate_id uuid not null,
+    condition_id uuid not null,
+    evidence_id uuid not null,
+    primary key (round_id,condition_id),
+    foreign key (round_id,candidate_id) references review_rounds(id,candidate_id),
+    foreign key (candidate_id,condition_id,evidence_id) references evidence(candidate_id,condition_id,id)
+);
+create table signatures (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    item_id uuid not null,
+    round_id uuid not null,
+    signer_id uuid not null,
+    verdict text not null check (verdict in ('accepted','returned')),
+    reason text not null default '',
+    created_at timestamptz not null default now(),
+    check (verdict <> 'returned' or length(trim(reason)) > 0),
+    unique (round_id,signer_id),
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (workspace_id,signer_id) references members,
+    foreign key (item_id,round_id) references review_rounds(item_id,id)
+);
+alter table items add constraint active_agreement_ref foreign key (id,agreement_id) references agreements(item_id,id);
+alter table items add constraint current_candidate_ref foreign key (id,candidate_id) references candidates(item_id,id);
+alter table items add constraint accepted_candidate_ref foreign key (id,accepted_id) references candidates(item_id,id);
+alter table items add constraint delivered_candidate_ref foreign key (id,delivered_id) references candidates(item_id,id);
+alter table items add constraint published_candidate_ref foreign key (id,published_id) references candidates(item_id,id);
+alter table items add constraint review_round_ref foreign key (id,round_id) references review_rounds(item_id,id);
+
+create table receipts (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    actor_id uuid not null,
+    command text not null,
+    operation_id uuid not null,
+    digest text not null,
+    resource_id uuid not null,
+    result jsonb not null,
+    created_at timestamptz not null default now(),
+    unique (workspace_id,actor_id,command,operation_id),
+    foreign key (workspace_id,actor_id) references members
+);
+create table audit (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid references workspaces,
+    actor_id uuid references accounts,
+    command text not null,
+    operation_id uuid,
+    resource_id uuid,
+    details jsonb not null default '{}'::jsonb,
+    created_at timestamptz not null default now()
+);
+create index resource_history on audit(workspace_id,resource_id,id);
+create table outbox (
+    id uuid primary key default uuidv7(),
+    audit_id uuid not null unique references audit,
+    generation integer not null check (generation > 0),
+    dispatched_at timestamptz,
+    created_at timestamptz not null default now()
+);
+create table backups (
+    id uuid primary key default uuidv7(),
+    installation_id uuid not null references installation(id),
+    generation integer not null check (generation > 0),
+    trigger_kind text not null check (trigger_kind in ('manual','migration')),
+    state text not null check (state in ('creating','verified','failed')),
+    checksum text,
+    created_at timestamptz not null default now(),
+    finished_at timestamptz,
+    error_code text,
+    check (state <> 'verified' or (checksum is not null and finished_at is not null))
+);
+create table recoveries (
+    id uuid primary key default uuidv7(),
+    installation_id uuid not null references installation(id),
+    generation integer not null unique check (generation > 1),
+    backup_id uuid not null,
+    backup_at timestamptz not null,
+    switch_at timestamptz,
+    token_hash text,
+    token_expires timestamptz,
+    completed_at timestamptz,
+    reviewed_users uuid[] not null default '{}'
+);

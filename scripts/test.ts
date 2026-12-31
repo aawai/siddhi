@@ -4,7 +4,7 @@ import { spec } from "node:test/reporters";
 
 const files = globSync("tests/" + process.argv[2] + "/**/*.test.ts");
 if (!files.length) throw new Error("No test files found");
-const stream = run({ files });
+const stream = run({ files, concurrency: 3 });
 let passed = 0;
 stream.on("test:fail", () => {
     process.exitCode = 1;

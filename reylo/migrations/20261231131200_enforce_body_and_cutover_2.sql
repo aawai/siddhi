@@ -1,0 +1,1 @@
+alter table document_revisions validate constraint document_revisions_body_check;
