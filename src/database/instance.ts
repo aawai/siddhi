@@ -8,7 +8,7 @@ import { finishSwitch, beginSwitch } from "./switch.ts";
 import { prepareRestore } from "./isolation.ts";
 import { migrateExisting } from "./migrations.ts";
 import { reclaimStages } from "./stages.ts";
-import { migrate } from "reylo";
+import { assertMigrationRoot, migrateLocked } from "./history.ts";
 import { launchCluster } from "./cluster.ts";
 import state from "./state.sql";
 import {
@@ -37,6 +37,7 @@ export async function openDatabase(
     } catch (error) {
         throw failure("PG_RUNTIME_UNAVAILABLE", error);
     }
+    await assertMigrationRoot();
     const { root, release } = await lockRoot(directory, boot);
     let cluster: Awaited<ReturnType<typeof launchCluster>> | undefined;
     let pool: pg.Pool | undefined;
@@ -86,10 +87,9 @@ export async function openDatabase(
                             connection,
                             generation: before.generation,
                         },
-                        keys,
                         before.safe_mode,
                     );
-                else await migrate(db);
+                else await migrateLocked(db);
             } catch (error) {
                 throw failure("MIGRATION_FAILED", error);
             }
@@ -111,8 +111,8 @@ export async function openDatabase(
                 [switchedAt, generation, id],
             );
         const target = { root, id, generation, connection, pool: db };
-        async function ready() {
-            if (stopping || safeMode || !running.running()) return false;
+        async function liveCluster() {
+            if (stopping || !running.running()) return false;
             try {
                 // Smart shutdown rejects new sessions while pooled sessions still answer.
                 const status = (
@@ -124,7 +124,10 @@ export async function openDatabase(
                 )
                     return false;
                 const live = await verifyIdentity(db, id);
-                return live.generation === generation && !live.safe_mode;
+                return (
+                    live.generation === generation &&
+                    live.safe_mode === safeMode
+                );
             } catch (error) {
                 console.error(
                     JSON.stringify({
@@ -138,9 +141,10 @@ export async function openDatabase(
         return {
             ...target,
             safeMode,
-            ready,
+            ready: async () => !safeMode && (await liveCluster()),
             async restore(backupId: string, confirm: boolean) {
-                if (!(await ready())) throw failure("NOT_READY");
+                if ((safeMode && boot) || !(await liveCluster()))
+                    throw failure("NOT_READY");
                 const {
                     manifest,
                     stage,

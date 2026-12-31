@@ -9,7 +9,7 @@ import type { DatabaseTarget } from "./target.ts";
 
 const approvals = z.strictObject({
     generation: z.int().min(2),
-    backupId: z.uuid(),
+    backupId: z.uuid().toLowerCase(),
     userIds: z.array(z.uuid()),
     memberships: z.array(
         z.strictObject({

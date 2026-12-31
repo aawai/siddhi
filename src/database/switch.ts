@@ -31,14 +31,22 @@ async function exists(path: string) {
         throw error;
     }
 }
-async function makeReadOnly(path: string) {
+async function requireOwned(path: string) {
+    const file = await lstat(path);
+    if (file.uid !== process.getuid?.() || (file.isFile() && file.nlink !== 1))
+        throw failure("UNSAFE_STORAGE_OWNER");
+}
+async function inspectRetained(path: string, freeze: boolean) {
+    await requireOwned(path);
     for (const entry of await readdir(path, { withFileTypes: true })) {
         const item = join(path, entry.name);
-        if (entry.isDirectory()) await makeReadOnly(item);
-        else if (entry.isFile()) await chmod(item, 0o400);
-        else throw failure("UNSUPPORTED_STORAGE_ENTRY");
+        if (entry.isDirectory()) await inspectRetained(item, freeze);
+        else if (entry.isFile()) {
+            await requireOwned(item);
+            if (freeze) await chmod(item, 0o400);
+        } else throw failure("UNSUPPORTED_STORAGE_ENTRY");
     }
-    await chmod(path, 0o500);
+    if (freeze) await chmod(path, 0o500);
 }
 
 export async function beginSwitch(root: string, plan: SwitchPlan) {
@@ -60,6 +68,7 @@ export async function beginSwitch(root: string, plan: SwitchPlan) {
         (await systemIdentifier(staged)) !== plan.replacement
     )
         throw failure("CLUSTER_MISMATCH");
+    await inspectRetained(active, false);
     await syncDirectory(dirname(staged));
     await writePrivate(join(root, switchFile), JSON.stringify(plan));
     await syncDirectory(root);
@@ -105,7 +114,7 @@ export async function finishSwitch(root: string) {
         await rename(active, old);
         await syncDirectory(root);
     }
-    await makeReadOnly(old);
+    await inspectRetained(old, true);
     if (hasStage) {
         await rename(staged, active);
         await syncDirectory(dirname(staged));

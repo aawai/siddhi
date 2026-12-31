@@ -8,7 +8,6 @@ import { Client } from "pg";
 import { z } from "zod";
 import { pgBinary } from "./runtime.ts";
 import {
-    errorCode,
     failure,
     readPrivate,
     writePrivate,
@@ -78,7 +77,10 @@ async function checksum(path: string) {
     return hash.digest("hex");
 }
 
-async function snapshot(db: DatabaseTarget, info: Omit<Manifest, "checksum">) {
+export async function snapshot(
+    db: DatabaseTarget,
+    info: Omit<Manifest, "checksum">,
+) {
     const backups = await backupsDirectory(db.root);
     const staging = await mkdtemp(join(backups, ".creating-"));
     try {
@@ -115,64 +117,14 @@ async function snapshot(db: DatabaseTarget, info: Omit<Manifest, "checksum">) {
     }
 }
 
-export async function createBackup(
-    db: DatabaseTarget,
-    kind: Manifest["kind"],
-): Promise<Manifest> {
-    const result = await db.pool.query<{ id: string; recording: boolean }>(
-        `select uuidv7() as id, to_regclass('public.backups') is not null as recording`,
-    );
-    const { id, recording } = result.rows[0]!;
-    if (!recording && kind !== "migration")
-        throw failure("BACKUP_SCHEMA_REQUIRED");
-    const createdAt = new Date().toISOString();
-    const info = {
-        id,
-        installationId: db.id,
-        generation: db.generation,
-        kind,
-        createdAt,
-    };
-    if (!recording) return snapshot(db, info);
-
-    // Record the outcome after pg_dump so a restored snapshot cannot contain
-    // its own permanently unfinished backup record.
-    let saved: Manifest | undefined;
-    let reason: string | undefined;
-    try {
-        saved = await snapshot(db, info);
-        return saved;
-    } catch (error) {
-        reason = errorCode(error);
-        throw error;
-    } finally {
-        await db.pool.query(
-            `insert into backups (id, installation_id, generation, trigger_kind,
-                created_at, state, checksum, error_code, finished_at)
-             values ($1, $2, $3, $4, $5, $6, $7, $8, now())`,
-            [
-                id,
-                db.id,
-                db.generation,
-                kind,
-                createdAt,
-                saved ? "verified" : "failed",
-                saved?.checksum,
-                reason,
-            ],
-        );
-    }
-}
-
 export async function readBackup(
     db: DatabaseTarget,
-    id: string,
+    input: string,
 ): Promise<Manifest> {
     try {
+        const id = manifest.shape.id.parse(input).toLowerCase();
         const backups = await backupsDirectory(db.root);
-        const dir = await privateDirectory(
-            join(backups, manifest.shape.id.parse(id)),
-        );
+        const dir = await privateDirectory(join(backups, id));
         const saved = manifest.parse(
             JSON.parse(await readPrivate(join(dir, "manifest.json"))),
         );
@@ -231,7 +183,7 @@ export async function restoreBackup(
             "--exit-on-error",
             "--no-owner",
             "--no-acl",
-            join(db.root, "backups", id, "data.dump"),
+            join(db.root, "backups", saved.id, "data.dump"),
         ],
         target,
     );

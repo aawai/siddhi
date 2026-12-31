@@ -1,20 +1,12 @@
-import { migrationsPending } from "./history.ts";
-import { migrate } from "reylo";
-import { createBackup } from "./archive.ts";
-import { prepareRestore } from "./isolation.ts";
+import { migrateLocked, migrationsPending } from "./history.ts";
+import { createBackup } from "./backup.ts";
 import { failure } from "./storage.ts";
 import type { DatabaseTarget } from "./target.ts";
-import type { Keys } from "./pool.ts";
 
-export async function migrateExisting(
-    db: DatabaseTarget,
-    keys: Keys,
-    safeMode: boolean,
-) {
+export async function migrateExisting(db: DatabaseTarget, safeMode: boolean) {
     if (await migrationsPending(db.pool)) {
         if (safeMode) throw failure("RECOVERY_REQUIRED");
-        const point = await createBackup(db, "migration");
-        await prepareRestore(db, keys, point.id, false);
+        await createBackup(db, "migration");
     }
-    await migrate(db.pool);
+    await migrateLocked(db.pool);
 }

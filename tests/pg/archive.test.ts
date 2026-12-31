@@ -11,11 +11,8 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import {
-    createBackup,
-    readBackup,
-    restoreBackup,
-} from "../../src/database/archive.ts";
+import { createBackup } from "../../src/database/backup.ts";
+import { readBackup, restoreBackup } from "../../src/database/archive.ts";
 import { database, dataRoot } from "../support/database.ts";
 
 test("a failed dump records the failure without replacing the verified copy", async (t) => {
@@ -121,12 +118,46 @@ test("backup paths reject traversal and symlinks even to valid private data", as
     assert.deepEqual(await readdir(outside), [id]);
 });
 
-test("pre-migration snapshots do not require the backups table", async (t) => {
+test("a failed isolation check never records a verified backup", async (t) => {
     const db = await database(t);
-    await db.pool.query("drop table backups");
-    const saved = await createBackup(db, "migration");
-    assert.deepEqual(await readBackup(db, saved.id), saved);
+    await db.pool.query(
+        "insert into accounts(handle,password_hash,local_owner,disabled_at) values('owner','not-a-key',true,now())",
+    );
     await assert.rejects(createBackup(db, "manual"), {
-        code: "BACKUP_SCHEMA_REQUIRED",
+        code: "UNRECOVERABLE_OWNER",
     });
+    assert.deepEqual(
+        (await db.pool.query("select state,error_code from backups")).rows,
+        [{ state: "failed", error_code: "UNRECOVERABLE_OWNER" }],
+    );
+    await db.pool
+        .query(`with owner as (update accounts set disabled_at=null returning id),
+        personal as (insert into workspaces(name,personal_owner) select 'personal',id from owner returning id,personal_owner)
+        insert into members(workspace_id,user_id,role,active) select id,personal_owner,'owner',false from personal`);
+    await assert.rejects(createBackup(db, "manual"), {
+        code: "UNRECOVERABLE_OWNER",
+    });
+    await db.pool.query("update members set active=true");
+    await db.pool.query(
+        "with entry as (insert into audit(command) values('future') returning id) insert into outbox(audit_id,generation) select id,2 from entry",
+    );
+    await assert.rejects(createBackup(db, "manual"), {
+        code: "INVALID_RECOVERY_GENERATION",
+    });
+    assert.equal(await db.ready(), true);
+    await db.pool.query("alter table installation add column drift text");
+    await assert.rejects(
+        createBackup(db, "migration"),
+        /reylo migrate deploy refused/,
+    );
+    assert.equal(
+        (await db.pool.query("select from backups where state='verified'"))
+            .rowCount,
+        0,
+    );
+    assert.equal(
+        (await db.pool.query("select from backups where state='failed'"))
+            .rowCount,
+        4,
+    );
 });

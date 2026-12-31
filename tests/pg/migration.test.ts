@@ -11,6 +11,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { dataRoot } from "../support/database.ts";
 import { openDatabase } from "../../src/database/instance.ts";
+import { migrate } from "reylo";
+import { installation, markInstalled } from "../../src/database/storage.ts";
+import { launchCluster } from "../../src/database/cluster.ts";
+import { initialise, connect } from "../../src/database/pool.ts";
 import { readBackup } from "../../src/database/archive.ts";
 
 // Reylo fingerprints the last migration in a deployment. Run the real
@@ -39,17 +43,32 @@ test("legacy migration waits for a verified backup, a failed attempt leaves the 
     process.chdir(legacy);
     let installationId: string;
     try {
-        const initial = await openDatabase(root);
+        await assert.rejects(openDatabase(root), {
+            code: "MIGRATION_ROOT_MISMATCH",
+        });
+        assert.deepEqual(await readdir(root), []);
+        const { keys, pgdata } = await installation(root, true);
+        const cluster = await launchCluster({
+            pgdata,
+            initialize: true,
+            password: keys.admin,
+        });
         try {
-            installationId = initial.id;
-            assert.equal(
-                (await initial.pool.query("select from __reylo_migrations"))
-                    .rowCount,
-                1,
-            );
-            await initial.pool.query("update installation set generation=7");
+            await initialise(cluster.host, cluster.port, keys);
+            const { pool } = connect(cluster.host, cluster.port, keys);
+            try {
+                assert.deepEqual(await migrate(pool), [name]);
+                installationId = (
+                    await pool.query(
+                        "insert into installation(generation) values(7) returning id",
+                    )
+                ).rows[0].id;
+                await markInstalled(root, installationId, cluster.systemId);
+            } finally {
+                await pool.end();
+            }
         } finally {
-            await initial.stop();
+            await cluster.stop();
         }
     } finally {
         process.chdir(cwd);

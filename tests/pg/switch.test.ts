@@ -4,7 +4,7 @@ import { stat, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { test } from "node:test";
-import { createBackup } from "../../src/database/archive.ts";
+import { createBackup } from "../../src/database/backup.ts";
 import { openDatabase } from "../../src/database/instance.ts";
 import { readPrivate } from "../../src/database/storage.ts";
 import {
@@ -16,7 +16,14 @@ import { beginSwitch } from "../../src/database/switch.ts";
 import { reserveStage, stagedData } from "../../src/database/stages.ts";
 import { prepareRestore } from "../../src/database/isolation.ts";
 import { dataRoot } from "../support/database.ts";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import {
+    mkdtemp,
+    mkdir,
+    rm,
+    symlink,
+    unlink,
+    link as hardlink,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 
 async function rootForRecovery(t: import("node:test").TestContext) {
@@ -209,15 +216,26 @@ test("CLI refuses to claim an empty root but restores an installation that can n
     }
     await assert.rejects(openDatabase(root), { code: "MIGRATION_FAILED" });
     assert.equal(
-        JSON.parse((await admin(root, "verify", backup.id)).stdout).switched,
+        JSON.parse(
+            (await admin(root, "verify", backup.id.toUpperCase())).stdout,
+        ).switched,
         false,
     );
     assert.equal(
         JSON.parse(
-            (await admin(root, "restore", backup.id, "--confirm")).stdout,
+            (await admin(root, "restore", backup.id.toUpperCase(), "--confirm"))
+                .stdout,
         ).switched,
         true,
     );
+    // Frozen is not a dead end: an operator can select a different point.
+    const frozen = await openDatabase(root, "admin");
+    try {
+        assert.equal(await frozen.ready(), false);
+        assert.equal((await frozen.restore(backup.id, false)).switched, false);
+    } finally {
+        await frozen.stop();
+    }
     await admin(root, "recovery-token");
     const review = JSON.parse((await admin(root, "review")).stdout);
     assert.equal(review.generation, 2);
@@ -227,7 +245,7 @@ test("CLI refuses to claim an empty root but restores an installation that can n
         file,
         JSON.stringify({
             generation: review.generation,
-            backupId: review.backupId,
+            backupId: review.backupId.toUpperCase(),
             userIds: [],
             memberships: [],
             projects: [],
@@ -255,7 +273,12 @@ test("future snapshot history is rejected before cutover", async (t) => {
         await db.pool.query(
             "insert into __reylo_migrations(name,sql,applied_at) values('future.sql','select 1',now())",
         );
-        const point = await createBackup(db, "manual");
+        await assert.rejects(createBackup(db, "manual"), {
+            code: "UNSUPPORTED_MIGRATION_HISTORY",
+        });
+        const point = (
+            await db.pool.query("select id from backups where state='failed'")
+        ).rows[0];
         await db.pool.query(
             "delete from __reylo_migrations where name='future.sql'",
         );
@@ -279,6 +302,41 @@ test("an occupied retention path cannot leave a switch intent or an orphaned clu
     const stage = await prepareRestore(db, keys, point.id, true);
     await db.stop();
     const retained = join(root, "pgdata.before-2");
+    const link = join(root, "pgdata", "unsupported");
+    await symlink("PG_VERSION", link);
+    await assert.rejects(
+        beginSwitch(root, {
+            installationId: db.id,
+            generation: 2,
+            previous: marker.systemId,
+            replacement: stage.systemId,
+            stage: stage.stage,
+        }),
+        { code: "UNSUPPORTED_STORAGE_ENTRY" },
+    );
+    await assert.rejects(stat(join(root, ".siddhi-switch.json")), {
+        code: "ENOENT",
+    });
+    assert.equal(
+        (await stat(join(root, "pgdata", "PG_VERSION"))).mode & 0o777,
+        0o600,
+    );
+    await unlink(link);
+    const external = join(root, "private-not-managed");
+    await writeFile(external, "untouched", { mode: 0o600 });
+    await hardlink(external, link);
+    await assert.rejects(
+        beginSwitch(root, {
+            installationId: db.id,
+            generation: 2,
+            previous: marker.systemId,
+            replacement: stage.systemId,
+            stage: stage.stage,
+        }),
+        { code: "UNSAFE_STORAGE_OWNER" },
+    );
+    assert.equal((await stat(external)).mode & 0o777, 0o600);
+    await unlink(link);
     await mkdir(retained);
     await assert.rejects(
         beginSwitch(root, {
@@ -299,7 +357,15 @@ test("an occupied retention path cannot leave a switch intent or an orphaned clu
     await mkdir(stagedData(root, running));
     await writeFile(
         join(stagedData(root, running), "postmaster.pid"),
-        "process is stopping",
+        String(process.pid),
+        { mode: 0o600 },
+    );
+    const stale = await reserveStage(root, db.id);
+    await mkdir(stagedData(root, stale));
+    await writeFile(
+        join(stagedData(root, stale), "postmaster.pid"),
+        "2147483647\n",
+        { mode: 0o600 },
     );
     const live = await openDatabase(root);
     try {
@@ -308,6 +374,7 @@ test("an occupied retention path cannot leave a switch intent or an orphaned clu
         await assert.rejects(stat(stagedData(root, stage.stage)), {
             code: "ENOENT",
         });
+        await assert.rejects(stat(stagedData(root, stale)), { code: "ENOENT" });
         for (const path of [personal, retained, stagedData(root, running)])
             assert.ok((await stat(path)).isDirectory());
     } finally {

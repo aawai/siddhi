@@ -45,7 +45,11 @@ export async function discardStage(root: string, id: string, stage: string) {
         throw error;
     }
     try {
-        await lstat(join(dir, "pgdata", "postmaster.pid"));
+        const data = await readPrivate(join(dir, "pgdata", "postmaster.pid"));
+        const pid = Number(data.split("\n", 1)[0]);
+        if (!Number.isSafeInteger(pid) || pid < 1) return;
+        // Linux: a process that still exists (even a reused PID) wins over cleanup.
+        await lstat("/proc/" + pid);
         return;
     } catch (error) {
         if (errorCode(error) !== "ENOENT") throw error;

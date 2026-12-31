@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
 import { openDatabase } from "../src/database/instance.ts";
-import { createBackup } from "../src/database/archive.ts";
+import { createBackup } from "../src/database/backup.ts";
 import {
     issueRecoveryToken,
     reviewAccess,
