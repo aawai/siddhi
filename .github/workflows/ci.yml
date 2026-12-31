@@ -27,5 +27,3 @@ jobs:
             - run: pnpm test:unit
             - run: pnpm exec playwright install --with-deps chromium
             - run: pnpm test:e2e
-            - name: M1-01 temporary negative merge-gate probe
-              run: exit 1
