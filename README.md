@@ -38,3 +38,12 @@ pnpm start
 核心工作台不启动模型请求。管理员可以独立运行 `pnpm models:list`，只对 OpenAI 兼容基地址发起一次只读的 `GET /models`，不发送文档、不生成内容、不跟随重定向。这不是模型运行或计费授权。
 
 通过宿主的私有环境设置 `SIDDHI_MODEL_URL`（例如 `https://models.example/v1`）和 `SIDDHI_MODEL_KEY`。密钥不要写进命令参数、版本库或浏览器。使用明文 HTTP 时必须另设 `SIDDHI_MODEL_HTTP_ORIGIN` 为确切来源，例如地址 `http://127.0.0.1:8080/v1` 对应 `http://127.0.0.1:8080`。不接受通配符。HTTP 会暴露传输中的密钥和内容，只在已确认的可信网络使用；优先选用 HTTPS。
+
+## 备份与恢复（Linux）
+
+管理员先停服务，让下列命令独占同一个 `SIDDHI_DATA`。本机备份不防整盘损坏。请另存整个备份目录与校验清单，单独保管宿主凭据，勿上传至版本库。恢复只接受本安装的有效备份，不把未核验的外来 SQL 导入正式库。
+
+1. `pnpm admin backup` 产生备份 ID、时间与校验值；失败不会替换上一份副本。运行待应用迁移前，服务先做备份并用隔离库验证，任一步失败均不更新正式库。
+2. 管理命令不初始化或迁移正式库，升级失败后仍可从旧备份恢复。`pnpm admin verify <备份ID>` 在临时 PG 实例导入、核验安装归属及版本，显示文档、候选和签署数。确认恢复点后执行 `pnpm admin restore <备份ID> --confirm`。旧库以只读的 `pgdata.before-<新代次>` 保留；不得与新库同时启动。切换中断后用相同数据根重启，服务继续切换或拒绝写入，不会回放旧队列。
+3. 恢复后默认安全模式，业务返回 503。`pnpm admin recovery-token` 在数据根写入权限 0600 的一次性文件（15 分钟有效）。`pnpm admin review` 查看账号、角色、项目授权与恢复时间差；对照保留资料核实之前的停用和撤权，不能确认的不要列入批准范围。
+4. 在受保护的本地文件中填写本次恢复的代次、备份 ID 和逐项复核通过的三份清单，格式为 `{"generation":2,"backupId":"备份 UUID","userIds":["账号 UUID"],"memberships":[{"workspaceId":"空间 UUID","userId":"账号 UUID","role":"owner"}],"projects":[{"projectId":"项目 UUID","userId":"账号 UUID"}]}`。空安装的三份清单均为空数组。角色必须与复核结果一致（`owner` 或 `member`），不得沿用旧清单。已配置的本机所有者及每个保留账号的个人空间须复核。`pnpm admin resume <复核文件路径> --confirm` 会核销凭据并禁用未复核的访问。重启后重新登录；旧会话、未用邀请和原代次事件不再生效。

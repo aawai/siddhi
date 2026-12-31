@@ -20,6 +20,7 @@ const marker = z.strictObject({
     systemId: z.string().regex(/^\d+$/),
     pgMajor: z.literal(19),
     formatVersion: z.literal(1),
+    switchedAt: z.iso.datetime().optional(),
 });
 const credentials = z.strictObject({
     admin: z.string().length(64),
@@ -49,6 +50,15 @@ export async function writePrivate(path: string, data: string) {
     await rename(tmp, path);
 }
 
+export async function syncDirectory(path: string) {
+    const file = await open(path, "r");
+    try {
+        await file.sync();
+    } finally {
+        await file.close();
+    }
+}
+
 async function privatePath(path: string, directory: boolean) {
     const stats = await lstat(path);
     if (
@@ -65,8 +75,8 @@ export async function readPrivate(path: string) {
 }
 
 // Linux abstract sockets are released by the kernel, including on SIGKILL.
-export async function lockRoot(path: string) {
-    await mkdir(path, { recursive: true, mode: 0o700 });
+export async function lockRoot(path: string, create: boolean) {
+    if (create) await mkdir(path, { recursive: true, mode: 0o700 });
     await privatePath(path, true);
     const root = await realpath(path);
     const lock = createServer((socket) => socket.destroy());
@@ -88,10 +98,14 @@ export async function lockRoot(path: string) {
     };
 }
 
-export async function installation(root: string) {
+export async function readMarker(root: string) {
+    return marker.parse(JSON.parse(await readPrivate(join(root, markerName))));
+}
+
+export async function installation(root: string, create: boolean) {
     const entries = await readdir(root);
     const pgdata = join(root, "pgdata");
-    if (!entries.length) {
+    if (!entries.length && create) {
         const keys = {
             admin: randomBytes(32).toString("hex"),
             application: randomBytes(32).toString("hex"),
@@ -103,9 +117,7 @@ export async function installation(root: string) {
     }
     if (!entries.includes(markerName)) throw failure("UNKNOWN_DIRECTORY");
     try {
-        const info = marker.parse(
-            JSON.parse(await readPrivate(join(root, markerName))),
-        );
+        const info = await readMarker(root);
         const keys = credentials.parse(
             JSON.parse(await readPrivate(join(root, credentialsName))),
         );
@@ -116,6 +128,7 @@ export async function installation(root: string) {
             pgdata,
             id: info.installationId,
             systemId: info.systemId,
+            switchedAt: info.switchedAt,
         };
     } catch (error) {
         throw failure("INVALID_INSTALLATION", error);
@@ -126,12 +139,15 @@ export async function markInstalled(
     root: string,
     installationId: string,
     systemId: string,
+    switchedAt?: string,
 ) {
     const info = marker.parse({
         installationId,
         systemId,
         pgMajor: 19,
         formatVersion: 1,
+        switchedAt,
     });
     await writePrivate(join(root, markerName), JSON.stringify(info));
+    await syncDirectory(root);
 }

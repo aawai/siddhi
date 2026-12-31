@@ -8,16 +8,14 @@ export const scope = z.strictObject({
     private: z.boolean().default(false),
 });
 export const operation = z.strictObject({ operationId: id });
-const attrs = z.record(
+const attribute = z.union([
     z.string(),
-    z.union([
-        z.string(),
-        z.number(),
-        z.boolean(),
-        z.null(),
-        z.array(z.number()),
-    ]),
-);
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(z.number()),
+]);
+const attrs = z.record(z.string(), attribute);
 export type ProseNode = {
     type: string;
     attrs?: z.infer<typeof attrs>;
@@ -44,7 +42,7 @@ const node: z.ZodType<ProseNode> = z.lazy(() =>
 );
 export const block = z.strictObject({
     type: z.string().min(1).max(60),
-    attrs: attrs.and(z.looseObject({ blockId: id })),
+    attrs: z.object({ blockId: id }).catchall(attribute),
     content: z.array(node).optional(),
 });
 export const body = z

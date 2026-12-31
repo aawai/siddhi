@@ -1,0 +1,62 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, lstat, readdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { z } from "zod";
+import {
+    errorCode,
+    readPrivate,
+    writePrivate,
+    syncDirectory,
+} from "./storage.ts";
+
+const prefix = ".restore-";
+function stageDirectory(root: string, stage: string) {
+    return join(root, prefix + z.uuid().parse(stage));
+}
+export function stagedData(root: string, stage: string) {
+    return join(stageDirectory(root, stage), "pgdata");
+}
+export async function reserveStage(root: string, id: string) {
+    const stage = randomUUID();
+    const dir = stageDirectory(root, stage);
+    await mkdir(dir, { mode: 0o700 });
+    await writePrivate(join(dir, "owner"), id + ":" + stage);
+    await syncDirectory(dir);
+    await syncDirectory(root);
+    return stage;
+}
+
+// Caller owns the root lock. Refuse to treat an arbitrary matching directory
+// (or a cluster still stopping after the host exited) as a disposable stage.
+export async function discardStage(root: string, id: string, stage: string) {
+    const dir = stageDirectory(root, stage);
+    const stat = await lstat(dir);
+    if (
+        !stat.isDirectory() ||
+        stat.uid !== process.getuid?.() ||
+        stat.mode & 0o077
+    )
+        return;
+    try {
+        if ((await readPrivate(join(dir, "owner"))) !== id + ":" + stage)
+            return;
+    } catch (error) {
+        if (errorCode(error) === "ENOENT") return;
+        throw error;
+    }
+    try {
+        await lstat(join(dir, "pgdata", "postmaster.pid"));
+        return;
+    } catch (error) {
+        if (errorCode(error) !== "ENOENT") throw error;
+    }
+    await rm(dir, { recursive: true });
+}
+export async function reclaimStages(root: string, id: string) {
+    // Only called after a durable switch intent has been resolved.
+    for (const name of await readdir(root)) {
+        if (!name.startsWith(prefix)) continue;
+        const stage = z.uuid().safeParse(name.slice(prefix.length));
+        if (stage.success) await discardStage(root, id, stage.data);
+    }
+}

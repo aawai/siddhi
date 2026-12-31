@@ -57,7 +57,8 @@ export async function transaction<T>(
                 : "begin",
         );
         const value = await run(client);
-        await client.query("commit");
+        const result = await client.query("commit");
+        if (result.command !== "COMMIT") throw new Error("TRANSACTION_ABORTED");
         return value;
     } catch (error) {
         await client.query("rollback");
@@ -133,7 +134,12 @@ export async function applyOnce(
     }>,
 ): Promise<Receipt> {
     const { workspaceId, actorId, command, operationId } = action;
-    const key = [workspaceId, actorId, command, operationId];
+    const key = [
+        workspaceId.toLowerCase(),
+        actorId.toLowerCase(),
+        command,
+        operationId.toLowerCase(),
+    ];
     await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))", [
         key.join(":"),
     ]);

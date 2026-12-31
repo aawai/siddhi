@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const id = z.uuid();
+export const id = z.uuid().toLowerCase();
 export const name = z.string().trim().min(1).max(120);
 export const identity = z.strictObject({ id, handle: z.string() });
 const handle = z

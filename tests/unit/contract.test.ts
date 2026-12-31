@@ -5,7 +5,7 @@ import { itemCommand, createItem } from "../../shared/items.ts";
 import { canCommand } from "../../shared/transitions.ts";
 
 test("untrusted user identity, direct status assignment, empty returns and ambiguous document anchors are rejected", () => {
-    const id = crypto.randomUUID();
+    const id = "01988888-aabb-7000-8000-000000000001";
     const create = {
         workspaceId: id,
         projectId: null,
@@ -57,7 +57,13 @@ test("untrusted user identity, direct status assignment, empty returns and ambig
         content: [{ type: "text", text: "正文" }],
     };
     assert.equal(
-        body.safeParse({ type: "doc", content: [block, block] }).success,
+        body.safeParse({
+            type: "doc",
+            content: [
+                block,
+                { ...block, attrs: { blockId: id.toUpperCase() } },
+            ],
+        }).success,
         false,
     );
     assert.equal(

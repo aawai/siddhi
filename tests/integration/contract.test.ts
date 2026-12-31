@@ -37,17 +37,51 @@ test("manual schema: workspace binding, revision integrity, concurrency and busi
         ),
         { code: "23503" },
     );
+    for (const data of [{}, { type: null }]) {
+        await assert.rejects(
+            transaction(pool, async (client) => {
+                const { rows } = await client.query(
+                    "insert into documents(workspace_id,author_id) values($1,$2) returning id",
+                    [workspaceId, actorId],
+                );
+                await client.query(
+                    "insert into document_revisions(workspace_id,document_id,revision,author_id,body,title,digest) values ($1,$2,1,$3,$4,'invalid','x')",
+                    [workspaceId, rows[0].id, actorId, data],
+                );
+            }),
+            { code: "23514" },
+        );
+    }
+    await assert.rejects(
+        transaction(pool, async (client) => {
+            await client.query(
+                "insert into workspaces(name) values('must roll back')",
+            );
+            await assert.rejects(client.query("select 1/0"), { code: "22012" });
+            return "not committed";
+        }),
+        /TRANSACTION_ABORTED/,
+    );
+    assert.equal(
+        (await pool.query("select from workspaces where name='must roll back'"))
+            .rowCount,
+        0,
+    );
     const action: Action = {
         workspaceId,
         actorId,
         operationId: crypto.randomUUID(),
         command: "item.create",
     };
-    const submit = (title: string, interrupt = false) =>
+    const submit = (
+        title: string,
+        interrupt = false,
+        operationId = action.operationId,
+    ) =>
         transaction(pool, async (client) => {
             const receipt = await applyOnce(
                 client,
-                action,
+                { ...action, operationId },
                 { title },
                 async (resource) => {
                     const current = await client.query(
@@ -80,7 +114,10 @@ test("manual schema: workspace binding, revision integrity, concurrency and busi
         outbox: 0,
         receipts: 0,
     });
-    const [one, two] = await Promise.all([submit("real"), submit("real")]);
+    const [one, two] = await Promise.all([
+        submit("real"),
+        submit("real", false, action.operationId.toUpperCase()),
+    ]);
     assert.deepEqual(one, two);
     assert.deepEqual(await submit("real"), one);
     await assert.rejects(submit("changed"), {
