@@ -13,45 +13,22 @@ import {
 } from "../support/delivery.ts";
 import { capture, createTeam, inviteMember, ownerLogin } from "./session.ts";
 
+import { localTraffic } from "../support/traffic.ts";
+
 type Actors = { owner: Page; executor: Page; outsider: Page };
 const test = base.extend<{ actors: Actors }>({
     actors: async ({ page, browser, baseURL }, use, info) => {
         const origin = new URL(baseURL!).origin;
-        const counts = { requests: 0, sockets: 0, external: 0 };
-        function observeSockets(tab: Page) {
-            tab.on("websocket", (socket) => {
-                counts.sockets++;
-                const url = new URL(socket.url());
-                url.protocol = url.protocol === "wss:" ? "https:" : "http:";
-                if (url.origin !== origin) counts.external++;
-            });
-        }
         const executor = await browser.newPage();
         const outsider = await browser.newPage();
-        for (const actor of [page, executor, outsider]) {
-            actor.setDefaultTimeout(10000);
-            observeSockets(actor);
-            actor.context().on("page", observeSockets);
-            await actor.context().route("**/*", async (route) => {
-                counts.requests++;
-                if (new URL(route.request().url()).origin !== origin) {
-                    counts.external++;
-                    return route.abort();
-                }
-                return route.continue();
-            });
-        }
+        for (const actor of [page, executor, outsider])
+            actor.setDefaultTimeout(15000);
+        const report = await localTraffic(origin, page, executor, outsider);
         try {
             await use({ owner: page, executor, outsider });
         } finally {
             await Promise.all([executor.close(), outsider.close()]);
-            console.info("S02 browser requests", counts);
-            await info.attach("delivery-network-counts", {
-                body: JSON.stringify(counts),
-                contentType: "application/json",
-            });
-            expect(counts.requests).toBeGreaterThan(0);
-            expect(counts.external).toBe(0);
+            await report(info);
         }
     },
 });

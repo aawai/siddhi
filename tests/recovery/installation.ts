@@ -1,0 +1,79 @@
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { createInterface } from "node:readline";
+import { promisify } from "node:util";
+import { expect } from "@playwright/test";
+
+const loader = [
+    "--import",
+    "./tests/support/loopback.ts",
+    "--import",
+    "./scripts/offline.ts",
+    "--import",
+    "reylo/register",
+];
+
+export function installation(directory: string) {
+    const env = {
+        ...process.env,
+        SIDDHI_DATA: directory,
+        HOST: "127.0.0.1",
+        SIDDHI_ORIGIN: "",
+    };
+    let port = 0;
+    const events: string[] = [];
+    async function admin(...args: string[]) {
+        const { stdout } = await promisify(execFile)(
+            process.execPath,
+            [...loader, "scripts/admin.ts", ...args],
+            { env, timeout: 30000 },
+        );
+        events.push(args[0]);
+        return JSON.parse(stdout);
+    }
+    async function serve<T>(
+        expected: "database_ready" | "recovery_required",
+        use: (origin: string) => Promise<T>,
+    ) {
+        const child = spawn(process.execPath, [...loader, "src/main.ts"], {
+            env: { ...env, PORT: String(port) },
+            stdio: ["ignore", "pipe", "inherit"],
+        });
+        const stopped = once(child, "exit");
+        const lines = createInterface({ input: child.stdout });
+        const timeout = setTimeout(() => child.kill("SIGTERM"), 30000);
+        try {
+            // Keep draining stdout while the browser runs, but only retain lifecycle events.
+            const started = await new Promise<string>((resolve, reject) => {
+                lines.on("line", (line) => {
+                    if (!line.startsWith("{")) return;
+                    const { event, port: bound } = JSON.parse(line);
+                    if (event === "listening") port = bound;
+                    if (
+                        event === "database_ready" ||
+                        event === "recovery_required"
+                    )
+                        resolve(event);
+                });
+                lines.once("close", () =>
+                    reject(new Error("Service exited before readiness")),
+                );
+            });
+            clearTimeout(timeout);
+            expect(started).toBe(expected);
+            events.push(started);
+            const origin = "http://127.0.0.1:" + port;
+            expect((await fetch(origin + "/api/ready")).status).toBe(
+                expected === "database_ready" ? 200 : 503,
+            );
+            return await use(origin);
+        } finally {
+            clearTimeout(timeout);
+            child.kill("SIGTERM");
+            const [code, signal] = await stopped;
+            expect({ code, signal }).toEqual({ code: 0, signal: null });
+            events.push("stopped");
+        }
+    }
+    return { admin, serve, events };
+}

@@ -48,5 +48,6 @@ export default defineConfig({
     projects: [
         { name: "production", workers: 1, use: { baseURL: built } },
         { name: "development", workers: 1, use: { baseURL: dev } },
+        { name: "restart", testDir: "tests/recovery", workers: 1 },
     ],
 });

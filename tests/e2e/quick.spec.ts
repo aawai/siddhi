@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from "@playwright/test";
 import { session } from "../../shared/identity.ts";
 import { itemDetail } from "../../shared/items.ts";
 import { capture, ownerLogin } from "./session.ts";
+import { localTraffic } from "../support/traffic.ts";
 
 async function currentItem(page: Page) {
     const path = new URL(page.url()).pathname;
@@ -14,7 +15,9 @@ async function currentItem(page: Page) {
 
 test("S01: personal quick delivery and in-place expansion from the filtered workbench", async ({
     page,
+    baseURL,
 }, info) => {
+    const report = await localTraffic(new URL(baseURL!).origin, page);
     await ownerLogin(page);
     const main = page.getByRole("main");
     const create = main.getByRole("button", { name: "记一件事", exact: true });
@@ -161,4 +164,5 @@ test("S01: personal quick delivery and in-place expansion from the filtered work
     await expect(pending).toBeFocused();
     await expect(completed).toHaveCount(0);
     await capture(page, info, "mobile-quick-workbench");
+    await report(info);
 });
