@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
-import { access, constants } from "node:fs/promises";
-import { pgBinary } from "./runtime.ts";
+import { access, constants, readFile } from "node:fs/promises";
+import { pgRoot, verifyInstallation } from "./runtime.ts";
 import { join } from "node:path";
 import pg from "pg";
 import { migrate } from "reylo";
@@ -32,6 +32,7 @@ async function initializeDatabase(
         database: "postgres",
         password: keys.admin,
         ssl: false,
+        options: "-c client_min_messages=warning",
         connectionTimeoutMillis: 5000,
     });
     admin.on("error", (error) =>
@@ -70,9 +71,7 @@ export async function openDatabase(directory = dataDirectory()) {
     if (process.getuid?.() === 0) throw failure("UNPRIVILEGED_USER_REQUIRED");
     try {
         await access("/usr/bin/setpriv", constants.X_OK);
-        pgBinary("initdb");
-        pgBinary("pg_controldata");
-        pgBinary("postgres");
+        verifyInstallation(pgRoot);
     } catch (error) {
         throw failure("PG_RUNTIME_UNAVAILABLE", error);
     }
@@ -112,6 +111,7 @@ export async function openDatabase(directory = dataDirectory()) {
             database: "siddhi",
             password: keys.application,
             ssl: false,
+            options: "-c client_min_messages=warning",
             connectionTimeoutMillis: 3000,
             statement_timeout: 15000,
             lock_timeout: 1500,
@@ -155,6 +155,15 @@ export async function openDatabase(directory = dataDirectory()) {
             async ready() {
                 if (stopping || safeMode || !cluster?.running()) return false;
                 try {
+                    // A smart shutdown refuses new connections while existing pooled sessions still answer.
+                    const status = (
+                        await readFile(join(pgdata, "postmaster.pid"), "utf8")
+                    ).split("\n");
+                    if (
+                        Number(status[0]) !== cluster.pid ||
+                        status[7]?.trim() !== "ready"
+                    )
+                        return false;
                     const live = await verifyIdentity(db, id);
                     return live.generation === generation && !live.safe_mode;
                 } catch (error) {

@@ -13,6 +13,10 @@ import { fileURLToPath } from "node:url";
 delete process.env.DATABASE_URL;
 delete process.env.REYLO_CONFIG;
 delete process.env.REYLO_ANALYSIS_URL;
+// Only this installation supplies connection settings to the bundled service.
+for (const key of Object.keys(process.env)) {
+    if (/^PG[A-Z_]+$/.test(key)) delete process.env[key];
+}
 process.env.REYLO_OFFLINE = "1";
 const snapshots = fileURLToPath(new URL("../.reylo/queries/", import.meta.url));
 const target = fileURLToPath(

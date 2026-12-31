@@ -5,6 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import { monitorDiskSpace } from "../../src/database/diagnostics.ts";
 import { dataRoot } from "../support/database.ts";
 
 for (const [fault, code] of [
@@ -81,3 +82,14 @@ for (const [fault, code] of [
         },
     );
 }
+
+test("the supervisor recognizes ENOSPC from a failing process without retaining its stderr", async () => {
+    const child = spawn(
+        "/usr/bin/dd",
+        ["if=/dev/zero", "of=/dev/full", "count=1"],
+        { env: { LC_ALL: "C" }, stdio: ["ignore", "ignore", "pipe"] },
+    );
+    const full = monitorDiskSpace(child.stderr);
+    assert.notEqual((await once(child, "close"))[0], 0);
+    assert.equal(full(), true);
+});

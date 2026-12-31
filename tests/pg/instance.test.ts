@@ -1,4 +1,5 @@
 import { strict as assert } from "node:assert";
+import { setTimeout as delay } from "node:timers/promises";
 import { listen } from "../../src/server.ts";
 import { rename, readFile, writeFile, stat, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -124,3 +125,26 @@ test(
         }
     },
 );
+
+test("smart shutdown immediately withdraws readiness even when a pooled session remains", async (t) => {
+    const root = await dataRoot(t);
+    const db = await openDatabase(root);
+    const client = await db.pool.connect();
+    try {
+        const path = join(root, "pgdata", "postmaster.pid");
+        const pid = Number((await readFile(path, "utf8")).split("\n")[0]);
+        assert.equal(await db.ready(), true);
+        process.kill(pid, "SIGTERM");
+        const deadline = performance.now() + 5000;
+        while (
+            (await readFile(path, "utf8")).split("\n")[7]?.trim() === "ready" &&
+            performance.now() < deadline
+        )
+            await delay(20);
+        assert.equal((await client.query("select 1 as n")).rows[0].n, 1);
+        assert.equal(await db.ready(), false);
+    } finally {
+        client.release();
+        await db.stop();
+    }
+});

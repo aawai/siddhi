@@ -14,7 +14,8 @@ import { promisify } from "node:util";
 import { Client } from "pg";
 import type { ClusterOptions, Endpoint } from "./cluster.ts";
 import { pgBinary } from "./runtime.ts";
-import { errorCode } from "./storage.ts";
+import { errorCode, failure as databaseFailure } from "./storage.ts";
+import { monitorDiskSpace } from "./diagnostics.ts";
 
 type Launch = ClusterOptions & { port: number };
 
@@ -116,8 +117,9 @@ async function serve(options: Launch, host: string, systemId: string) {
             "-p",
             String(port),
         ],
-        { stdio: "ignore" },
+        { stdio: ["ignore", "ignore", "pipe"] },
     );
+    const diskFull = monitorDiskSpace(server.stderr);
     const exited = once(server, "close").finally(() => shutdown.abort());
     if (server.pid === undefined) {
         await exited;
@@ -137,6 +139,9 @@ async function serve(options: Launch, host: string, systemId: string) {
             if (error) shutdown.abort();
         });
         await once(signal, "abort");
+    } catch (error) {
+        if (diskFull()) throw databaseFailure("ENOSPC");
+        throw error;
     } finally {
         await stop(server, exited);
     }

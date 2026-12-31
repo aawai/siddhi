@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { cp, mkdir, readdir, symlink, writeFile } from "node:fs/promises";
+import {
+    cp,
+    mkdir,
+    rename,
+    readdir,
+    symlink,
+    writeFile,
+} from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { once } from "node:events";
@@ -33,11 +40,26 @@ test("a missing runtime never claims the root and a corrected install can use it
                 "reylo/register",
                 join(fixture, "entry.mts"),
             ],
-            { env: { ...process.env, SIDDHI_DATA: data } },
+            {
+                env: {
+                    ...process.env,
+                    PGOPTIONS: "-c default_transaction_read_only=on",
+                    SIDDHI_DATA: data,
+                },
+            },
         );
     assert.equal((await start()).stdout.trim(), "PG_RUNTIME_UNAVAILABLE");
     assert.deepEqual(await readdir(data), []);
-    await symlink(resolve(".runtime"), join(fixture, ".runtime"));
+    const runtime = join(fixture, ".runtime", "pg19");
+    await cp(resolve(".runtime", "pg19"), runtime, {
+        recursive: true,
+        verbatimSymlinks: true,
+    });
+    const catalog = join(runtime, "share", "postgres.bki");
+    await rename(catalog, catalog + ".missing");
+    assert.equal((await start()).stdout.trim(), "PG_RUNTIME_UNAVAILABLE");
+    assert.deepEqual(await readdir(data), []);
+    await rename(catalog + ".missing", catalog);
     assert.equal((await start()).stdout.trim(), "true");
 });
 
