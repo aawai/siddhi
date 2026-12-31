@@ -32,6 +32,7 @@ export default defineConfig({
             env: {
                 SIDDHI_DATA: join(root, "development"),
                 PORT: "33181",
+                SIDDHI_ORIGIN: dev,
                 HOST: "127.0.0.1",
             },
             url: host + "33181/api/ready",

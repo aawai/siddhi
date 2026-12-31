@@ -1,13 +1,34 @@
 import { fileURLToPath } from "node:url";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
+import type { HttpBindings, Http2Bindings } from "@hono/node-server";
+import { bodyLimit } from "hono/body-limit";
+import type { Database } from "./database/instance.ts";
+import {
+    listenerPolicy,
+    checkRequest,
+    type RequestPolicy,
+} from "./identity/network.ts";
+import { identityRoutes } from "./identity/routes.ts";
+import { Rejection } from "./write.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
 export type Environment = {
-    Variables: { requestId: string; errorCode?: string; operationId?: string };
+    Bindings: HttpBindings | Http2Bindings;
+    Variables: {
+        requestId: string;
+        errorCode?: string;
+        operationId?: string;
+        db: Database;
+        policy: RequestPolicy;
+    };
 };
 export type AppOptions = {
     apiOnly?: boolean;
+    database?: () => Database | undefined;
+    hostname?: string;
+    origin?: string;
+    allowHttp?: boolean;
     root?: string;
     ready?: () => boolean | Promise<boolean>;
     log?: (record: Record<string, unknown>) => void;
@@ -43,12 +64,20 @@ function pageRequest(request: Request) {
 export function createApp(options: AppOptions = {}) {
     const app = new Hono<Environment>();
     const ready = options.ready ?? (() => true);
+    const policy = listenerPolicy(
+        options.hostname ?? "127.0.0.1",
+        options.origin,
+        options.allowHttp,
+    );
     const log = options.log ?? ((entry) => console.info(JSON.stringify(entry)));
     app.use("*", async (c, next) => {
         const started = performance.now();
         const requestId = crypto.randomUUID();
         c.set("requestId", requestId);
         c.header("X-Request-Id", requestId);
+        c.header("Referrer-Policy", "same-origin");
+        c.header("X-Content-Type-Options", "nosniff");
+        c.header("X-Frame-Options", "DENY");
         await next();
         log({
             requestId,
@@ -59,9 +88,17 @@ export function createApp(options: AppOptions = {}) {
             errorCode: c.get("errorCode"),
         });
     });
-    app.onError((_error, c) =>
-        problem(c, 500, "INTERNAL_ERROR", "服务暂时不可用"),
-    );
+    app.onError((error, c) => {
+        if (error instanceof Rejection)
+            return problem(
+                c,
+                error.status,
+                error.code,
+                error.message,
+                error.details,
+            );
+        return problem(c, 500, "INTERNAL_ERROR", "服务暂时不可用");
+    });
     app.notFound((c) => problem(c, 404, "NOT_FOUND", "未找到资源"));
     app.get("/api/health", (c) => c.json({ status: "ok" }));
     app.get("/api/ready", async (c) =>
@@ -75,6 +112,31 @@ export function createApp(options: AppOptions = {}) {
             return problem(c, 503, "NOT_READY", "服务暂未就绪");
         await next();
     });
+    if (options.database) {
+        const current = options.database;
+        app.use("/api/v1/*", async (c, next) => {
+            const db = current();
+            if (!db || db.safeMode)
+                return problem(c, 503, "NOT_READY", "服务暂未就绪");
+            c.set("db", db);
+            c.set("policy", checkRequest(c, policy));
+            await next();
+        });
+        app.use(
+            "/api/v1/*",
+            bodyLimit({
+                maxSize: 1024 * 1024,
+                onError: (c) => {
+                    // The transport can still be receiving the rejected body. Do not
+                    // let a subsequent request race the adapter's bounded drain.
+                    if (c.env.incoming.httpVersionMajor === 1)
+                        c.header("Connection", "close");
+                    return problem(c, 413, "TOO_LARGE", "内容不能超过 1 MiB");
+                },
+            }),
+        );
+        app.route("/api/v1", identityRoutes);
+    }
     app.all("/api/*", (c) => c.notFound());
     if (!options.apiOnly) {
         const root =

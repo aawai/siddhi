@@ -1,0 +1,73 @@
+import type { Context } from "hono";
+import { getCookie } from "hono/cookie";
+import { z } from "zod";
+import type { PoolClient } from "pg";
+import { id } from "../shared/identity.ts";
+import type { Environment } from "./app.ts";
+import { currentActor, type Principal } from "./identity/access.ts";
+import { Rejection, notFound, sha256, transaction } from "./write.ts";
+
+export type RequestContext = Context<Environment>;
+export function pathId(c: RequestContext, name = "id") {
+    const result = id.safeParse(c.req.param(name));
+    return result.success ? result.data : notFound();
+}
+export async function input<T>(
+    c: RequestContext,
+    schema: z.ZodType<T>,
+): Promise<T> {
+    const invalid = new Rejection(
+        400,
+        "INVALID_INPUT",
+        "提交内容不符合要求，请检查后重试",
+    );
+    if (
+        c.req.header("Content-Type")?.split(";")[0].trim().toLowerCase() !==
+        "application/json"
+    )
+        throw invalid;
+    let data: unknown;
+    try {
+        data = await c.req.json();
+    } catch (error) {
+        if (error instanceof SyntaxError) throw invalid;
+        throw error;
+    }
+    const parsed = schema.safeParse(data);
+    if (!parsed.success) throw invalid;
+    if (
+        parsed.data &&
+        typeof parsed.data === "object" &&
+        "operationId" in parsed.data &&
+        typeof parsed.data.operationId === "string"
+    )
+        c.set("operationId", parsed.data.operationId);
+    return parsed.data;
+}
+export function sessionCookie(c: RequestContext) {
+    return c.get("policy").secure ? "__Host-siddhi" : "siddhi";
+}
+export function sessionHash(c: RequestContext) {
+    const token = getCookie(c, sessionCookie(c));
+    return token ? sha256(token) : undefined;
+}
+export function authorized<T>(
+    c: RequestContext,
+    run: (client: PoolClient, actor: Principal) => Promise<T>,
+) {
+    const readOnly = c.req.method === "GET" || c.req.method === "HEAD";
+    return transaction(
+        c.get("db").pool,
+        async (client) => {
+            const actor = await currentActor(client, sessionHash(c), !readOnly);
+            if (!actor)
+                throw new Rejection(
+                    401,
+                    "SIGN_IN_REQUIRED",
+                    "登录已失效，请重新登录",
+                );
+            return run(client, actor);
+        },
+        readOnly,
+    );
+}

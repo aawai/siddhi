@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -17,4 +19,13 @@ export async function database(t: TestContext) {
         await rm(root, { recursive: true, force: true });
     });
     return instance;
+}
+
+export async function rootForRecovery(t: TestContext) {
+    const root = await mkdtemp(join(tmpdir(), "siddhi-restore-"));
+    t.after(async () => {
+        await promisify(execFile)("chmod", ["-R", "u+rwX", root]);
+        await rm(root, { recursive: true, force: true });
+    });
+    return root;
 }

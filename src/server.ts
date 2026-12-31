@@ -2,9 +2,7 @@ import { serve } from "@hono/node-server";
 import { once } from "node:events";
 import { createApp, type AppOptions } from "./app.ts";
 
-export async function listen(
-    options: AppOptions & { port: number; hostname?: string },
-) {
+export async function listen(options: AppOptions & { port: number }) {
     let draining = false;
     const app = createApp({
         ...options,

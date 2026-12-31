@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { request } from "node:http";
+import { listen } from "../../src/server.ts";
 import { test } from "node:test";
 import { database } from "../support/database.ts";
 import {
@@ -70,6 +72,19 @@ test("local setup is atomic, cookies require the exact origin, and revocation en
     const info = await owner.who();
     assert.equal(info.user?.handle, "本机所有者");
     assert.equal(info.localOwner, true);
+    await rejected(
+        await owner.post("/teams", { name: "a\u0000b" }),
+        400,
+        "INVALID_INPUT",
+    );
+    await rejected(
+        await owner.post("/workspaces/" + info.workspaces[0].id + "/projects", {
+            name: "a\u0000b",
+            private: true,
+        }),
+        400,
+        "INVALID_INPUT",
+    );
     assert.deepEqual(
         info.workspaces.map((w) => [w.personal, w.role]),
         [[true, "owner"]],
@@ -259,4 +274,82 @@ test("three identities: private projects disappear, grants take effect, disablin
         team(await a.who()).members.some((m) => m.id === executorId),
         false,
     );
+});
+
+// The trusted reverse proxy terminates TLS; only the local hop reaches Node.
+test("reverse proxy keeps an exact authority and Secure cookie; forwarded setup and missing origin are refused", async (t) => {
+    const db = await database(t);
+    const local = await startApi(db);
+    try {
+        const client = local.client();
+        await rejected(
+            await client.send("/setup", {
+                method: "POST",
+                headers: {
+                    Origin: local.origin,
+                    "Content-Type": "application/json",
+                    "X-Forwarded-For": "127.0.0.1",
+                },
+                body: JSON.stringify(account("甲")),
+            }),
+            403,
+            "FORBIDDEN",
+        );
+        await client.write("/setup", account("甲"));
+    } finally {
+        await local.stop();
+    }
+    const origin = "https://siddhi.example";
+    const proxy = await listen({
+        port: 0,
+        origin,
+        ready: db.ready,
+        database: () => db,
+        log: () => {},
+    });
+    t.after(proxy.stop);
+    function proxied(path: string, host: string, write = false) {
+        return new Promise<{
+            status: number | undefined;
+            cookie: string | undefined;
+            body: string;
+        }>((accept, reject) => {
+            const req = request(
+                {
+                    hostname: "127.0.0.1",
+                    port: proxy.port,
+                    path: "/api/v1" + path,
+                    method: write ? "POST" : "GET",
+                    headers: {
+                        host,
+                        origin,
+                        "content-type": "application/json",
+                    },
+                },
+                (response) => {
+                    let body = "";
+                    response.setEncoding("utf8");
+                    response.on("data", (chunk) => {
+                        body += chunk;
+                    });
+                    response.once("end", () =>
+                        accept({
+                            body,
+                            status: response.statusCode,
+                            cookie: response.headers["set-cookie"]?.[0],
+                        }),
+                    );
+                },
+            );
+            req.on("error", reject);
+            req.end(write ? JSON.stringify(account("甲")) : undefined);
+        });
+    }
+    const data = await proxied("/session", "siddhi.example");
+    assert.equal(JSON.parse(data.body).localSetup, false);
+    assert.equal((await proxied("/login", "other.example", true)).status, 403);
+    const login = await proxied("/login", "siddhi.example", true);
+    assert.equal(login.status, 200);
+    assert.match(login.cookie!, /^__Host-siddhi=.*; Secure/i);
+    assert.doesNotMatch(login.cookie!, /Domain=/i);
 });
