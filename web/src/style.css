@@ -1,1 +1,43 @@
 @import "tailwindcss";
+
+:root {
+    color-scheme: light dark;
+    font-family: system-ui, sans-serif;
+    color: light-dark(#192b30, #ecf7f5);
+    background: light-dark(#fbfcfd, #122124);
+    --accent: light-dark(#00675d, #69d8c2);
+}
+main {
+    width: min(52rem, 92%);
+    margin: 0 auto;
+    padding: 5vh 0;
+    overflow-wrap: anywhere;
+}
+header {
+    padding-bottom: 1.2rem;
+    font-weight: 650;
+    font-size: 1.25rem;
+    border-bottom: 1px solid light-dark(#dae6e4, #354b4e);
+}
+header span {
+    color: var(--accent);
+    font-weight: 500;
+}
+h1 {
+    margin-block: 2.5rem 1rem;
+    font-size: 2rem;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+}
+p {
+    margin-bottom: 1rem;
+}
+a {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+    color: var(--accent);
+}
+:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 4px;
+}

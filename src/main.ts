@@ -1,19 +1,16 @@
-import { serve } from "@hono/node-server";
-import { serveStatic } from "@hono/node-server/serve-static";
-import { Hono } from "hono";
+import { listen } from "./server.ts";
 
-const app = new Hono();
-app.get("/api/health", (c) => c.json({ status: "ok" }));
-
-if (!process.argv.includes("--api-only")) {
-    app.use("*", serveStatic({ root: "./web/dist" }));
-}
-
-serve(
-    {
-        fetch: app.fetch,
-        hostname: process.env.HOST ?? "127.0.0.1",
-        port: Number(process.env.PORT ?? 3080),
-    },
-    ({ address, port }) => console.log(`Siddhi: http://${address}:${port}`),
+const hostname = process.env.HOST ?? "127.0.0.1";
+const server = await listen({
+    hostname,
+    port: Number(process.env.PORT ?? 3080),
+    apiOnly: process.argv.includes("--api-only"),
+});
+console.info(
+    JSON.stringify({ event: "listening", hostname, port: server.port }),
 );
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, async () => {
+        await server.stop();
+    });
+}

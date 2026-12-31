@@ -1,0 +1,26 @@
+{
+    "overrides": [
+        {
+            "files": ["web/src/**/*", "shared/**/*"],
+            "rules": {
+                "no-restricted-imports": [
+                    "error",
+                    {
+                        "patterns": [
+                            {
+                                "group": [
+                                    "node:*",
+                                    "**/src/**",
+                                    "**/server/**",
+                                    "pg",
+                                    "@hono/*"
+                                ],
+                                "message": "浏览器与共享契约不可依赖服务端。"
+                            }
+                        ]
+                    }
+                ]
+            }
+        }
+    ]
+}
