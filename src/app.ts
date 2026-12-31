@@ -3,6 +3,7 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono, type Context } from "hono";
 import type { HttpBindings, Http2Bindings } from "@hono/node-server";
 import { bodyLimit } from "hono/body-limit";
+import { maxRequestBytes, tooLarge } from "../shared/http.ts";
 import type { Database } from "./database/instance.ts";
 import {
     listenerPolicy,
@@ -10,6 +11,8 @@ import {
     type RequestPolicy,
 } from "./identity/network.ts";
 import { identityRoutes } from "./identity/routes.ts";
+import { documentRoutes } from "./documents/routes.ts";
+import { itemRoutes } from "./items/routes.ts";
 import { Rejection } from "./write.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -125,17 +128,19 @@ export function createApp(options: AppOptions = {}) {
         app.use(
             "/api/v1/*",
             bodyLimit({
-                maxSize: 1024 * 1024,
+                maxSize: maxRequestBytes,
                 onError: (c) => {
                     // The transport can still be receiving the rejected body. Do not
                     // let a subsequent request race the adapter's bounded drain.
                     if (c.env.incoming.httpVersionMajor === 1)
                         c.header("Connection", "close");
-                    return problem(c, 413, "TOO_LARGE", "内容不能超过 1 MiB");
+                    return problem(c, 413, "TOO_LARGE", tooLarge);
                 },
             }),
         );
         app.route("/api/v1", identityRoutes);
+        app.route("/api/v1", documentRoutes);
+        app.route("/api/v1", itemRoutes);
     }
     app.all("/api/*", (c) => c.notFound());
     if (!options.apiOnly) {

@@ -1,13 +1,13 @@
-import { useState, type ReactNode } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
     ChevronDown,
-    ChevronRight,
     Copy,
     Folder,
     House,
     LockKeyhole,
     LogOut,
+    PanelLeft,
     Plus,
     Settings2,
     UserRound,
@@ -21,7 +21,7 @@ import {
     type Workspace,
     type Person,
 } from "../../../shared/identity.ts";
-import { message, post } from "../api.ts";
+import { message } from "../api.ts";
 import { Brand, Dialog, Form, Notice } from "../ui.tsx";
 import { useLogin } from "./session.tsx";
 
@@ -34,7 +34,7 @@ function Invitation({
     workspace: Workspace;
     projectId?: string;
 }) {
-    const { session } = useLogin();
+    const { api, session } = useLogin();
     const [link, setLink] = useState("");
     const [copied, setCopied] = useState("");
     if (!link)
@@ -42,7 +42,7 @@ function Invitation({
             <Form
                 submit="生成邀请链接"
                 onSubmit={async (data) => {
-                    const { token } = await post(
+                    const { token } = await api.post(
                         "/workspaces/" + workspace.id + "/invitations",
                         { projectId: data.get("project") || null },
                         invitation,
@@ -112,7 +112,7 @@ function NewSpace({
     project?: Project;
     onClose: () => void;
 }) {
-    const { refresh } = useLogin();
+    const { api, refresh } = useLogin();
     const navigate = useNavigate();
     const team = mode === "team";
     return (
@@ -133,8 +133,8 @@ function NewSpace({
                     onSubmit={async (data) => {
                         const name = data.get("name");
                         const { id } = team
-                            ? await post("/teams", { name }, created)
-                            : await post(
+                            ? await api.post("/teams", { name }, created)
+                            : await api.post(
                                   "/workspaces/" + workspace.id + "/projects",
                                   { name, private: data.has("private") },
                                   created,
@@ -202,12 +202,42 @@ export function SpaceShell({
     const [panel, setPanel] = useState<WindowName>();
     const [error, setError] = useState("");
     const owner = workspace.role === "owner";
+    const trigger = useRef<HTMLButtonElement>(null);
+    const desk = useRef<HTMLElement>(null);
+    const [expanded, setExpanded] = useState(false);
+    const route = useRouterState({
+        select: (state) => state.location.pathname,
+    });
+    useLayoutEffect(() => {
+        setExpanded(false);
+        if (!desk.current?.contains(document.activeElement))
+            desk.current?.focus({ preventScroll: true });
+    }, [route]);
     return (
         <>
+            <a className="skip-link" href="#content">
+                跳到正文
+            </a>
             <header className="topbar">
-                <Link className="brand-link" to="/" aria-label="悉地工作台">
-                    <Brand />
-                </Link>
+                <div className="row">
+                    <button
+                        ref={trigger}
+                        type="button"
+                        className="icon rail-toggle"
+                        aria-expanded={expanded}
+                        aria-controls="workspace-nav"
+                        aria-label="工作空间导航"
+                        onKeyDown={(e) => {
+                            if (e.key === "Escape") setExpanded(false);
+                        }}
+                        onClick={() => setExpanded((value) => !value)}
+                    >
+                        <PanelLeft />
+                    </button>
+                    <Link className="brand-link" to="/" aria-label="悉地工作台">
+                        <Brand />
+                    </Link>
+                </div>
                 <div className="row account">
                     <span className="avatar" aria-hidden="true">
                         {Array.from(session.user.handle)[0]}
@@ -228,7 +258,19 @@ export function SpaceShell({
             </header>
             {error && <Notice>{error}</Notice>}
             <div className="layout">
-                <nav aria-label="工作空间" className="rail">
+                <nav
+                    id="workspace-nav"
+                    aria-label="工作空间"
+                    className="rail"
+                    data-open={expanded}
+                    onKeyDown={(e) => {
+                        if (e.key === "Escape" && expanded) {
+                            e.preventDefault();
+                            setExpanded(false);
+                            trigger.current?.focus();
+                        }
+                    }}
+                >
                     <div className="switcher">
                         {workspace.personal ? <UserRound /> : <UsersRound />}
                         <select
@@ -328,7 +370,13 @@ export function SpaceShell({
                         </button>
                     </div>
                 </nav>
-                <main className="desk" key={workspace.id}>
+                <main
+                    id="content"
+                    ref={desk}
+                    tabIndex={-1}
+                    className="desk"
+                    key={workspace.id}
+                >
                     {children}
                 </main>
             </div>
@@ -343,49 +391,6 @@ export function SpaceShell({
         </>
     );
 }
-export function Overview({
-    workspace,
-    project,
-}: {
-    workspace: Workspace;
-    project?: Project;
-}) {
-    const visible = project ? new Set(project.memberIds) : null;
-    return (
-        <SpaceShell workspace={workspace} project={project}>
-            <h1>{project?.name ?? "工作台"}</h1>
-            <p className="muted">
-                {project
-                    ? project.private
-                        ? "仅授权成员可见"
-                        : "空间成员共享"
-                    : workspace.personal
-                      ? "个人空间仅你可见。"
-                      : "团队成员共享此空间，私有项目需单独授权。"}
-            </p>
-            <section className="section">
-                <h2>{project ? "项目成员" : "空间成员"}</h2>
-                {workspace.members
-                    .filter((m) => !visible || visible.has(m.id))
-                    .map((m) => (
-                        <div className="line" key={m.id}>
-                            <span>{m.handle}</span>
-                            <span className="meta">
-                                {m.role === "owner" ? "所有者" : "成员"}
-                            </span>
-                        </div>
-                    ))}
-                <Link
-                    className="subtle-link"
-                    to="/spaces/$spaceId/settings"
-                    params={{ spaceId: workspace.id }}
-                >
-                    空间设置 <ChevronRight />
-                </Link>
-            </section>
-        </SpaceShell>
-    );
-}
 function ProjectAccess({
     workspace,
     project,
@@ -393,7 +398,7 @@ function ProjectAccess({
     workspace: Workspace;
     project: Project;
 }) {
-    const { session, refresh } = useLogin();
+    const { api, session, refresh } = useLogin();
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     const editable =
@@ -405,7 +410,7 @@ function ProjectAccess({
         setBusy(true);
         setError("");
         try {
-            await post(
+            await api.post(
                 "/projects/" + project.id + "/access",
                 { userId, grant },
                 success,
@@ -454,7 +459,7 @@ function ProjectAccess({
     );
 }
 export function SpaceSettings({ workspace }: { workspace: Workspace }) {
-    const { session, refresh } = useLogin();
+    const { api, session, refresh } = useLogin();
     const [target, setTarget] = useState<Person>();
     return (
         <SpaceShell workspace={workspace} settings>
@@ -510,7 +515,7 @@ export function SpaceSettings({ workspace }: { workspace: Workspace }) {
                         danger
                         submit="确认停用"
                         onSubmit={async () => {
-                            await post(
+                            await api.post(
                                 "/workspaces/" + workspace.id + "/disable",
                                 { userId: target.id },
                                 success,

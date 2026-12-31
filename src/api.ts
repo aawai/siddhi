@@ -12,6 +12,21 @@ export function pathId(c: RequestContext, name = "id") {
     const result = id.safeParse(c.req.param(name));
     return result.success ? result.data : notFound();
 }
+// PostgreSQL text/jsonb rejects NUL and unpaired surrogates. Bound the depth
+// before invoking recursive validators on editor trees.
+function validJson(data: unknown, depth: number): boolean {
+    if (depth > 64) return false;
+    if (typeof data === "string")
+        return !data.includes("\0") && !/\p{Cs}/u.test(data);
+    if (Array.isArray(data))
+        return data.every((value) => validJson(value, depth + 1));
+    if (data && typeof data === "object") {
+        for (const [key, value] of Object.entries(data))
+            if (!validJson(key, depth + 1) || !validJson(value, depth + 1))
+                return false;
+    }
+    return true;
+}
 export async function input<T>(
     c: RequestContext,
     schema: z.ZodType<T>,
@@ -33,6 +48,7 @@ export async function input<T>(
         if (error instanceof SyntaxError) throw invalid;
         throw error;
     }
+    if (!validJson(data, 0)) throw invalid;
     const parsed = schema.safeParse(data);
     if (!parsed.success) throw invalid;
     if (
@@ -51,22 +67,44 @@ export function sessionHash(c: RequestContext) {
     const token = getCookie(c, sessionCookie(c));
     return token ? sha256(token) : undefined;
 }
+export function sessionEpoch(c: RequestContext) {
+    const db = c.get("db");
+    return `${db.id}:${db.generation}`;
+}
+export function requireSession(c: RequestContext, actor: Principal | null) {
+    if (!actor)
+        throw new Rejection(401, "SIGN_IN_REQUIRED", "登录已失效，请重新登录");
+    const expectedUser = c.req.header("X-Expected-User-Id");
+    if (expectedUser !== undefined && expectedUser !== actor.id)
+        throw new Rejection(
+            401,
+            "ACCOUNT_CHANGED",
+            "登录账号已改变，请重新确认",
+        );
+    const expectedEpoch = c.req.header("X-Expected-Epoch");
+    if (expectedEpoch !== undefined && expectedEpoch !== sessionEpoch(c))
+        throw new Rejection(
+            401,
+            "EPOCH_CHANGED",
+            "服务已切换或恢复，请重新确认",
+        );
+    return actor;
+}
 export function authorized<T>(
     c: RequestContext,
     run: (client: PoolClient, actor: Principal) => Promise<T>,
+    mode: "write" | "logout" = "write",
 ) {
     const readOnly = c.req.method === "GET" || c.req.method === "HEAD";
     return transaction(
         c.get("db").pool,
         async (client) => {
-            const actor = await currentActor(client, sessionHash(c), !readOnly);
-            if (!actor)
-                throw new Rejection(
-                    401,
-                    "SIGN_IN_REQUIRED",
-                    "登录已失效，请重新登录",
-                );
-            return run(client, actor);
+            const actor = await currentActor(
+                client,
+                sessionHash(c),
+                readOnly ? "read" : mode,
+            );
+            return run(client, requireSession(c, actor));
         },
         readOnly,
     );

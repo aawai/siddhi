@@ -1,0 +1,62 @@
+.desk:has(.standard-item) {
+    padding-top: 1.5rem;
+}
+.desk:has(.standard-item) > .crumb {
+    margin-bottom: 0.8rem;
+}
+.item-view.standard-item > h1 {
+    margin-top: 0.35rem;
+}
+.review-columns {
+    display: grid;
+    grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+    align-items: start;
+    border-block: 1px solid var(--border);
+    margin-top: 1.2rem;
+    --split-space: clamp(1.1rem, 2.1vw, 2rem);
+}
+.review-basis,
+.review-work {
+    min-width: 0;
+    padding-block: 1.15rem;
+}
+.review-basis {
+    padding-inline-end: var(--split-space);
+    position: sticky;
+    top: 0;
+    max-height: 92dvh;
+    overflow-y: auto;
+    padding-inline-start: 4px;
+}
+.review-work {
+    border-inline-start: 1px solid var(--border);
+    padding-inline-start: var(--split-space);
+    min-height: 100%;
+}
+.review-basis > .source-note {
+    margin: 0 0 1.15rem;
+}
+.review-source,
+.old-sources {
+    margin-top: 0.7rem;
+    font-size: var(--small);
+}
+.old-sources p {
+    margin-top: 0.4rem;
+}
+@media (max-width: 1080px) {
+    .review-columns {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .review-basis {
+        position: static;
+        max-height: none;
+        overflow: visible;
+        padding-inline: 0;
+    }
+    .review-work {
+        border-inline-start: 0;
+        border-top: 1px solid var(--border);
+        padding-inline-start: 0;
+    }
+}

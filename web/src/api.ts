@@ -1,10 +1,10 @@
 import type { ZodType } from "zod";
-import { apiError } from "../../shared/http.ts";
+import { apiError, maxRequestBytes, tooLarge } from "../../shared/http.ts";
 
 export class ApiError extends Error {
     readonly code: string;
     readonly details: Record<string, unknown>;
-    readonly requestId: string;
+    readonly requestId?: string;
     readonly status: number;
     constructor(
         status: number,
@@ -12,7 +12,7 @@ export class ApiError extends Error {
             code: string;
             message: string;
             details: Record<string, unknown>;
-            requestId: string;
+            requestId?: string;
         },
     ) {
         super(info.message);
@@ -26,10 +26,21 @@ export function message(error: unknown) {
     if (error instanceof ApiError) return error.message;
     return "连接中断，请检查网络或服务状态后重试。";
 }
+export type ApiClient = {
+    get<T>(path: string, schema: ZodType<T>, signal?: AbortSignal): Promise<T>;
+    post<T>(
+        path: string,
+        data: unknown,
+        schema: ZodType<T>,
+        headers?: Record<string, string>,
+    ): Promise<T>;
+};
+
 async function request<T>(
     path: string,
     schema: ZodType<T>,
     options: RequestInit,
+    onExpired?: () => void,
 ): Promise<T> {
     const response = await fetch("/api/v1" + path, {
         cache: "no-store",
@@ -40,19 +51,67 @@ async function request<T>(
     const value = await response.json();
     if (!response.ok) {
         const { error } = apiError.parse(value);
-        if (error.code === "SIGN_IN_REQUIRED")
-            window.dispatchEvent(new Event("siddhi:expired"));
+        if (
+            error.code === "SIGN_IN_REQUIRED" ||
+            error.code === "ACCOUNT_CHANGED" ||
+            error.code === "EPOCH_CHANGED"
+        )
+            onExpired?.();
         throw new ApiError(response.status, error);
     }
     return schema.parse(value);
 }
-export function get<T>(path: string, schema: ZodType<T>, signal?: AbortSignal) {
-    return request(path, schema, { signal });
-}
-export function post<T>(path: string, data: unknown, schema: ZodType<T>) {
-    return request(path, schema, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
-    });
+export function createApiClient(expected?: {
+    userId: string;
+    epoch: string;
+    onExpired: () => void;
+}): ApiClient {
+    const { userId, epoch, onExpired } = expected ?? {};
+    function headers(extra?: Record<string, string>) {
+        const result = new Headers(extra);
+        if (userId !== undefined && epoch !== undefined) {
+            result.set("X-Expected-User-Id", userId);
+            result.set("X-Expected-Epoch", epoch);
+        }
+        return result;
+    }
+    return {
+        get(path, schema, signal) {
+            return request(
+                path,
+                schema,
+                { signal, headers: headers() },
+                onExpired,
+            );
+        },
+        post(path, data, schema, extra) {
+            const body = JSON.stringify(data);
+            // UTF-8 uses at most three bytes per UTF-16 unit. Only measure
+            // the boundary cases. A rejected body must never enter polling.
+            if (
+                body.length > maxRequestBytes ||
+                (body.length > maxRequestBytes / 3 &&
+                    new Blob([body]).size > maxRequestBytes)
+            )
+                return Promise.reject(
+                    new ApiError(413, {
+                        code: "TOO_LARGE",
+                        message: tooLarge,
+                        details: {},
+                    }),
+                );
+            const values = headers(extra);
+            values.set("Content-Type", "application/json");
+            return request(
+                path,
+                schema,
+                {
+                    method: "POST",
+                    headers: values,
+                    body,
+                },
+                onExpired,
+            );
+        },
+    };
 }

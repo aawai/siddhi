@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { id, name } from "./identity.ts";
-export const revision = z.int().positive();
+export const revision = z.int32().positive();
 export const digest = z.string().regex(/^[a-f0-9]{64}$/);
 export const scope = z.strictObject({
     workspaceId: id,

@@ -20,6 +20,7 @@ test("local setup is atomic, cookies require the exact origin, and revocation en
         second = api.client();
     const anonymous = await first.who();
     assert.equal(anonymous.initialized, false);
+    assert.equal(anonymous.epoch, null);
     assert.equal(anonymous.localSetup, true);
     const payload = JSON.stringify(account("本机所有者"));
     const unsafe = (path: string, extra: Record<string, string>) =>
@@ -144,6 +145,61 @@ test("local setup is atomic, cookies require the exact origin, and revocation en
         cookie.split(";")[0].split("=")[1],
     ])
         assert.ok(!logs.join("").includes(value) && !audit.includes(value));
+});
+
+test("page identity and epoch constrain reads and writes without replacing session authority", async (t) => {
+    const db = await database(t);
+    const { api, a, actorId, executorId, owner, projectId } = await threePeople(
+        t,
+        db,
+    );
+    assert.equal(owner.epoch, `${db.id}:${db.generation}`);
+    const path = "/projects/" + projectId;
+    const expected = {
+        "X-Expected-User-Id": actorId,
+        "X-Expected-Epoch": owner.epoch!,
+    };
+    await rejected(
+        await api.client().send(path, { headers: expected }),
+        401,
+        "SIGN_IN_REQUIRED",
+    );
+    assert.equal((await a.send(path, { headers: expected })).status, 200);
+    assert.equal(
+        (await a.post("/teams", { name: "新团队" }, expected)).status,
+        201,
+    );
+    const before = await a.who();
+    for (const [headers, code] of [
+        [{ "X-Expected-User-Id": executorId }, "ACCOUNT_CHANGED"],
+        [{ "X-Expected-Epoch": "other:1" }, "EPOCH_CHANGED"],
+    ] as const) {
+        for (const url of [path, "/session"]) {
+            const error = await rejected(
+                await a.send(url, { headers }),
+                401,
+                code,
+            );
+            assert.deepEqual(error.details, {});
+            for (const value of [actorId, owner.epoch!, "私有规范"])
+                assert.ok(!error.message.includes(value));
+        }
+        await rejected(
+            await a.post("/teams", { name: "迟到的请求" }, headers),
+            401,
+            code,
+        );
+        await rejected(await a.post("/logout", {}, headers), 401, code);
+    }
+    assert.deepEqual(await a.who(), before);
+    await a.write("/login", account("乙"));
+    await rejected(
+        await a.send(path, { headers: expected }),
+        401,
+        "ACCOUNT_CHANGED",
+    );
+    assert.equal((await a.who()).user?.id, executorId);
+    assert.equal((await a.send(path)).status, 200);
 });
 
 test("parallel claim, expired invitations and reused codes never create a second membership or orphan account", async (t) => {

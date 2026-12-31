@@ -3,6 +3,7 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -14,9 +15,8 @@ import {
     inviteCode,
     success,
     type Session,
-    type Person,
 } from "../../../shared/identity.ts";
-import { get, message, post } from "../api.ts";
+import { createApiClient, message, type ApiClient } from "../api.ts";
 import { Brand, Form, Notice } from "../ui.tsx";
 
 // Read an invite fragment once before the router initializes. It never appears
@@ -33,8 +33,10 @@ function incomingInvite() {
 }
 const originalInvite = incomingInvite();
 
-type ActiveSession = Session & { user: Person };
+const discovery = createApiClient();
+type ActiveSession = Extract<Session, { epoch: string }>;
 type Login = {
+    api: ApiClient;
     session: ActiveSession;
     refresh: () => Promise<Session>;
     signOut: () => Promise<void>;
@@ -107,7 +109,7 @@ function Credentials({
                         handle: data.get("handle"),
                         password: data.get("password"),
                     };
-                    await post(
+                    await discovery.post(
                         "/" + action,
                         joining
                             ? { ...credentials, token: invite }
@@ -163,29 +165,32 @@ export function SessionGate({ children }: { children: ReactNode }) {
     const [invite, setInvite] = useState(originalInvite);
     const version = useRef(0);
     const updates = useRef<BroadcastChannel | null>(null);
-    const refresh = useCallback(async () => {
+    const active = useRef<ApiClient | null>(null);
+    const refresh = useCallback(async (client = discovery) => {
+        if (client !== discovery && active.current !== client)
+            throw new DOMException("登录已改变", "AbortError");
         const request = ++version.current;
-        const next = await get("/session", session);
+        const next = await client.get("/session", session);
         if (request === version.current) {
             setCurrent(next);
             setError("");
         }
         return next;
     }, []);
+    const check = useCallback(() => {
+        if (document.visibilityState === "visible")
+            void refresh().catch((e) => setError(message(e)));
+    }, [refresh]);
+    const clear = useCallback(() => {
+        version.current++;
+        active.current = null;
+        setCurrent(undefined);
+        check();
+    }, [check]);
     useEffect(() => {
-        function check() {
-            if (document.visibilityState === "visible")
-                void refresh().catch((e) => setError(message(e)));
-        }
-        function clear() {
-            version.current++;
-            setCurrent(undefined);
-            check();
-        }
         const channel = new BroadcastChannel("siddhi:session");
         updates.current = channel;
         channel.onmessage = clear;
-        window.addEventListener("siddhi:expired", clear);
         window.addEventListener("focus", check);
         window.addEventListener("pageshow", check);
         document.addEventListener("visibilitychange", check);
@@ -194,35 +199,47 @@ export function SessionGate({ children }: { children: ReactNode }) {
             version.current++;
             updates.current = null;
             channel.close();
-            window.removeEventListener("siddhi:expired", clear);
             window.removeEventListener("focus", check);
             window.removeEventListener("pageshow", check);
             document.removeEventListener("visibilitychange", check);
         };
-    }, [refresh]);
+    }, [check, clear]);
     function broadcast() {
         updates.current?.postMessage("refresh");
     }
-    const signOut = useCallback(async () => {
-        await post("/logout", {}, success);
-        version.current++;
-        setCurrent(undefined);
-        updates.current?.postMessage("refresh");
-        await refresh().catch((e) => {
-            setError(message(e));
+    const userId = current?.user?.id;
+    const epoch = current?.epoch;
+    const api = useMemo(() => {
+        if (!userId || !epoch) return null;
+        const client = createApiClient({
+            userId,
+            epoch,
+            onExpired() {
+                if (active.current === client) clear();
+            },
         });
-    }, [refresh]);
-    const login = useMemo<Login | null>(
-        () =>
-            current?.user
-                ? {
-                      session: { ...current, user: current.user },
-                      refresh,
-                      signOut,
-                  }
-                : null,
-        [current, refresh, signOut],
-    );
+        return client;
+    }, [userId, epoch, clear]);
+    useLayoutEffect(() => {
+        active.current = api;
+        return () => {
+            active.current = null;
+        };
+    }, [api]);
+    const login = useMemo<Login | null>(() => {
+        if (current?.epoch == null || !api) return null;
+        return {
+            api,
+            session: current,
+            refresh: () => refresh(api),
+            async signOut() {
+                await api.post("/logout", {}, success);
+                if (active.current !== api) return;
+                broadcast();
+                clear();
+            },
+        };
+    }, [api, current, refresh, clear]);
     const warning = current?.insecure && (
         <div role="alert" className="insecure">
             当前为明文 HTTP 连接。口令与内容在传输时未加密，请只在可信内网使用。
@@ -244,14 +261,14 @@ export function SessionGate({ children }: { children: ReactNode }) {
                         </>
                     ) : !current ? (
                         <p role="status">正在连接本机服务…</p>
-                    ) : current.user ? (
+                    ) : login ? (
                         <>
                             <h1>切换账号加入团队</h1>
                             <p>
-                                已登录为 {current.user.handle}
+                                已登录为 {login.session.user.handle}
                                 。请先退出，再用邀请创建新账号。
                             </p>
-                            <Form submit="退出登录" onSubmit={signOut} />
+                            <Form submit="退出登录" onSubmit={login.signOut} />
                             <button
                                 className="quiet"
                                 type="button"
@@ -276,7 +293,7 @@ export function SessionGate({ children }: { children: ReactNode }) {
             </div>
         );
     return (
-        <Context key={login.session.user.id} value={login}>
+        <Context key={`${userId}:${epoch}`} value={login}>
             {warning}
             {error && <Notice>{error}</Notice>}
             {children}

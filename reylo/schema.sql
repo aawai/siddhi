@@ -150,8 +150,19 @@ create table items (
 );
 create index workspace_items on items(workspace_id,updated_at desc,id);
 create index workspace_documents on documents(workspace_id,updated_at desc,id);
+create table item_source_history (
+    workspace_id uuid not null,
+    item_id uuid not null,
+    item_revision integer not null check (item_revision >= 1),
+    anchor_id uuid not null,
+    primary key (item_id,item_revision),
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (workspace_id,anchor_id) references anchors(workspace_id,id)
+);
 create table questions (
     id uuid primary key default uuidv7(),
+    item_revision integer not null default 0 check (item_revision >= 0),
+    anchor_id uuid,
     workspace_id uuid not null,
     item_id uuid not null,
     author_id uuid not null,
@@ -162,18 +173,22 @@ create table questions (
     unique (workspace_id,id),
     foreign key (workspace_id,item_id) references items(workspace_id,id),
     foreign key (workspace_id,author_id) references members,
-    foreign key (workspace_id,respondent_id) references members
+    foreign key (workspace_id,respondent_id) references members,
+    foreign key (workspace_id,anchor_id) references anchors(workspace_id,id)
 );
 create index item_questions on questions(item_id);
 create table answers (
     id uuid primary key default uuidv7(),
+    item_revision integer not null default 0 check (item_revision >= 0),
+    anchor_id uuid,
     workspace_id uuid not null,
     question_id uuid not null,
     body text not null,
     author_id uuid not null,
     created_at timestamptz not null default now(),
     foreign key (workspace_id,question_id) references questions(workspace_id,id),
-    foreign key (workspace_id,author_id) references members
+    foreign key (workspace_id,author_id) references members,
+    foreign key (workspace_id,anchor_id) references anchors(workspace_id,id)
 );
 create index question_answers on answers(question_id);
 create table decisions (
@@ -181,6 +196,7 @@ create table decisions (
     workspace_id uuid not null,
     question_id uuid not null,
     predecessor_id uuid,
+    anchor_id uuid,
     body text not null,
     author_id uuid not null,
     created_at timestamptz not null default now(),
@@ -188,6 +204,7 @@ create table decisions (
     unique nulls not distinct (question_id,predecessor_id),
     foreign key (workspace_id,question_id) references questions(workspace_id,id),
     foreign key (question_id,predecessor_id) references decisions(question_id,id),
+    foreign key (workspace_id,anchor_id) references anchors(workspace_id,id),
     foreign key (workspace_id,author_id) references members
 );
 
@@ -228,6 +245,7 @@ create table candidates (
     version integer not null check (version >= 1),
     parent_id uuid,
     author_id uuid not null,
+    implementations jsonb not null default '[]' check (jsonb_typeof(implementations)='array'),
     body text not null,
     digest text not null,
     status text not null check (status in ('submitted','review','returned','accepted','abandoned')),
@@ -242,6 +260,7 @@ create table candidates (
 );
 create table evidence (
     id uuid primary key default uuidv7(),
+    item_revision integer not null default 0 check (item_revision >= 0),
     workspace_id uuid not null,
     item_id uuid not null,
     agreement_id uuid not null,
@@ -259,8 +278,10 @@ create table evidence (
     foreign key (agreement_id,candidate_id) references candidates(agreement_id,id),
     foreign key (agreement_id,condition_id,condition_revision) references conditions(agreement_id,id,revision)
 );
+create index item_evidence on evidence(item_id,item_revision,id);
 create table review_rounds (
     id uuid primary key default uuidv7(),
+    item_revision integer not null default 0 check (item_revision >= 0),
     item_id uuid not null,
     agreement_id uuid not null,
     candidate_id uuid not null,
@@ -315,6 +336,20 @@ create table receipts (
     created_at timestamptz not null default now(),
     unique (workspace_id,actor_id,command,operation_id),
     foreign key (workspace_id,actor_id) references members
+);
+create table document_write_fences (
+    workspace_id uuid not null,
+    actor_id uuid not null,
+    command text not null check (command in ('document.create','document.save')),
+    operation_id uuid not null,
+    generation integer not null check (generation > 0),
+    target_id uuid,
+    digest text,
+    retry_token uuid,
+    primary key (workspace_id,actor_id,command,operation_id),
+    foreign key (workspace_id,actor_id) references members,
+    check (command <> 'document.save' or target_id is not null),
+    check ((digest is null) = (retry_token is null))
 );
 create table audit (
     id uuid primary key default uuidv7(),

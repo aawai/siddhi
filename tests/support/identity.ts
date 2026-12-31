@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import { listen } from "../../src/server.ts";
 import type { Database } from "../../src/database/instance.ts";
 import { session } from "../../shared/identity.ts";
 import { apiError } from "../../shared/http.ts";
@@ -23,10 +22,18 @@ export function browserClient(origin: string) {
         if (next) cookie = next.split(";")[0];
         return response;
     }
-    function post(path: string, body: unknown = {}) {
+    function post(
+        path: string,
+        body: unknown = {},
+        headers?: Record<string, string>,
+    ) {
         return send(path, {
             method: "POST",
-            headers: { Origin: origin, "Content-Type": "application/json" },
+            headers: {
+                ...headers,
+                Origin: origin,
+                "Content-Type": "application/json",
+            },
             body: JSON.stringify(body),
         });
     }
@@ -60,6 +67,7 @@ export async function startApi(
     db: Database,
     log: (record: Record<string, unknown>) => void = () => {},
 ) {
+    const { listen } = await import("../../src/server.ts");
     const server = await listen({
         port: 0,
         apiOnly: true,
@@ -73,9 +81,12 @@ export async function startApi(
 export async function threePeople(t: TestContext, db: Database) {
     const api = await startApi(db);
     t.after(api.stop);
-    const a = api.client(),
-        b = api.client(),
-        c = api.client();
+    return { api, ...(await peopleAt(api.origin)) };
+}
+export async function peopleAt(origin: string) {
+    const a = browserClient(origin),
+        b = browserClient(origin),
+        c = browserClient(origin);
     await a.write("/setup", account("甲"));
     const { id: workspaceId } = await a.write("/teams", { name: "编辑团队" });
     const { id: projectId } = await a.write(
@@ -92,7 +103,6 @@ export async function threePeople(t: TestContext, db: Database) {
         c.who(),
     ]);
     return {
-        api,
         a,
         b,
         c,

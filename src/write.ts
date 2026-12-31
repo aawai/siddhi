@@ -122,35 +122,60 @@ export async function replay(
         );
     return receipt.parse(prior.result);
 }
-export async function applyOnce(
-    client: PoolClient,
-    action: Action,
-    input: unknown,
-    authorize: (resource: string) => Promise<void>,
-    apply: () => Promise<{
-        id: string;
-        revision: number;
-        details?: Record<string, unknown>;
-    }>,
-): Promise<Receipt> {
-    const { workspaceId, actorId, command, operationId } = action;
-    const key = [
+export function operationKey({
+    workspaceId,
+    actorId,
+    command,
+    operationId,
+}: Action) {
+    return [
         workspaceId.toLowerCase(),
         actorId.toLowerCase(),
         command,
         operationId.toLowerCase(),
     ];
+}
+
+export async function lockOperation(
+    client: PoolClient,
+    action: Action,
+    wait = true,
+) {
+    const key = operationKey(action).join(":");
+    if (!wait) {
+        const { rows } = await client.query<{ acquired: boolean }>(
+            "select pg_try_advisory_xact_lock(hashtextextended($1,0)) as acquired",
+            [key],
+        );
+        return rows[0].acquired;
+    }
     await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))", [
-        key.join(":"),
+        key,
     ]);
+    return true;
+}
+
+export async function applyOnce(
+    client: PoolClient,
+    action: Action,
+    input: unknown,
+    authorize: (resource: string) => Promise<void>,
+    apply: (digest: string) => Promise<{
+        id: string;
+        revision: number;
+        details?: Record<string, unknown>;
+    }>,
+): Promise<Receipt> {
+    const { operationId } = action;
+    await lockOperation(client, action);
     const digest = fingerprint(input);
     const prior = await replay(client, action, authorize, digest);
     if (prior) return prior;
-    const { id, revision, details } = await apply();
+    const { id, revision, details } = await apply(digest);
     const result = receipt.parse({ id, revision, operationId });
     await client.query(
         "insert into receipts(workspace_id,actor_id,command,operation_id,digest,resource_id,result) values($1,$2,$3,$4,$5,$6,$7)",
-        [...key, digest, id, result],
+        [...operationKey(action), digest, id, result],
     );
     await audit(client, {
         ...action,

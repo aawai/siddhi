@@ -22,8 +22,12 @@ test("S13: restoring an earlier shared installation revokes sessions, invitation
     const root = await rootForRecovery(t);
     let db = await openDatabase(root);
     try {
-        const { api, a, workspaceId, projectId, executorId } =
+        const { api, a, owner, workspaceId, projectId, executorId } =
             await threePeople(t, db);
+        const expected = {
+            "X-Expected-User-Id": owner.user!.id,
+            "X-Expected-Epoch": owner.epoch!,
+        };
         const unused = await a.invite(workspaceId, projectId);
         const old = await api.client().post("/login", account("甲"));
         const cookie = old.headers.get("set-cookie")!.split(";")[0];
@@ -89,6 +93,13 @@ test("S13: restoring an earlier shared installation revokes sessions, invitation
                 null,
             );
             await rejected(
+                await client.send("/projects/" + projectId, {
+                    headers: { ...expected, cookie },
+                }),
+                401,
+                "SIGN_IN_REQUIRED",
+            );
+            await rejected(
                 await client.post("/login", account("乙")),
                 401,
                 "INVALID_CREDENTIALS",
@@ -102,6 +113,24 @@ test("S13: restoring an earlier shared installation revokes sessions, invitation
                 "INVALID_INVITATION",
             );
             await client.write("/login", account("甲"));
+            const restored = await client.who();
+            assert.equal(restored.user?.id, owner.user!.id);
+            assert.notEqual(restored.epoch, owner.epoch);
+            for (const path of ["/session", "/projects/" + projectId]) {
+                const error = await rejected(
+                    await client.send(path, { headers: expected }),
+                    401,
+                    "EPOCH_CHANGED",
+                );
+                assert.deepEqual(error.details, {});
+                assert.ok(!error.message.includes(restored.epoch!));
+            }
+            await rejected(
+                await client.post("/teams", { name: "恢复前的请求" }, expected),
+                401,
+                "EPOCH_CHANGED",
+            );
+            assert.deepEqual(await client.who(), restored);
             assert.equal(
                 (await client.send("/projects/" + projectId)).status,
                 200,

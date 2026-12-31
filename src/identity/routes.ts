@@ -17,7 +17,9 @@ import {
     authorized,
     input,
     pathId,
+    requireSession,
     sessionCookie,
+    sessionEpoch,
     sessionHash,
     type RequestContext,
 } from "../api.ts";
@@ -48,6 +50,11 @@ identityRoutes.get("/session", async (c) => {
         c.get("db").pool,
         async (client) => {
             const actor = await currentActor(client, sessionHash(c));
+            if (
+                c.req.header("X-Expected-User-Id") !== undefined ||
+                c.req.header("X-Expected-Epoch") !== undefined
+            )
+                requireSession(c, actor);
             const initialized =
                 !!actor ||
                 !!(await client.query("select from accounts where local_owner"))
@@ -58,6 +65,7 @@ identityRoutes.get("/session", async (c) => {
                 insecure,
                 localOwner: actor?.localOwner ?? false,
                 user: actor ? { id: actor.id, handle: actor.handle } : null,
+                epoch: actor ? sessionEpoch(c) : null,
                 workspaces: actor
                     ? await spaces.listWorkspaces(client, actor)
                     : [],
@@ -96,8 +104,10 @@ identityRoutes.post("/redeem", async (c) => {
     );
 });
 identityRoutes.post("/logout", async (c) => {
-    await authorized(c, (client, actor) =>
-        accounts.logout(client, actor, sessionHash(c)!),
+    await authorized(
+        c,
+        (client, actor) => accounts.logout(client, actor, sessionHash(c)!),
+        "logout",
     );
     deleteCookie(c, sessionCookie(c), cookieOptions(c));
     return c.json({ ok: true });

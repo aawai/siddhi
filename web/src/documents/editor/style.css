@@ -1,0 +1,244 @@
+.desk:has(.writer) {
+    padding: 0;
+}
+.desk:has(.writer) > .crumb {
+    padding: 0.65rem 1.25rem;
+    margin: 0 auto;
+    border-bottom: 1px solid var(--border);
+}
+.writer {
+    padding: 0;
+    min-width: 0;
+}
+.writer .doc-actions {
+    min-height: 3.25rem;
+    padding: 0.45rem 1rem;
+}
+.doc-title {
+    flex: 1 1 15rem;
+}
+.doc-title input:not([type="checkbox"], [type="radio"]),
+.doc-actions h1 {
+    border: none;
+    padding: 0;
+    border-radius: 0;
+    font: 600 1.375rem/1.4 var(--display);
+    margin: 0;
+    letter-spacing: -0.02em;
+}
+.doc-title input:focus-visible {
+    outline: none;
+    box-shadow: 0 2px 0 var(--focus);
+}
+.doc-actions h1 {
+    flex: 1 1 14rem;
+}
+.doc-status,
+.doc-destination {
+    padding: 0.45rem 1rem;
+}
+.doc-destination {
+    padding-top: 0;
+}
+.doc-status {
+    min-height: 2.7rem;
+}
+.doc-status > .row {
+    flex-shrink: 0;
+}
+.writer .activity {
+    margin: 0 1rem 1rem;
+}
+.writer .save-hint {
+    padding: 0.5rem 1rem;
+    color: var(--accent);
+}
+.document-editor {
+    min-width: 0;
+    border-block: 1px solid var(--border);
+}
+.document-editor .document-tools {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    padding: 0.25rem 0.8rem;
+    gap: 0.12rem;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--paper);
+    border-bottom: 1px solid var(--border);
+}
+.document-tools button.icon,
+.document-tools button.quiet {
+    min-height: 1.625rem;
+    color: var(--ink);
+    padding-block: 0;
+}
+.document-tools button.icon {
+    width: 1.625rem;
+}
+.document-tools .icon[aria-pressed="true"] {
+    background: var(--tint);
+    color: var(--accent);
+}
+.document-tools .icon:nth-child(3),
+.document-tools .icon:nth-child(7) {
+    margin-inline-start: 0.55rem;
+}
+.document-tools .source-toggle {
+    margin-inline-start: auto;
+    font-size: var(--small);
+}
+.document-tools dialog .find-dialog .row {
+    align-items: flex-end;
+}
+.find-dialog label {
+    flex: 1;
+}
+.find-dialog .icon {
+    margin-bottom: 0.3rem;
+}
+.find-context {
+    padding: 0.65rem;
+    background: var(--surface);
+    border-radius: var(--radius);
+}
+.find-context mark {
+    color: var(--ink);
+    background: var(--tint);
+    font-weight: 620;
+    text-decoration: underline;
+}
+.replacement-preview del {
+    color: var(--warn);
+}
+.replacement-preview ins {
+    color: var(--success);
+}
+.outline-list {
+    display: grid;
+    gap: 0.2rem;
+}
+.outline-list button.quiet {
+    justify-content: flex-start;
+    text-align: start;
+}
+.document-tools dialog.source-dialog {
+    width: min(48rem, calc(100vw - 2rem));
+}
+.source-dialog textarea {
+    min-height: min(52dvh, 32rem);
+    font:
+        var(--body)/1.75 ui-monospace,
+        monospace;
+    tab-size: 4;
+}
+.source-dialog button.quiet {
+    margin-inline-end: auto;
+}
+.document-editor .ProseMirror {
+    position: relative;
+    width: min(100%, calc(var(--reading) + 3rem));
+    min-height: max(18rem, calc(100dvh - 20rem));
+    margin-inline: auto;
+    padding: 1rem 1.5rem 3rem;
+    white-space: pre-wrap;
+    white-space: break-spaces;
+    overflow-wrap: anywhere;
+    font-size: var(--body);
+    line-height: 1.65;
+    font-synthesis: style;
+    caret-color: var(--accent);
+    outline: none;
+}
+.document-editor:focus-within {
+    border-bottom-color: var(--focus);
+}
+.document-editor .ProseMirror ::selection {
+    background: color-mix(in srgb, var(--accent) 23%, transparent);
+}
+.document-editor .ProseMirror p {
+    max-width: none;
+}
+.document-editor .ProseMirror > * + * {
+    margin-block-start: 0.5rem;
+}
+.document-editor .ProseMirror > * {
+    scroll-margin-top: 5rem;
+}
+.document-editor .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--display);
+    font-size: 1.2em;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+}
+.document-editor .ProseMirror h1 {
+    font-size: 1.5em;
+}
+.document-editor .ProseMirror :is(h3, h4, h5, h6) {
+    font-size: 1.08em;
+}
+.document-editor .ProseMirror :is(h1, h2, h3):not(:first-child) {
+    margin-block-start: 1em;
+}
+.document-editor .ProseMirror blockquote {
+    padding-inline-start: 1em;
+    border-inline-start: 3px solid var(--border);
+    color: var(--muted);
+}
+.document-editor .ProseMirror :is(ol, ul) {
+    padding-inline-start: 1.65em;
+    list-style: disc outside;
+}
+.document-editor .ProseMirror ol {
+    list-style-type: decimal;
+}
+.document-editor .ProseMirror li::marker {
+    color: var(--accent);
+}
+.document-editor .ProseMirror hr {
+    border-color: var(--border);
+    margin-block: 1.75em;
+}
+.document-editor .ProseMirror :is(pre, code) {
+    border-radius: 0.3rem;
+    padding: 0.15em 0.3em;
+    font-family: ui-monospace, monospace;
+    background: var(--surface);
+}
+.document-editor .ProseMirror pre {
+    white-space: pre-wrap;
+    tab-size: 4;
+    padding: 0.8em 1em;
+}
+.document-editor .ProseMirror pre code {
+    padding: 0;
+}
+.document-editor .ProseMirror-selectednode {
+    outline: 2px solid var(--focus);
+}
+@media (max-width: 650px) {
+    .doc-title {
+        flex-basis: 100%;
+    }
+    .doc-status {
+        flex-wrap: wrap;
+    }
+    .document-editor .ProseMirror {
+        padding: 1rem;
+        min-height: 48dvh;
+    }
+    .document-tools button.icon,
+    .document-tools button.quiet {
+        min-height: 2.15rem;
+    }
+    .document-editor .document-tools {
+        gap: 0;
+    }
+    .document-tools button.icon {
+        width: 2rem;
+        margin-inline: 0;
+    }
+}

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,6 +12,16 @@ try {
     });
     const [status] = await once(child, "exit");
     process.exitCode = status ?? 1;
+    const reports = (await readdir(root)).filter((name) =>
+        /^server-network-\d+\.json$/.test(name),
+    );
+    if (status === 0 && reports.length < 2)
+        throw new Error("Missing application server network records");
+    for (const name of reports) {
+        const counts = JSON.parse(await readFile(join(root, name), "utf8"));
+        console.info("Siddhi E2E server network", counts);
+        if (counts.tcpAttempts !== 0) process.exitCode = 1;
+    }
 } finally {
     await rm(root, { recursive: true, force: true });
 }
