@@ -4,26 +4,32 @@
     "type": "module",
     "scripts": {
         "dev": "pnpm run --parallel \"/^dev:.*/\"",
-        "dev:api": "node --watch src/main.ts --api-only",
+        "dev:api": "node --import ./scripts/offline.ts --import reylo/register --watch src/main.ts --api-only",
         "dev:web": "vite --config web/vite.config.ts",
-        "check": "tsrs --noEmit && tsrs --noEmit -p web && oxlint src shared web/src web/vite.config.ts tests scripts playwright.config.ts && oxfmt --check .",
+        "check": "node scripts/offline.ts && env -u REYLO_CONFIG -u REYLO_ANALYSIS_URL -u DATABASE_URL REYLO_OFFLINE=1 tsrs --noEmit --runExternalCode && tsrs --noEmit -p web --runExternalCode && oxlint src shared web/src web/vite.config.ts tests scripts playwright.config.ts && oxfmt --check .",
         "test:unit": "node scripts/test.ts unit",
-        "test:e2e": "playwright test",
+        "test:e2e": "node scripts/e2e.ts",
         "build": "vite build --config web/vite.config.ts",
-        "start": "node src/main.ts"
+        "start": "node --import ./scripts/offline.ts --import reylo/register src/main.ts",
+        "pg:install": "node scripts/install-pg.ts && node scripts/offline.ts",
+        "test:integration": "node --import ./scripts/offline.ts --import reylo/register scripts/test.ts integration",
+        "test:pg": "node --import ./scripts/offline.ts --import reylo/register scripts/test.ts pg"
     },
     "dependencies": {
         "@hono/node-server": "2.2.0",
         "@tanstack/react-router": "1.172.1",
         "hono": "5.0.5",
+        "pg": "8.23.1",
         "react": "19.3.1",
         "react-dom": "19.3.1",
+        "reylo": "0.13.0",
         "zod": "4.6.7"
     },
     "devDependencies": {
         "@playwright/test": "1.66.1",
         "@tailwindcss/vite": "4.3.5",
         "@types/node": "26.6.12",
+        "@types/pg": "8.23.1",
         "@types/react": "19.3.4",
         "@types/react-dom": "19.3.0",
         "@vitejs/plugin-react": "6.4.0",
