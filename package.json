@@ -13,7 +13,8 @@
         "start": "node --import ./scripts/offline.ts --import reylo/register src/main.ts",
         "pg:install": "node scripts/install-pg.ts && node scripts/offline.ts",
         "test:integration": "node --import ./scripts/offline.ts --import reylo/register scripts/test.ts integration",
-        "test:pg": "node --import ./scripts/offline.ts --import reylo/register scripts/test.ts pg"
+        "test:pg": "node --import ./scripts/offline.ts --import reylo/register scripts/test.ts pg",
+        "models:list": "node scripts/models.ts"
     },
     "dependencies": {
         "@hono/node-server": "2.2.0",

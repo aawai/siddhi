@@ -32,3 +32,9 @@ pnpm start
 ```
 
 `pnpm check` 检查类型、代码质量和格式。`pnpm build` 构建 Web；`pnpm start` 用 Node.js 直接运行 TypeScript 服务，在 <http://127.0.0.1:3080> 同源提供页面和 API。可用 `HOST` 和 `PORT` 修改服务监听地址与端口。
+
+## 核对模型连接（可选）
+
+核心工作台不启动模型请求。管理员可以独立运行 `pnpm models:list`，只对 OpenAI 兼容基地址发起一次只读的 `GET /models`，不发送文档、不生成内容、不跟随重定向。这不是模型运行或计费授权。
+
+通过宿主的私有环境设置 `SIDDHI_MODEL_URL`（例如 `https://models.example/v1`）和 `SIDDHI_MODEL_KEY`。密钥不要写进命令参数、版本库或浏览器。使用明文 HTTP 时必须另设 `SIDDHI_MODEL_HTTP_ORIGIN` 为确切来源，例如地址 `http://127.0.0.1:8080/v1` 对应 `http://127.0.0.1:8080`。不接受通配符。HTTP 会暴露传输中的密钥和内容，只在已确认的可信网络使用；优先选用 HTTPS。
