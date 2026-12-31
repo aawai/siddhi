@@ -1,0 +1,91 @@
+# M1-02b · 人工交付契约 v1
+
+对应 [项目计划 9.5](../plans/SIDDHI_PROJECT_PLAN.md)。首版人工协作；前置 [工具链探针](../probes/M1-02-reylo.md)。依据 [schema.sql](../../reylo/schema.sql) 与 [迁移顺序](../../reylo/reylo.lock)，运行库与测试走同一迁移。安装元数据为 20261231123712，以下新增对象为 20261231124958。所有独立实体用 PG 的 uuidv7()；外部操作与编辑块采用客户端生成的随机 UUID，不按时间推断顺序。
+
+## 持久化与事务所有者
+
+| 组 / 读写模块         | 主外键、唯一性与事务范围                                                                                                                                                                                                                                                                                  | 反例与定位                                                                                                   |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 身份 / identity       | accounts.handle 和 personal_owner 唯一；members 以空间和账号为键。projects、project_members、invitations 的复合外键限制同一空间。sessions、invitations 只存随机令牌摘要、期限和恢复代次。邀请兑换锁邀请并同事务建立身份、个人空间、团队及项目权限。                                                       | [空间外键](../../tests/integration/contract.test.ts)；M1-03 验重兑、CSRF、停用。                             |
+| 文档 / documents      | documents 以延迟外键指向 document_revisions(document_id,revision)；document_blocks 以此加 block_id 为键，块序也唯一。权威内容为 body JSON，块纯文本为确定性索引。anchors 引用空间、修订、块、选区和上下文摘要。保存锁头，按预期版号与摘要更新，同事务追加修订和块。                                       | 同上：拒绝无修订的头；[重复块与选区](../../tests/unit/contract.test.ts)。                                    |
+| 事项 / items          | items 用复合键约束空间、项目、成员和锚点；questions 归属事项，answers 只追加。decisions 以前驱与问题唯一（含空前驱），顺序判定不依赖时间。命令锁事项并检查 revision。                                                                                                                                     | 同上：跨空间项目、直接完成、已取消写入均拒绝。                                                               |
+| 交付 / delivery       | agreements 每事项版本唯一，同一事项只有一份当前约定和一份提案。conditions 保存条款 ID、修订与序号。candidates 与父稿属于同事项。evidence 绑定约定、候选、条件及修订；review_rounds 固定候选，round_evidence 只接纳同候选和条件的证据。signatures 以轮次和签署人唯一。指针独立记录当前、认可、交付与发布。 | [错误条件修订与并发双签](../../tests/integration/contract.test.ts)；业务层须在同一把事项行锁内重读整组依据。 |
+| 公共写入 / write      | receipts 以空间、身份、命令、操作 ID 唯一。事务级 advisory lock 串行相同键；先复核权限再比较规范摘要。业务、回执、audit 和唯一 audit_id 的 outbox 一起提交；外部操作不在事务内。                                                                                                                          | [提交前异常、响应丢失、同键异内容](../../tests/integration/contract.test.ts)。                               |
+| 实例和恢复 / database | installation 单行，磁盘安装 ID 和 PG system identifier 双核对。backups 保存摘要与结果；recoveries 保存唯一递增代次、恢复点、切换时间、一次性凭据摘要和复核账号。恢复期间不得调度或使用旧会话。                                                                                                            | [异库、版本、重启](../../tests/pg/instance.test.ts)；恢复切换由 M1-02a 验证。                                |
+
+## HTTP /api/v1
+
+JSON 格式。操作者由服务端会话确定，客户端不能覆盖身份、任意设置状态或传入签署人。契约：[身份](../../shared/identity.ts)、[文档](../../shared/documents.ts)、[事项和验收](../../shared/items.ts)。GET /session 返回会话及可见空间；POST /setup、/login、/logout、/redeem、/teams 处理账号与空间；POST /workspaces/:id/projects、/workspaces/:id/invitations、/projects/:id/access、/workspaces/:id/disable 管理协作范围。GET /workspaces/:id/items 和 /workspaces/:id/documents 只列当前可见记录。POST /documents、/documents/:id、/items 和 /items/:id/commands 分别创建、保存文档、创建事项和追加事项命令；GET /documents/:id 和 /items/:id 读取详情。GET /workspaces/:id/receipts/:command/:operationId 重查原操作，权限与读原资源相同。
+
+创建事项请求、回执：
+
+```json
+{
+    "workspaceId": "01988888-0000-7000-8000-000000000001",
+    "projectId": null,
+    "operationId": "01988888-0000-7000-8000-000000000002",
+    "title": "修正错字"
+}
+```
+
+```json
+{
+    "id": "01988888-0000-7000-8000-000000000003",
+    "revision": 1,
+    "operationId": "01988888-0000-7000-8000-000000000002"
+}
+```
+
+签署必须提交完整基准。示例仅表示请求形状，服务器逐个比对 ID 及修订：
+
+```json
+{
+    "type": "accept",
+    "revision": 3,
+    "operationId": "01988888-0000-7000-8000-000000000004",
+    "baseline": {
+        "roundId": "01988888-0000-7000-8000-000000000005",
+        "agreementId": "01988888-0000-7000-8000-000000000006",
+        "candidateId": "01988888-0000-7000-8000-000000000007",
+        "evidence": [
+            {
+                "id": "01988888-0000-7000-8000-000000000008",
+                "conditionId": "01988888-0000-7000-8000-000000000009",
+                "conditionRevision": 1
+            }
+        ]
+    }
+}
+```
+
+不可见和不存在均为 404 NOT_FOUND。冲突返回 409；IDEMPOTENCY_CONFLICT 不回显旧请求，DOCUMENT_STALE 带 revision 与 digest，DECISION_STALE 带 predecessorId，SIGNATURE_STALE 和 ITEM_STALE 带 revision，客户端重取有权详情并比较，不覆盖草稿。例：
+
+```json
+{
+    "error": {
+        "code": "SIGNATURE_STALE",
+        "message": "验收依据已变化，请重新核对",
+        "details": { "revision": 8 },
+        "requestId": "01988888-0000-7000-8000-000000000010"
+    }
+}
+```
+
+## 稳定块与选区
+
+以 Milkdown/ProseMirror doc 的顶层节点为块，attrs.blockId 不进入 Markdown。首次创建、粘贴副本与新增块获得新 ID；插入前文不移动旧 ID。拆段保留首段，后段新建；合并取首段，删除的 ID 不复用。原文位置用块正文的 UTF-16 半开区间，保留空白；上下文指纹用选区及左右文。优先按原 ID 匹配；原块失踪、匹配不唯一或上下文冲突不得自动绑定同文副本。显示原修订与当前差异，由人重选。版本比较以规范文本为准，L0 不猜测语义。
+
+## 原子转换
+
+每行均写 audit 和 outbox（事件名为命令），同操作 ID 同内容在复核权限后返回原回执，异内容 409；不同 ID 重新执行全部基准和状态检查。未列转换、条件不足为 422，职责不符为 403，版本冲突如上。状态入口见 [transitions.ts](../../shared/transitions.ts)。
+
+| 对象 / 原状态                 | 命令与角色、基准                                                | 同事务变更与后继；拒绝路径                                                                                   |
+| ----------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| 事项 / 无、待处理             | create、expand、assign、start；提出者或负责人，当前 revision    | 建立待处理，展开保留 ID；仅指派不启动；开始进入进行中。无结果不能签。                                        |
+| 事项 / 未完成、已取消、已完成 | cancel、restore、reopen；负责人，当前 revision                  | 取消冻结，恢复或纠错回进行中，旧签署不移到新轮次。不可从已完成取消。                                         |
+| 问题 / 未决、已答、已有决定   | ask、answer、decide；参与者、指定答复人、负责人，决定需匹配前驱 | 只追加；答复不解除必须正式决定的阻塞。依据变化使旧轮失效，保留历史。                                         |
+| 约定 / 无或生效、草拟、待确认 | propose、requestConfirmation、activate；负责人，预期提案 ID     | 固定目标、范围、分工、来源与条件；草拟→待确认→生效。批准时旧版才取代，旧候选不能继承。存在争议停止相关送验。 |
+| 候选 / 无、提交、退回或送验中 | submit、abandon；执行人，当前约定与事项修订                     | 追加父子版本；弃稿与替换使旧轮失效。只在快速事项中同时产生单条件隐式约定、说明证据与待签轮。                 |
+| 验证 / 待验、已通过或失败     | verify；执行者或验收人，候选、条件及修订                        | 追加 pass / fail，旧记录不覆盖。错误候选或修订拒绝。                                                         |
+| 验收 / 进行中                 | requestReview；负责人或执行人，当前候选和完整证据               | 固定本轮证据，进入待验收；缺必需通过、阻塞和依据失效均拒绝。                                                 |
+| 验收 / 待验收                 | return、accept；指定验收人，完整 baseline                       | 退回附理由并回进行中；通过则签署当前轮，认可并交付指定候选，不发布。换版、重复签署、错签拒绝。               |

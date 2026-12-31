@@ -1,0 +1,48 @@
+import { z } from "zod";
+
+export const id = z.uuid();
+export const name = z.string().trim().min(1).max(120);
+export const identity = z.strictObject({ id, handle: z.string() });
+const handle = z
+    .string()
+    .trim()
+    .normalize("NFC")
+    .min(1)
+    .max(64)
+    .regex(/^[\p{L}\p{N}_.-]+$/u);
+export const credentials = z.strictObject({
+    handle,
+    password: z.string().min(10).max(256),
+});
+export const inviteCode = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const redeemInvite = credentials.extend({ token: inviteCode });
+export const createTeam = z.strictObject({ name });
+export const createProject = z.strictObject({ name, private: z.boolean() });
+export const invite = z.strictObject({ projectId: id.nullable() });
+export const grant = z.strictObject({ userId: id, grant: z.boolean() });
+export const project = z.strictObject({
+    id,
+    name,
+    private: z.boolean(),
+    ownerId: id,
+    memberIds: z.array(id),
+});
+export const member = identity.extend({ role: z.enum(["owner", "member"]) });
+export const workspace = z.strictObject({
+    id,
+    name,
+    personal: z.boolean(),
+    role: z.enum(["owner", "member"]),
+    members: z.array(member),
+    projects: z.array(project),
+});
+export const session = z.strictObject({
+    initialized: z.boolean(),
+    localSetup: z.boolean(),
+    insecure: z.boolean(),
+    user: identity.nullable(),
+    workspaces: z.array(workspace),
+});
+export type Session = z.infer<typeof session>;
+export type Workspace = z.infer<typeof workspace>;
+export type Person = z.infer<typeof identity>;
