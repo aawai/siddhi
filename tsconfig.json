@@ -19,5 +19,10 @@
         "scripts",
         "playwright.config.ts",
         "web/vite.config.ts"
+    ],
+    "contentMappers": [
+        {
+            "package": "reylo"
+        }
     ]
 }

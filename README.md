@@ -6,14 +6,17 @@
 
 ## 本地开发
 
-使用 Node.js 26 和 pnpm 12.10.1。在仓库根目录执行：
+使用 Linux x86_64（glibc 2.36+）、Node.js 26 和 pnpm 12.10.1。以非 root 用户在仓库根目录执行：
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm pg:install
 pnpm dev
 ```
 
 访问 <http://127.0.0.1:5174>。Vite 代理 `/api` 到本机 API 服务。`/api/health` 仅表示进程存活；`/api/ready` 在服务可用时返回 200，不可用时返回 503。
+
+首次执行 `pnpm pg:install` 会校验并解包 PostgreSQL 19 到 `.runtime/`。无需另装数据库。服务使用私有 Unix Socket，不监听数据库 TCP 端口。默认数据路径为 `~/.local/share/siddhi`，也可以用 `SIDDHI_DATA` 指定当前用户独占的空目录（权限 0700）。请勿指定已有 PostgreSQL 目录。遇到未知目录或安装标识不符时服务不会重建数据。
 
 ## 检查与运行构建版本
 
@@ -21,6 +24,8 @@ pnpm dev
 pnpm check
 pnpm build
 pnpm test:unit
+pnpm test:integration
+pnpm test:pg
 pnpm exec playwright install chromium
 pnpm test:e2e
 pnpm start

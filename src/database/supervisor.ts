@@ -1,0 +1,166 @@
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import {
+    lstat,
+    mkdir,
+    mkdtemp,
+    readFile,
+    rm,
+    writeFile,
+} from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+import { Client } from "pg";
+import type { ClusterOptions, Endpoint } from "./cluster.ts";
+import { pgBinary } from "./runtime.ts";
+
+const shutdown = new AbortController();
+const { signal } = shutdown;
+for (const event of ["disconnect", "SIGINT", "SIGTERM"] as const) {
+    process.once(event, () => shutdown.abort());
+}
+
+async function initialize(pgdata: string, password: string, host: string) {
+    // Reserve the directory exclusively, even if initdb would accept an
+    // existing empty directory. Never recursively remove an installation.
+    await mkdir(pgdata, { mode: 0o700 });
+    const file = join(host, "password");
+    await writeFile(file, password + "\n", { flag: "wx", mode: 0o600 });
+    await promisify(execFile)(
+        pgBinary("initdb"),
+        [
+            "-D",
+            pgdata,
+            "--username=siddhi_admin",
+            "--encoding=UTF8",
+            "--locale=C",
+            "--auth=scram-sha-256",
+            `--pwfile=${file}`,
+        ],
+        { timeout: 30000, signal },
+    );
+    await rm(file);
+}
+
+async function verifyVersion(pgdata: string) {
+    const file = join(pgdata, "PG_VERSION");
+    if (
+        !(await lstat(pgdata)).isDirectory() ||
+        !(await lstat(file)).isFile() ||
+        (await readFile(file, "utf8")).trim() !== "19"
+    ) {
+        throw new Error("PG_INVALID_DATA");
+    }
+}
+
+async function ready(endpoint: Endpoint, pgdata: string, password: string) {
+    const { host, port, pid } = endpoint;
+    const deadline = performance.now() + 30000;
+    while (performance.now() < deadline) {
+        await delay(40, undefined, { signal });
+        const status = await readFile(
+            join(pgdata, "postmaster.pid"),
+            "utf8",
+        ).catch((error: NodeJS.ErrnoException) => {
+            if (error.code !== "ENOENT") throw error;
+            return "";
+        });
+        const lines = status.split("\n");
+        if (Number(lines[0]) !== pid || lines[7]?.trim() !== "ready") continue;
+        const lock = await readFile(
+            join(host, `.s.PGSQL.${port}.lock`),
+            "utf8",
+        );
+        if (Number(lock.split("\n", 1)[0]) !== pid) break;
+
+        const client = new Client({
+            host,
+            port,
+            user: "siddhi_admin",
+            database: "postgres",
+            password,
+            connectionTimeoutMillis: 2000,
+            query_timeout: 2000,
+        });
+        try {
+            await client.connect();
+            await client.query("SELECT 1");
+            return;
+        } finally {
+            await client.end();
+        }
+    }
+    throw new Error("PG_NOT_READY");
+}
+
+async function serve(options: Required<ClusterOptions>, host: string) {
+    const { pgdata, port, password } = options;
+    const server = spawn(
+        pgBinary("postgres"),
+        [
+            "-D",
+            pgdata,
+            "-c",
+            `data_directory=${pgdata}`,
+            "-c",
+            "listen_addresses=",
+            "-k",
+            host,
+            "-p",
+            String(port),
+        ],
+        { stdio: "ignore" },
+    );
+    const exited = once(server, "close").finally(() => shutdown.abort());
+    if (server.pid === undefined) {
+        await exited;
+        throw new Error("PG_SPAWN_FAILED");
+    }
+    const endpoint = { host, port, pid: server.pid };
+    try {
+        await ready(endpoint, pgdata, password);
+        signal.throwIfAborted();
+        process.send?.(endpoint, (error: Error | null) => {
+            if (error) shutdown.abort();
+        });
+        await once(signal, "abort");
+    } finally {
+        await stop(server, exited);
+    }
+}
+
+async function stop(server: ChildProcess, exited: Promise<unknown>) {
+    // Signal only our unreaped child, never a PID read from the filesystem.
+    if (server.exitCode !== null || server.signalCode !== null) return;
+    server.kill("SIGINT");
+    const force = setTimeout(() => server.kill("SIGQUIT"), 10000);
+    const kill = setTimeout(() => server.kill("SIGKILL"), 15000);
+    try {
+        await exited;
+        if (server.exitCode !== 0) process.exitCode = 1;
+    } finally {
+        clearTimeout(force);
+        clearTimeout(kill);
+    }
+}
+
+process.once("message", async (options: Required<ClusterOptions>) => {
+    let failure = options.initialize ? "PG_INIT_FAILED" : "PG_INVALID_DATA";
+    let host: string | undefined;
+    try {
+        host = await mkdtemp("/tmp/siddhi-pg-");
+        if (options.initialize) {
+            await initialize(options.pgdata, options.password, host);
+        }
+        await verifyVersion(options.pgdata);
+        signal.throwIfAborted();
+        failure = "PG_START_FAILED";
+        await serve(options, host);
+    } catch {
+        if (process.connected) process.send?.(failure);
+    } finally {
+        if (host) await rm(host, { recursive: true, force: true });
+        if (process.connected) process.disconnect?.();
+    }
+});
