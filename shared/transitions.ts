@@ -8,6 +8,7 @@ const allowed: Record<Command, readonly Status[]> = {
     expand: editable,
     start: ["pending"],
     assign: editable,
+    reselect: open,
     ask: open,
     answer: open,
     decide: open,

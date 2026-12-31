@@ -297,7 +297,6 @@ export function Overview({ workspace, project }: Place) {
         session.user.id,
     );
     const [creating, setCreating] = useState(false);
-    const key = project?.id ?? workspace.id;
     return (
         <SpaceShell workspace={workspace} project={project}>
             <div className="row between wrap overview-title">
@@ -335,13 +334,12 @@ export function Overview({ workspace, project }: Place) {
             </div>
             {creating && (
                 <QuickCreate
-                    key={key}
                     workspace={workspace}
                     project={project}
                     close={() => setCreating(false)}
                 />
             )}
-            <Recent key={key} workspace={workspace} project={project} />
+            <Recent workspace={workspace} project={project} />
             {!workspace.personal && (
                 <section className="section members">
                     <h2>{project ? "项目成员" : "空间成员"}</h2>

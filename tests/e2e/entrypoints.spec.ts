@@ -123,6 +123,36 @@ test("S02: an authorized selection opens the original revision, returns to its q
             .press("Enter");
         await expect(row).toBeFocused();
         await expect(page.getByLabel("筛选事项")).toHaveValue("pending");
+        await row.press("Enter");
+        await original.press("Enter");
+        await page.getByRole("link", { name: "打开最新正文" }).click();
+        await expect(body).toHaveAttribute("contenteditable", "true");
+        await body.click();
+        await page.keyboard.press("Control+Home");
+        await page.keyboard.press("Shift+End");
+        const revised = "如何核对超时的保存请求";
+        await page.keyboard.insertText(revised);
+        await page.getByRole("button", { name: "保存文档" }).click();
+        await expect(
+            page.getByText("修订 2 · 已保存", { exact: true }),
+        ).toBeVisible();
+        await page.getByRole("link", { name: "返回事项" }).click();
+        await page.getByRole("link", { name: "在最新正文重选" }).click();
+        await body.click();
+        await page.keyboard.press("Control+Home");
+        await page.keyboard.press("Shift+End");
+        await page.getByRole("button", { name: "更新事项原文" }).click();
+        await expect(
+            page.getByRole("dialog").locator("blockquote"),
+        ).toContainText(revised);
+        await page.getByRole("button", { name: "确认新选区" }).click();
+        await expect(
+            page.getByRole("link", { name: /查看原文 · 修订 2/ }),
+        ).toBeFocused();
+        await page.getByText("查看之前的选区", { exact: true }).click();
+        await expect(
+            page.getByRole("link", { name: "修订 1 · " + heading }),
+        ).toBeVisible();
         await member.goto(revision);
         await expect(member.getByLabel("文档正文")).toContainText(heading);
         await page
@@ -139,6 +169,7 @@ test("S02: an authorized selection opens the original revision, returns to its q
                 member.getByText("内容不存在，或当前账号无权查看。"),
             ).toBeVisible();
             await expect(member.getByText(heading)).toHaveCount(0);
+            await expect(member.getByText(revised)).toHaveCount(0);
             await expect(member.getByLabel("文档正文")).toHaveCount(0);
         }
     } finally {

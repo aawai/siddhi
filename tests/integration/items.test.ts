@@ -74,8 +74,18 @@ test("S01: quick text result requires an exact baseline, one confirmation and no
     assert.equal(item.agreements[0].conditions[0].body, data.title);
     assert.equal(item.candidates[0].body, "已改为「保存」。");
     assert.equal(item.evidence[0].verdict, "pass");
-    const { candidateId, agreementId, roundId, evidence } = item.rounds[0];
-    const baseline = { candidateId, agreementId, roundId, evidence };
+    const {
+        candidateId,
+        agreementId: quickAgreementId,
+        roundId,
+        evidence,
+    } = item.rounds[0];
+    const baseline = {
+        candidateId,
+        agreementId: quickAgreementId,
+        roundId,
+        evidence,
+    };
     await rejected(
         await a.post(
             path + "/commands",
@@ -125,6 +135,75 @@ test("S01: quick text result requires an exact baseline, one confirmation and no
         before.history,
     );
     assert.equal(after.history.at(-1)?.command, "item.expand");
+    const expandedPath = "/items/" + after.id;
+    async function advance(current: ItemDetail, input: object) {
+        await a.write(expandedPath + "/commands", {
+            ...input,
+            revision: current.revision,
+            operationId: crypto.randomUUID(),
+        });
+        return a.read<ItemDetail>(expandedPath);
+    }
+    const draft = await advance(after, {
+        type: "propose",
+        sourceRevision: null,
+        assigneeId: after.ownerId,
+        acceptorId: after.ownerId,
+        scope: after.description,
+        exclusions: "",
+        preserve: "",
+        conditions: [
+            { body: after.title, required: true },
+            { body: "选做：检查其他页面", required: false },
+        ],
+    });
+    const agreementId = draft.agreements[0].id;
+    const requested = await advance(draft, {
+        type: "requestConfirmation",
+        agreementId,
+    });
+    const active = await advance(requested, { type: "activate", agreementId });
+    const assigned = await advance(active, {
+        type: "assign",
+        assigneeId: after.ownerId,
+    });
+    const candidate = await advance(assigned, {
+        type: "submit",
+        agreementId,
+        body: "已核对第二处",
+        implementations: [],
+    });
+    const condition = active.agreements[0].conditions[0];
+    const verified = await advance(candidate, {
+        type: "verify",
+        candidateId: candidate.candidateId,
+        conditionId: condition.id,
+        conditionRevision: condition.revision,
+        verdict: "pass",
+        body: "与原描述一致",
+    });
+    const reviewed = await advance(verified, {
+        type: "requestReview",
+        candidateId: candidate.candidateId,
+    });
+    const round = reviewed.rounds[0];
+    const signed = await advance(reviewed, {
+        type: "accept",
+        baseline: {
+            agreementId,
+            roundId: round.roundId,
+            candidateId: round.candidateId,
+            evidence: round.evidence,
+        },
+    });
+    assert.equal(signed.id, before.id);
+    assert.equal(signed.deliveredId, candidate.candidateId);
+    assert.equal(signed.description, before.description);
+    assert.equal(signed.evidence.length, 1);
+    assert.deepEqual(
+        signed.history.slice(0, before.history.length),
+        before.history,
+    );
 });
 
 test("team private drafts do not leak to administrators through lists, detail or operation lookup", async (t) => {

@@ -50,7 +50,7 @@ function Space() {
         (w) => w.id === spaceId,
     );
     return workspace ? (
-        <Overview workspace={workspace} />
+        <Overview key={spaceId} workspace={workspace} />
     ) : (
         <NotFound title="空间不可用" />
     );
@@ -67,7 +67,7 @@ function Project() {
     );
     const active = workspace?.projects.find((p) => p.id === projectId);
     return workspace && active ? (
-        <Overview workspace={workspace} project={active} />
+        <Overview key={projectId} workspace={workspace} project={active} />
     ) : (
         <NotFound title="项目不可用" />
     );
@@ -112,6 +112,7 @@ const documentRoute = createRoute({
         revision: z.int().positive().optional(),
         blockId: id.optional(),
         fromItem: id.optional(),
+        reviewItemRevision: z.int().positive().optional(),
         queue: z.literal("workspace").optional(),
         start: z.int().nonnegative().optional(),
         end: z.int().positive().optional(),

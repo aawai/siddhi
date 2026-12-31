@@ -1,0 +1,39 @@
+.clarification,
+.agreement-editor {
+    overflow-wrap: anywhere;
+}
+.clarification .stack,
+.agreement-editor .stack {
+    gap: 0.65rem;
+}
+.clarification > section + section,
+.agreement-editor .stack + .stack {
+    padding-top: 0.9rem;
+    border-top: 1px solid var(--border);
+}
+.clarification .prose-text,
+.agreement-editor .prose-text + .prose-text {
+    margin-top: 0.3rem;
+}
+.clarification [id^="decision-"] {
+    padding-inline-start: 0.7rem;
+    border-inline-start: 2px solid var(--accent);
+    scroll-margin-top: 5rem;
+}
+.agreement-editor dl > div {
+    display: grid;
+    grid-template-columns: 5em minmax(0, 1fr);
+    gap: 0.4rem;
+    padding-block: 0.2rem;
+}
+.agreement-editor .roles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.7rem;
+}
+.agreement-editor > button {
+    align-self: flex-start;
+}
+.agreement-editor textarea {
+    min-height: 3rem;
+}

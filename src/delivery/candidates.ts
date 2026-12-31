@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import type { AgreementSnapshot } from "../../shared/items.ts";
+import type { AgreementSnapshot, ItemDetail } from "../../shared/items.ts";
 import type { Item } from "../items/store.ts";
 import { sha256 } from "../write.ts";
 import { beginReview, invalidateRound } from "./review.ts";
@@ -17,11 +17,12 @@ export async function addCandidate(
     item: Item,
     actorId: string,
     body: string,
+    implementations: ItemDetail["candidates"][number]["implementations"],
 ) {
     await abandon(client, item);
     const { rows } = await client.query<{ id: string }>(
-        `insert into candidates(workspace_id,item_id,agreement_id,version,parent_id,author_id,body,digest,status)
-        select $1,$2,$3,coalesce(previous.version,0)+1,previous.id,$4,$5,$6,'submitted'
+        `insert into candidates(workspace_id,item_id,agreement_id,version,parent_id,author_id,body,digest,status,implementations)
+        select $1,$2,$3,coalesce(previous.version,0)+1,previous.id,$4,$5,$6,'submitted',$7
         from (values(1)) seed(n) left join lateral (
             select id,version from candidates where item_id=$2 order by version desc limit 1
         ) previous on true returning id`,
@@ -32,6 +33,7 @@ export async function addCandidate(
             actorId,
             body,
             sha256(body),
+            JSON.stringify(implementations),
         ],
     );
     item.candidateId = rows[0].id;
@@ -66,7 +68,7 @@ export async function quickResult(
             [item.agreementId, item.title],
         );
     }
-    await addCandidate(client, item, item.ownerId, body);
+    await addCandidate(client, item, item.ownerId, body, []);
     await client.query(
         `insert into evidence(workspace_id,item_id,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body)
         select $1,$2,agreement_id,$4,id,revision,$5,'pass',$6 from conditions where agreement_id=$3`,

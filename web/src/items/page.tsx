@@ -9,18 +9,31 @@ import {
 import type { Source } from "../../../shared/documents.ts";
 import { canCommand } from "../../../shared/transitions.ts";
 import { ApiError, message } from "../api.ts";
-import { Resource, ResourceShell, when, type Place } from "../resource.tsx";
+import {
+    Resource,
+    ResourceShell,
+    participants,
+    when,
+    type Place,
+} from "../resource.tsx";
 import { NotFound } from "../identity/workspace.tsx";
 import { useLogin } from "../identity/session.tsx";
 import { useOperation } from "../operations.ts";
 import { Dialog, Form, Notice } from "../ui.tsx";
 import { Status } from "./status.tsx";
+import { Clarification } from "./clarification.tsx";
+import { AgreementEditor } from "./agreement.tsx";
+import { Delivery } from "../delivery/panel.tsx";
+import { Compare } from "../compare.tsx";
+import type { StandardProps } from "./standard.ts";
+import "./standard.css";
 
 const actions: Record<ItemCommand["type"] | "create", string> = {
     create: "创建事项",
     expand: "展开为标准事项",
     start: "开始处理",
     assign: "指派执行人",
+    reselect: "复核并更新原文",
     ask: "提出问题",
     answer: "答复问题",
     decide: "确认决策",
@@ -49,7 +62,7 @@ const locations = {
 function sourceSearch({ revision, blockId, start, end }: Source) {
     return { revision, blockId, start, end };
 }
-function SourceLinks({ item }: { item: ItemDetail }) {
+function SourceLinks({ item, userId, send }: StandardProps) {
     const { source, locatedSource, sourceStatus } = item;
     const { queue } = useSearch({ strict: false });
     const hash = useRouterState({ select: (state) => state.location.hash });
@@ -62,6 +75,8 @@ function SourceLinks({ item }: { item: ItemDetail }) {
             <Notice>{locations.hidden}</Notice>
         ) : null;
     const params = { id: source.documentId };
+    const editable =
+        item.ownerId === userId && canCommand(item.status, "reselect");
     return (
         <div className="source-note" id="source">
             <blockquote>{source.quote}</blockquote>
@@ -98,6 +113,54 @@ function SourceLinks({ item }: { item: ItemDetail }) {
                     </>
                 )}
             </div>
+            {editable && sourceStatus !== "current" && (
+                <div className="review-source row wrap">
+                    {locatedSource && (
+                        <Form
+                            submit={
+                                "确认新位置 · 修订 " + locatedSource.revision
+                            }
+                            onSubmit={() =>
+                                send({
+                                    type: "reselect",
+                                    source: locatedSource,
+                                })
+                            }
+                        />
+                    )}
+                    <Link
+                        to="/documents/$id"
+                        params={params}
+                        search={{
+                            fromItem: item.id,
+                            queue,
+                            reviewItemRevision: item.revision,
+                        }}
+                    >
+                        在最新正文重选
+                    </Link>
+                </div>
+            )}
+            {item.sourceHistory.length > 0 && (
+                <details className="old-sources">
+                    <summary>查看之前的选区</summary>
+                    {item.sourceHistory.map((old) => (
+                        <p key={old.revision}>
+                            <Link
+                                to="/documents/$id"
+                                params={{ id: old.documentId }}
+                                search={{
+                                    ...sourceSearch(old),
+                                    fromItem: item.id,
+                                    queue,
+                                }}
+                            >
+                                修订 {old.revision} · {old.quote}
+                            </Link>
+                        </p>
+                    ))}
+                </details>
+            )}
         </div>
     );
 }
@@ -274,12 +337,25 @@ function QuickDelivery({
         </section>
     );
 }
+function summary(item: ItemDetail) {
+    return [
+        item.source?.quote,
+        ...item.questions.map(
+            (q) => q.decisions.at(-1)?.body ?? q.answers.at(-1)?.body ?? q.body,
+        ),
+        item.candidates.at(-1)?.body ?? item.title,
+    ]
+        .filter(Boolean)
+        .join("\n");
+}
 function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
     const { api, session } = useLogin();
     const [item, setItem] = useState(initial);
     const [conflict, setConflict] = useState<ItemDetail>();
+    const [resetKey, reset] = useState(0);
     const [revoked, setRevoked] = useState(false);
     const [refreshError, setRefreshError] = useState("");
+    const check = useRef(0);
     const post = useOperation(item.workspaceId);
     const owner = session.user.id === item.ownerId;
     const path = "/items/" + item.id;
@@ -293,6 +369,18 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
             throw e;
         }
     }
+    async function checkUpdates() {
+        const request = ++check.current;
+        try {
+            const next = await load();
+            if (request !== check.current) return;
+            setRefreshError("");
+            if (next.revision !== item.revision) setConflict(next);
+            else setItem(next);
+        } catch (e) {
+            if (request === check.current) setRefreshError(message(e));
+        }
+    }
     const send: Send = async (intent) => {
         try {
             await post(path + "/commands", "item." + intent.type, {
@@ -300,17 +388,33 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                 revision: item.revision,
             });
         } catch (e) {
-            if (e instanceof ApiError && e.status === 409)
-                setConflict(await load());
+            if (e instanceof ApiError && e.status === 409) {
+                const latest = await load();
+                check.current++;
+                setConflict(latest);
+            }
             if (e instanceof ApiError && e.status === 404) await load();
             throw e;
         }
-        setItem(await load());
+        const updated = await load();
+        check.current++;
+        setItem((current) =>
+            current.revision > updated.revision ? current : updated,
+        );
         setConflict(undefined);
+        setRefreshError("");
     };
     if (revoked) return <NotFound title="事项详情" />;
+    const standard = item.kind === "standard";
+    const props: StandardProps = {
+        item,
+        send,
+        userId: session.user.id,
+        person,
+        members: participants(place, item.private, session.user.id),
+    };
     return (
-        <article className="item-view">
+        <article className={standard ? "item-view standard-item" : "item-view"}>
             <div className="row wrap between">
                 <div className="row wrap meta">
                     <Status value={item.status} />
@@ -322,16 +426,7 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                 <button
                     type="button"
                     className="quiet meta"
-                    onClick={() =>
-                        void load()
-                            .then((next) => {
-                                setRefreshError("");
-                                if (next.revision !== item.revision)
-                                    setConflict(next);
-                                else setItem(next);
-                            })
-                            .catch((e) => setRefreshError(message(e)))
-                    }
+                    onClick={checkUpdates}
                 >
                     <RotateCw />
                     检查更新
@@ -342,7 +437,6 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
             {item.description && (
                 <p className="prose-text muted">{item.description}</p>
             )}
-            <SourceLinks item={item} />
             {conflict && (
                 <div className="conflict stack" role="alert">
                     <h2>验收或操作依据已有变化</h2>
@@ -350,13 +444,16 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                         当前页为修订 {item.revision}，最新为修订{" "}
                         {conflict.revision}。切换将放弃本页未提交的内容。
                     </p>
-                    <p className="prose-text">
-                        {conflict.candidates.at(-1)?.body ?? conflict.title}
-                    </p>
+                    <Compare
+                        before={{ label: "本页依据", text: summary(item) }}
+                        after={{ label: "最新依据", text: summary(conflict) }}
+                    />
                     <button
                         type="button"
                         onClick={() => {
+                            check.current++;
                             setItem(conflict);
+                            reset((n) => n + 1);
                             setConflict(undefined);
                         }}
                     >
@@ -364,20 +461,39 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                     </button>
                 </div>
             )}
-            <div key={item.revision}>
-                {item.questions.map((q) => (
-                    <div className="section" key={q.id}>
-                        <h2>待答复 · {person(q.respondentId)}</h2>
-                        <p className="prose-text">{q.body}</p>
-                        {q.blocking && (
-                            <p className="meta">需要负责人明确决定后才能送验</p>
-                        )}
+            <div key={resetKey}>
+                {standard ? (
+                    <div className="review-columns">
+                        <section
+                            className="review-basis"
+                            aria-label="原文与澄清"
+                        >
+                            <SourceLinks {...props} />
+                            <Clarification {...props} />
+                        </section>
+                        <section
+                            className="review-work"
+                            aria-label="约定与交付"
+                        >
+                            <AgreementEditor {...props} />
+                            <Delivery {...props} />
+                        </section>
                     </div>
-                ))}
-                {item.kind === "quick" && (
-                    <QuickDelivery item={item} send={send} owner={owner} />
+                ) : (
+                    <QuickDelivery
+                        key={item.revision}
+                        item={item}
+                        send={send}
+                        owner={owner}
+                    />
                 )}
-                {owner && <Controls item={item} send={send} />}
+                {owner && (
+                    <Controls
+                        key={item.status + item.kind}
+                        item={item}
+                        send={send}
+                    />
+                )}
             </div>
             <details className="section activity">
                 <summary>

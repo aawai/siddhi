@@ -19,6 +19,7 @@ export type Item = Omit<
     | "rounds"
     | "history"
     | "source"
+    | "sourceHistory"
     | "locatedSource"
     | "sourceStatus"
 > & { anchorId: string | null };
@@ -89,10 +90,13 @@ export async function detail(client: PoolClient, userId: string, id: string) {
     const anchor = anchorId
         ? await readAnchor(client, userId, anchorId)
         : { source: null, locatedSource: null, sourceStatus: "none" };
+    const delivery = await story.run(client, { itemId: id });
     return itemDetail.parse({
         ...item,
         ...anchor,
-        ...(await story.run(client, { itemId: id })),
+        ...delivery,
+        sourceHistory:
+            anchor.sourceStatus === "hidden" ? [] : delivery?.sourceHistory,
     });
 }
 export async function addQuestion(

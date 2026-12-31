@@ -150,6 +150,15 @@ create table items (
 );
 create index workspace_items on items(workspace_id,updated_at desc,id);
 create index workspace_documents on documents(workspace_id,updated_at desc,id);
+create table item_source_history (
+    workspace_id uuid not null,
+    item_id uuid not null,
+    item_revision integer not null check (item_revision >= 1),
+    anchor_id uuid not null,
+    primary key (item_id,item_revision),
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (workspace_id,anchor_id) references anchors(workspace_id,id)
+);
 create table questions (
     id uuid primary key default uuidv7(),
     workspace_id uuid not null,
@@ -181,6 +190,7 @@ create table decisions (
     workspace_id uuid not null,
     question_id uuid not null,
     predecessor_id uuid,
+    anchor_id uuid,
     body text not null,
     author_id uuid not null,
     created_at timestamptz not null default now(),
@@ -188,6 +198,7 @@ create table decisions (
     unique nulls not distinct (question_id,predecessor_id),
     foreign key (workspace_id,question_id) references questions(workspace_id,id),
     foreign key (question_id,predecessor_id) references decisions(question_id,id),
+    foreign key (workspace_id,anchor_id) references anchors(workspace_id,id),
     foreign key (workspace_id,author_id) references members
 );
 
@@ -228,6 +239,7 @@ create table candidates (
     version integer not null check (version >= 1),
     parent_id uuid,
     author_id uuid not null,
+    implementations jsonb not null default '[]' check (jsonb_typeof(implementations)='array'),
     body text not null,
     digest text not null,
     status text not null check (status in ('submitted','review','returned','accepted','abandoned')),
@@ -259,6 +271,7 @@ create table evidence (
     foreign key (agreement_id,candidate_id) references candidates(agreement_id,id),
     foreign key (agreement_id,condition_id,condition_revision) references conditions(agreement_id,id,revision)
 );
+create index item_evidence on evidence(item_id,id);
 create table review_rounds (
     id uuid primary key default uuidv7(),
     item_id uuid not null,

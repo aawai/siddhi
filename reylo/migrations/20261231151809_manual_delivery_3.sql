@@ -1,0 +1,2 @@
+alter table candidates validate constraint candidates_implementations_check;
+alter table decisions validate constraint decisions_workspace_id_anchor_id_fkey;

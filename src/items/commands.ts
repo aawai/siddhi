@@ -5,6 +5,14 @@ import { applyOnce, forbidden, invalid, Rejection } from "../write.ts";
 import { abandon, quickResult } from "../delivery/candidates.ts";
 import { invalidateRound, sign, staleSignature } from "../delivery/review.ts";
 import { authorizeItem, getItem, type Item } from "./store.ts";
+import {
+    activeAgreement,
+    assign,
+    confirm,
+    propose,
+} from "../delivery/agreements.ts";
+import { manualDelivery } from "../delivery/manual.ts";
+import { discuss, reselect, staleDecision } from "./discussion.ts";
 
 async function execute(
     client: PoolClient,
@@ -12,7 +20,10 @@ async function execute(
     actorId: string,
     command: ItemCommand,
 ) {
+    const owner = actorId === item.ownerId;
     if (command.revision !== item.revision) {
+        if (command.type === "decide" && owner)
+            return staleDecision(client, item, command.questionId);
         if (command.type === "accept" || command.type === "return")
             staleSignature(item);
         throw new Rejection(409, "ITEM_STALE", "事项已有更新，请核对最新内容", {
@@ -20,12 +31,14 @@ async function execute(
         });
     }
     if (!canCommand(item.status, command.type)) invalid("当前状态不允许此操作");
-    if (actorId !== item.ownerId) forbidden();
+    if (item.kind === "quick" && !owner) forbidden();
     switch (command.type) {
         case "start":
+            if (!owner && actorId !== item.assigneeId) forbidden();
             item.status = "working";
             break;
         case "expand":
+            if (!owner) forbidden();
             if (item.kind !== "quick") invalid("已是标准事项");
             await abandon(client, item);
             await client.query(
@@ -36,27 +49,56 @@ async function execute(
             item.agreementId = null;
             break;
         case "cancel":
+            if (!owner) forbidden();
             await invalidateRound(client, item);
             item.status = "cancelled";
             break;
         case "restore":
+            if (!owner) forbidden();
             item.status = "working";
             break;
         case "reopen":
+            if (!owner) forbidden();
             item.status = "working";
             item.roundId = null;
             item.candidateId = null;
             break;
-        case "submit":
-            if (item.kind !== "quick") invalid("标准事项须先固定交付约定");
-            await quickResult(client, item, command.body);
-            break;
         case "accept":
         case "return":
-            await sign(client, item, actorId, command);
-            break;
-        default:
-            invalid("当前事项不支持此操作");
+            if (item.kind === "standard")
+                await activeAgreement(client, item, actorId, true);
+            return sign(client, item, actorId, command);
+        case "submit":
+            if (item.kind === "quick") {
+                if (command.agreementId || command.implementations)
+                    invalid("快速事项只接受本人结果说明");
+                return quickResult(client, item, command.body);
+            }
+            return manualDelivery(client, item, actorId, command);
+        case "abandon":
+        case "requestReview":
+        case "verify":
+            if (item.kind !== "standard") invalid("请先展开为标准事项");
+            return manualDelivery(client, item, actorId, command);
+        case "ask":
+        case "answer":
+        case "decide":
+            if (item.kind !== "standard") invalid("请先展开为标准事项");
+            return discuss(client, item, actorId, command);
+        case "assign":
+        case "propose":
+        case "reselect":
+        case "requestConfirmation":
+        case "activate":
+            if (!owner) forbidden();
+            if (item.kind !== "standard") invalid("请先展开为标准事项");
+            if (command.type === "assign")
+                return assign(client, item, command.assigneeId);
+            if (command.type === "propose")
+                return propose(client, item, command);
+            if (command.type === "reselect")
+                return reselect(client, item, actorId, command.source);
+            return confirm(client, item, command);
     }
 }
 export async function commandItem(
@@ -81,7 +123,7 @@ export async function commandItem(
             await execute(client, item, actorId, input);
             const { rows } = await client.query<{ revision: number }>(
                 `update items set status=$2,kind=$3,assignee_id=$4,agreement_id=$5,candidate_id=$6,
-                round_id=$7,accepted_id=$8,delivered_id=$9,revision=revision+1,updated_at=clock_timestamp()
+                round_id=$7,accepted_id=$8,delivered_id=$9,anchor_id=$10,revision=revision+1,updated_at=clock_timestamp()
                 where id=$1 returning revision`,
                 [
                     id,
@@ -93,6 +135,7 @@ export async function commandItem(
                     item.roundId,
                     item.acceptedId,
                     item.deliveredId,
+                    item.anchorId,
                 ],
             );
             return {
@@ -100,6 +143,8 @@ export async function commandItem(
                 revision: rows[0].revision,
                 details: {
                     status: item.status,
+                    assigneeId: item.assigneeId,
+                    anchorId: item.anchorId,
                     agreementId: item.agreementId,
                     candidateId: item.candidateId,
                     roundId:

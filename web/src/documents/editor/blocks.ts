@@ -68,6 +68,7 @@ export function identities() {
     return new Plugin({
         props: { transformCopied: withoutIds },
         appendTransaction(changes, before, after) {
+            const previousRetired = retired.size;
             for (const change of changes) {
                 const body: Body | undefined = change.getMeta("savedBody");
                 if (!body) continue;
@@ -82,7 +83,8 @@ export function identities() {
                 }
                 saved = body;
             }
-            if (before.doc === after.doc && !retired.size) return;
+            if (before.doc === after.doc && retired.size === previousRetired)
+                return;
             const keep = new Map<string, number>();
             after.doc.forEach((node, _, index) => {
                 const id = node.attrs.blockId;

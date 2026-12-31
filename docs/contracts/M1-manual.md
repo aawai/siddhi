@@ -1,4 +1,4 @@
-# M1-02b · 人工交付契约 v1.1
+# M1-02b · 人工交付契约 v1.2
 
 对应 [项目计划 9.5](../plans/SIDDHI_PROJECT_PLAN.md)。首版人工协作；前置 [工具链探针](../probes/M1-02-reylo.md)。依据 [schema.sql](../../reylo/schema.sql) 与 [迁移顺序](../../reylo/reylo.lock)，运行库与测试走同一迁移。安装元数据为 20261231123712，以下新增对象为 20261231124958。20261231131159、20261231131200 强制文档类型存在，并区分隔离冻结和实际切换时刻。20261231144407 增加 document_write_fences：与 receipts 相同的复合主键，外键指向空间成员；记录代次、目标、可选原请求摘要和重试许可，不回填已有回执，不保存正文。所有独立实体用 PG 的 uuidv7()；外部操作与编辑块采用客户端生成的随机 UUID，不按时间推断顺序。
 
@@ -89,6 +89,15 @@ JSON 格式。操作者由服务端会话确定，客户端不能覆盖身份、
 | 验证 / 待验、已通过或失败     | verify；执行者或验收人，候选、条件及修订                        | 追加 pass / fail，旧记录不覆盖。错误候选或修订拒绝。                                                         |
 | 验收 / 进行中                 | requestReview；负责人或执行人，当前候选和完整证据               | 固定本轮证据，进入待验收；缺必需通过、阻塞和依据失效均拒绝。                                                 |
 | 验收 / 待验收                 | return、accept；指定验收人，完整 baseline                       | 退回附理由并回进行中；通过则签署当前轮，认可并交付指定候选，不发布。换版、重复签署、错签拒绝。               |
+
+### 双人交付（M1-06）
+
+20261231151807～09 迁移依次增加字段、并发创建索引并校验约束。item_source_history 按事项和变更前修订唯一，原锚点、decisions.anchor_id 均有同空间外键；仅在负责人复核同一文档的更新修订后替换当前引用。candidates.implementations 为不可变 JSON 数组，既有快速候选为空数组，写入时由 [交稿处理](../../src/delivery/manual.ts) 按生效快照逐项校验。item_evidence 支持按事项和证据顺序读取。生产者 [命令入口](../../src/items/commands.ts) 以及 [汇总查询](../../src/items/story.sql) 和消费者 [事项页](../../web/src/items/page.tsx) 同批切换；旧的快速提交无需传新增参数。反例见 [双人交付](../../tests/integration/delivery.test.ts)、[版本基准](../../tests/integration/basis.test.ts) 及 [浏览器脚本](../../tests/e2e/delivery.spec.ts)。
+
+- 标准事项沿用 POST /items/:id/commands 的 revision 和 operationId。负责人确认 decide 必须提交 questionId、predecessorId、sourceRevision（无来源为 null）、body。指定人逐次答复，不代签、不覆盖决定。决定要求已有答复。前驱冲突 409 DECISION_STALE；来源变化停止签署，负责人用 reselect 提交同文档最新修订的完整 source，旧选区按事项修订保留在 sourceHistory。原文重选不沿用旧决定，沿用结论仍须重新确认。
+- 负责人 propose 指明 assigneeId、acceptorId、sourceRevision、scope、preserve、exclusions 和至少一条必需的 conditions（body 写明检查方法和所需证据）。复用当前条款 ID 才能演化其修订；新条件省略 ID。requestConfirmation 和 activate 均携 agreementId，提案不可原地修改，重拟产生下一版。确认前不得按新草案交稿，激活后由负责人 assign 约定中的执行人。已有同人指派可以保留。
+- 标准 submit 附 agreementId、body 和 implementations，每项为 {decisionId, change, evidence}，与当前约定内正式决定一一对应；仅快速事项用单独的 body。回执是该候选不可变的一部分，不是逐条件通过证据，也不是签署。退回的稿件不可原样再次送验。verify 绑定 candidateId、conditionId、conditionRevision、verdict 与 body；requestReview 绑定 candidateId。验收或退回必须带本轮完整 baseline，前驱候选的任何依据均不可用于新版。
+- 决定、约定、交稿和签署均在事项行锁内核对当前依据，来源头使用共享锁。更正决定、重选原文、阻塞性追问、提出新约定或替换候选时终止待签轮次，不动既有退回、认可、交付和发布事实。换版后验收方须重新逐项检查。M1 只对整份约定保守复核，不提前启用 M2 条款级复用。
 
 ## Searcher 文档会话的移植边界
 

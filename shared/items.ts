@@ -39,6 +39,8 @@ export const conditionInput = z.strictObject({
 });
 const condition = conditionInput.extend({ id, revision });
 export const proposal = z.strictObject({
+    sourceRevision: revision.nullable(),
+    assigneeId: id,
     scope: z.string().trim().max(10000),
     exclusions: z.string().trim().max(10000),
     preserve: z.string().trim().max(10000),
@@ -63,23 +65,35 @@ export const baseline = z.strictObject({
         )
         .max(100),
 });
+const implementation = z.strictObject({
+    decisionId: id,
+    change: text,
+    evidence: text,
+});
 const command = operation.extend({ revision });
 export const itemCommand = z.discriminatedUnion("type", [
     command.extend({ type: z.literal("expand") }),
     command.extend({ type: z.literal("start") }),
     command.extend({ type: z.literal("assign"), assigneeId: id }),
+    command.extend({ type: z.literal("reselect"), source }),
     command.extend({ type: z.literal("ask"), ...question.shape }),
     command.extend({ type: z.literal("answer"), questionId: id, body: text }),
     command.extend({
         type: z.literal("decide"),
         questionId: id,
         predecessorId: id.nullable(),
+        sourceRevision: revision.nullable(),
         body: text,
     }),
     command.extend({ type: z.literal("propose"), ...proposal.shape }),
     command.extend({ type: z.literal("requestConfirmation"), agreementId: id }),
     command.extend({ type: z.literal("activate"), agreementId: id }),
-    command.extend({ type: z.literal("submit"), body: text }),
+    command.extend({
+        type: z.literal("submit"),
+        body: text,
+        agreementId: id.optional(),
+        implementations: z.array(implementation).optional(),
+    }),
     command.extend({ type: z.literal("abandon"), candidateId: id }),
     command.extend({
         type: z.literal("verify"),
@@ -102,7 +116,10 @@ const record = z.strictObject({
     body: text,
     createdAt: z.string(),
 });
-const decision = record.extend({ predecessorId: id.nullable() });
+const decision = record.extend({
+    predecessorId: id.nullable(),
+    sourceRevision: revision.nullable(),
+});
 const discussion = question.extend({
     id,
     authorId: id,
@@ -132,6 +149,7 @@ const agreement = z.strictObject({
     createdAt: z.string(),
 });
 const candidate = record.extend({
+    implementations: z.array(implementation),
     agreementId: id,
     version: revision,
     parentId: id.nullable(),
@@ -169,6 +187,7 @@ const history = z.strictObject({
 export const itemDetail = itemSummary.extend({
     description: z.string(),
     source: source.nullable(),
+    sourceHistory: z.array(source),
     locatedSource: source.nullable(),
     sourceStatus: z.enum([
         "none",

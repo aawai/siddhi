@@ -5,6 +5,52 @@ import { useOperation } from "../operations.ts";
 import { participants, type Place } from "../resource.tsx";
 import { Dialog, Form } from "../ui.tsx";
 
+export function Reselect({
+    itemId,
+    revision,
+    workspaceId,
+    source,
+    queue,
+    close,
+}: {
+    itemId: string;
+    revision: number;
+    workspaceId: string;
+    source: Source;
+    queue?: "workspace";
+    close: () => void;
+}) {
+    const send = useOperation(workspaceId);
+    const navigate = useNavigate();
+    return (
+        <Dialog title="更新事项原文" onClose={close}>
+            <Form
+                submit="确认新选区"
+                onSubmit={async () => {
+                    await send(
+                        "/items/" + itemId + "/commands",
+                        "item.reselect",
+                        { type: "reselect", revision, source },
+                    );
+                    await navigate({
+                        to: "/items/$id",
+                        params: { id: itemId },
+                        search: { queue },
+                        hash: "source",
+                    });
+                }}
+            >
+                <blockquote className="source-note">
+                    修订 {source.revision} · {source.quote}
+                </blockquote>
+                <p>
+                    旧选区和决定保留为历史。待签轮次会停止，决定和约定需要重新确认。
+                </p>
+            </Form>
+        </Dialog>
+    );
+}
+
 export function Question({
     source,
     doc,

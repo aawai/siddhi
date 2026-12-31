@@ -22,12 +22,12 @@ import {
 } from "../resource.tsx";
 import { Notice } from "../ui.tsx";
 import { DocumentEditor, type SelectionRange } from "./editor.tsx";
-import { Question } from "./question.tsx";
+import { Question, Reselect } from "./question.tsx";
 import { clearMarker, useDocumentSession, type Draft } from "./session.ts";
 
 type Search = Partial<
     Pick<Source, "revision" | "blockId" | "start" | "end">
-> & { fromItem?: string; queue?: "workspace" };
+> & { fromItem?: string; queue?: "workspace"; reviewItemRevision?: number };
 function focusRange(
     doc: DocumentDetail | undefined,
     search: Search,
@@ -116,6 +116,7 @@ function Writer({
     const [composing, setComposing] = useState(false);
     if (revoked) return <NotFound title="文档不可用" />;
     const readOnly = !!search.revision;
+    const reviewing = search.fromItem && search.reviewItemRevision;
     const busy = phase === "saving" || phase === "checking";
     const canSave =
         !readOnly &&
@@ -204,7 +205,7 @@ function Writer({
                                 }}
                             >
                                 <MessageSquarePlus />
-                                选区提问
+                                {reviewing ? "更新事项原文" : "选区提问"}
                             </button>
                         )}
                         <button
@@ -300,18 +301,31 @@ function Writer({
                         ? ""
                         : dirty || !base
                           ? "先保存文档，再选择同一段内的文字提问。"
-                          : "选择同一段内的文字即可提问。"
+                          : reviewing
+                            ? "请在同一段内选择新的原文，再更新事项。"
+                            : "选择同一段内的文字即可提问。"
                 }
             />
             {base && <Versions doc={base} search={search} />}
-            {asking && base && (
-                <Question
-                    doc={base}
-                    place={place}
-                    source={asking}
-                    close={() => setAsking(undefined)}
-                />
-            )}
+            {asking &&
+                base &&
+                (search.fromItem && search.reviewItemRevision ? (
+                    <Reselect
+                        itemId={search.fromItem}
+                        revision={search.reviewItemRevision}
+                        workspaceId={workspace.id}
+                        source={asking}
+                        queue={search.queue}
+                        close={() => setAsking(undefined)}
+                    />
+                ) : (
+                    <Question
+                        doc={base}
+                        place={place}
+                        source={asking}
+                        close={() => setAsking(undefined)}
+                    />
+                ))}
         </article>
     );
 }

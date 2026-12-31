@@ -1,6 +1,13 @@
 select
     array(
         select json_build_object(
+            'documentId', s.document_id, 'revision', s.revision, 'blockId', s.block_id,
+            'start', s.start_offset, 'end', s.end_offset, 'quote', s.quote
+        ) from item_source_history h join anchors s on s.id = h.anchor_id
+        where h.item_id = i.id order by h.item_revision
+    ) as "sourceHistory",
+    array(
+        select json_build_object(
             'id', q.id, 'body', q.body, 'authorId', q.author_id, 'respondentId', q.respondent_id,
             'blocking', q.blocking, 'createdAt', q.created_at,
             'answers', array(
@@ -9,8 +16,9 @@ select
             ),
             'decisions', array(
                 select json_build_object('id', d.id, 'body', d.body, 'authorId', d.author_id,
-                    'predecessorId', d.predecessor_id, 'createdAt', d.created_at)
-                from decisions d where d.question_id = q.id order by d.id
+                    'predecessorId', d.predecessor_id, 'sourceRevision', s.revision, 'createdAt', d.created_at)
+                from decisions d left join anchors s on s.id = d.anchor_id
+                where d.question_id = q.id order by d.id
             )
         ) from questions q where q.item_id = i.id order by q.id
     ) as questions,
@@ -27,7 +35,7 @@ select
     array(
         select json_build_object('id', c.id, 'version', c.version, 'body', c.body, 'authorId', c.author_id,
             'agreementId', c.agreement_id, 'parentId', c.parent_id, 'digest', c.digest, 'status', c.status,
-            'createdAt', c.created_at)
+            'implementations', c.implementations, 'createdAt', c.created_at)
         from candidates c where c.item_id = i.id order by c.version
     ) as candidates,
     array(

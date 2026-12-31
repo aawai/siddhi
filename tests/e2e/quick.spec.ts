@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
 import { session } from "../../shared/identity.ts";
 import { itemDetail } from "../../shared/items.ts";
 import { capture, ownerLogin } from "./session.ts";
@@ -43,9 +43,25 @@ test("S01: personal quick delivery and in-place expansion from the filtered work
     }
 
     await record(typo);
+    const original = new URL(page.url());
+    const readPath = "/api/v1" + original.pathname;
+    let hold!: (route: Route) => void;
+    const pendingRead = new Promise<Route>((resolve) => {
+        hold = resolve;
+    });
+    await page.route(readPath, hold, { times: 1 });
+    await main.getByRole("button", { name: "检查更新" }).click();
+    const route = await pendingRead;
+    const responseAtCreation = await route.fetch();
     await main.getByLabel("处理结果", { exact: true }).fill(result);
     await main.getByRole("button", { name: "提交处理结果" }).press("Enter");
     const confirm = main.getByRole("button", { name: "确认结果 V1" });
+    await expect(confirm).toBeVisible();
+    const delayed = page.waitForResponse(
+        (r) => new URL(r.url()).pathname === readPath,
+    );
+    await route.fulfill({ response: responseAtCreation });
+    await (await delayed).finished();
     await confirm.dblclick();
     const signed = main.getByText(/^已签署并交付/);
     await expect(signed).toBeVisible();
