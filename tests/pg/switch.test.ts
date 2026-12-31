@@ -15,25 +15,8 @@ import {
 import { beginSwitch } from "../../src/database/switch.ts";
 import { reserveStage, stagedData } from "../../src/database/stages.ts";
 import { prepareRestore } from "../../src/database/isolation.ts";
-import { dataRoot } from "../support/database.ts";
-import {
-    mkdtemp,
-    mkdir,
-    rm,
-    symlink,
-    unlink,
-    link as hardlink,
-} from "node:fs/promises";
-import { tmpdir } from "node:os";
-
-async function rootForRecovery(t: import("node:test").TestContext) {
-    const root = await mkdtemp(join(tmpdir(), "siddhi-restore-"));
-    t.after(async () => {
-        await promisify(execFile)("chmod", ["-R", "u+rwX", root]);
-        await rm(root, { recursive: true, force: true });
-    });
-    return root;
-}
+import { rootForRecovery, dataRoot } from "../support/database.ts";
+import { mkdir, symlink, unlink, link as hardlink } from "node:fs/promises";
 
 test("manual backup verifies in isolation, cuts over to a new generation, and starts closed on every restart", async (t) => {
     const root = await rootForRecovery(t);

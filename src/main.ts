@@ -8,6 +8,9 @@ const server = await listen({
     hostname,
     port: Number(process.env.PORT ?? 3080),
     apiOnly: process.argv.includes("--api-only"),
+    database: () => database,
+    origin: process.env.SIDDHI_ORIGIN,
+    allowHttp: process.env.SIDDHI_ALLOW_HTTP === "1",
     ready: () => database?.ready() ?? false,
 });
 console.info(

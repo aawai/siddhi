@@ -3,84 +3,92 @@ import {
     createRootRoute,
     createRoute,
     createRouter,
-    Link,
     Outlet,
     RouterProvider,
 } from "@tanstack/react-router";
-import { readiness } from "../../shared/http.ts";
+import { SessionGate, useLogin } from "./identity/session.tsx";
+import { NotFound, Overview, SpaceSettings } from "./identity/workspace.tsx";
+import "@fontsource-variable/noto-sans-sc";
 import "./style.css";
 
 const root = createRootRoute({
     component: () => (
-        <main>
-            <header>
-                悉地 <span lang="en">Siddhi</span>
-            </header>
+        <SessionGate>
             <Outlet />
-        </main>
+        </SessionGate>
     ),
-    notFoundComponent: () => (
-        <>
-            <h1>页面不存在</h1>
-            <Link to="/">返回工作台</Link>
-        </>
-    ),
+    notFoundComponent: () => <NotFound />,
 });
 const home = createRoute({
     getParentRoute: () => root,
     path: "/",
-    loader: async ({ abortController }) => {
-        try {
-            const res = await fetch("/api/ready", {
-                signal: AbortSignal.any([
-                    abortController.signal,
-                    AbortSignal.timeout(5000),
-                ]),
-                cache: "no-store",
-            });
-            return (
-                res.ok && readiness.parse(await res.json()).status === "ready"
-            );
-        } catch {
-            return false;
-        }
-    },
     component: Home,
 });
 function Home() {
-    const connected = home.useLoaderData();
-    return (
-        <>
-            <h1>工作台</h1>
-            <p role="status">
-                {connected ? (
-                    "服务已就绪"
-                ) : (
-                    <>
-                        服务暂不可用。<a href="/">重试</a>
-                    </>
-                )}
-            </p>
-        </>
+    const { session } = useLogin();
+    const personal = session.workspaces.find((w) => w.personal);
+    return personal ? (
+        <Overview workspace={personal} />
+    ) : (
+        <NotFound title="个人空间不可用" />
+    );
+}
+const space = createRoute({
+    getParentRoute: () => root,
+    path: "/spaces/$spaceId",
+    component: Space,
+});
+function Space() {
+    const { spaceId } = space.useParams();
+    const workspace = useLogin().session.workspaces.find(
+        (w) => w.id === spaceId,
+    );
+    return workspace ? (
+        <Overview workspace={workspace} />
+    ) : (
+        <NotFound title="空间不可用" />
+    );
+}
+const project = createRoute({
+    getParentRoute: () => root,
+    path: "/projects/$projectId",
+    component: Project,
+});
+function Project() {
+    const { projectId } = project.useParams();
+    const workspace = useLogin().session.workspaces.find((w) =>
+        w.projects.some((p) => p.id === projectId),
+    );
+    const active = workspace?.projects.find((p) => p.id === projectId);
+    return workspace && active ? (
+        <Overview workspace={workspace} project={active} />
+    ) : (
+        <NotFound title="项目不可用" />
+    );
+}
+const settings = createRoute({
+    getParentRoute: () => root,
+    path: "/spaces/$spaceId/settings",
+    component: Settings,
+});
+function Settings() {
+    const { spaceId } = settings.useParams();
+    const workspace = useLogin().session.workspaces.find(
+        (w) => w.id === spaceId,
+    );
+    return workspace ? (
+        <SpaceSettings key={spaceId} workspace={workspace} />
+    ) : (
+        <NotFound title="空间不可用" />
     );
 }
 const item = createRoute({
     getParentRoute: () => root,
     path: "/items/$id",
-    component: Item,
+    component: () => <NotFound title="事项详情" />,
 });
-function Item() {
-    const { id } = item.useParams();
-    return (
-        <>
-            <h1>事项详情</h1>
-            <p>找不到事项「{id}」。</p>
-            <Link to="/">返回工作台</Link>
-        </>
-    );
-}
 const router = createRouter({
-    routeTree: root.addChildren([home, item]),
+    routeTree: root.addChildren([home, space, project, settings, item]),
     defaultPreload: "intent",
 });
 declare module "@tanstack/react-router" {
