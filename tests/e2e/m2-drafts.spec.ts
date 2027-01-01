@@ -366,3 +366,39 @@ test("S06 历史恢复保留在用块，退役块换新编号，比较后竞写�
         1, 2, 3, 4, 5,
     ]);
 });
+test("S06 本机检查点落盘期间发生新编辑和组字，中断后恢复最后一次完整输入", async ({
+    page,
+    context,
+}) => {
+    await ownerLogin(page);
+    const path = await create(page);
+    const posts = writes(page);
+    await title(page).fill("自动保存的标题");
+    await expect(page.getByText(/已加密保留本机草稿/)).toBeVisible();
+    // Hold only the completion notification for the next real read/write
+    // transaction. The editor can keep receiving input before the checkpoint returns.
+    await page.evaluate(`(() => {
+        const proto = IDBTransaction.prototype;
+        const descriptor = Object.getOwnPropertyDescriptor(proto, "oncomplete");
+        Object.defineProperty(proto, "oncomplete", {...descriptor, set(callback){
+            if(this.mode !== "readwrite" || this.db.name !== "siddhi.document-drafts") return descriptor.set.call(this,callback);
+            Object.defineProperty(proto,"oncomplete",descriptor);
+            descriptor.set.call(this, function(event){ window.deliverCheckpoint=()=>callback.call(this,event); });
+        }});
+    })()`);
+    await page.waitForFunction(
+        "typeof window.deliverCheckpoint === 'function'",
+    );
+    await title(page).fill("最后完成的标题");
+    await title(page).dispatchEvent("compositionstart");
+    await title(page).fill("尚未选定的组字");
+    await page.evaluate("window.deliverCheckpoint()");
+    await closeDraft(page);
+    expect(posts).toHaveLength(0);
+    const next = await context.newPage();
+    await next.goto(path);
+    await expect(drafts(next)).toContainText("最后完成的标题");
+    await drafts(next).getByRole("button", { name: "恢复到编辑器" }).click();
+    await expect(title(next)).toHaveValue("最后完成的标题");
+    expect((await latest(next)).revision).toBe(1);
+});

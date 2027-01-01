@@ -793,3 +793,33 @@ for (const changed of [false, true]) {
         await expectDocuments([first.id]);
     });
 }
+test("S06: opening source while a new document's draft key is in flight blocks the same-head redirect", async ({
+    page,
+}) => {
+    const { route, writes } = await start(page, "首建密钥");
+    const response = await route.fetch();
+    const first = receipt.parse(await response.json());
+    await title(page).fill(local.title);
+    await title(page).fill(original.title);
+    let hold!: (route: Route) => void;
+    const pending = new Promise<Route>((resolve) => {
+        hold = resolve;
+    });
+    await page.route("**/draft-key?*document=" + first.id, hold, { times: 1 });
+    await route.fulfill({ response });
+    const key = await pending;
+    await page.getByRole("button", { name: "Markdown", exact: true }).click();
+    const field = page.getByRole("textbox", { name: "Markdown 源码" });
+    await field.fill(local.text);
+    await key.continue();
+    await expect(
+        page.getByText("请应用或取消 Markdown 编辑", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(field).toHaveValue(local.text);
+    await page.getByRole("button", { name: "应用到正文" }).click();
+    await expect(body(page)).toHaveText(local.text);
+    await readRevision(page, first.id, 1, original);
+    await save(page).click();
+    await saved(page, first.id, 2, { ...original, text: local.text });
+    expect(writes).toHaveLength(2);
+});

@@ -107,11 +107,14 @@ export function useDocumentSession(
     const [manual, setManual] = useState(!!recovery?.warning);
     const [composing, updateComposition] = useState(false);
     const [requiresEdit, setRequiresEdit] = useState(false);
-    const composition = useRef(false);
+    // Keep the last complete input, not the IME preedit or an older save snapshot.
+    const composition = useRef<Draft | null>(null);
     const deferredInput = useRef(false);
     const conflictBasis = useRef<Entry["base"]>(null);
     function setComposing(value: boolean) {
-        composition.current = value;
+        composition.current = value
+            ? (composition.current ?? latest.current)
+            : null;
         updateComposition(value);
         if (!value && deferredInput.current) {
             deferredInput.current = false;
@@ -424,7 +427,7 @@ export function useDocumentSession(
         saved: Receipt,
         signal: AbortSignal,
     ) {
-        const remote = await readLatest(saved.id, signal);
+        let remote = await readLatest(saved.id, signal);
         // Until we leave /write, a reload must recover this exact create,
         // even while a later revision save is in flight.
         if (attempt.command === "document.create") {
@@ -436,10 +439,11 @@ export function useDocumentSession(
                     ...journal.vault.current.scope,
                     documentId: saved.id,
                 };
-                journal.vault.current = {
-                    scope,
-                    key: await authorize(api, scope, signal),
-                };
+                const generation = sourceGeneration.current;
+                const key = await authorize(api, scope, signal);
+                if (sourceGeneration.current !== generation)
+                    remote = await readLatest(saved.id, signal);
+                journal.vault.current = { scope, key };
             }
             created.current = attempt.operationId;
         }
@@ -500,7 +504,10 @@ export function useDocumentSession(
                 }
                 finish(attempt);
                 setManual(true);
-                void journal.persist(latest.current, basis(base));
+                void journal.persist(
+                    composition.current ?? latest.current,
+                    basis(base),
+                );
                 setRequiresEdit(edits.current === attempt.edits);
                 setError(lostSnapshot);
                 return;
@@ -538,7 +545,10 @@ export function useDocumentSession(
                     throw reason;
                 finish(attempt);
                 setManual(true);
-                void journal.persist(latest.current, basis(base));
+                void journal.persist(
+                    composition.current ?? latest.current,
+                    basis(base),
+                );
                 if (!creating && reason.code === "DOCUMENT_STALE")
                     return readConflict(attempt.target, signal);
                 setError(message(reason));
@@ -599,11 +609,15 @@ export function useDocumentSession(
                     setPhase("idle");
                     if (composition.current) {
                         deferredInput.current = true;
-                        void journal.persist(draft, basis(base));
+                        void journal.persist(composition.current, basis(base));
                     } else if (base && matchesHead(latest.current, base)) {
                         setDirty(false);
                         void journal.clear();
-                    } else void journal.persist(latest.current, basis(base));
+                    } else
+                        void journal.persist(
+                            composition.current ?? latest.current,
+                            basis(base),
+                        );
                     return;
                 }
                 const fallback =
