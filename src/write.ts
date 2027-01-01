@@ -59,18 +59,18 @@ export async function transaction<T>(
     readOnly = false,
 ): Promise<T> {
     const client = await pool.connect();
+    let value: T;
+    let committed: Notice[] | undefined;
     try {
         await client.query(
             readOnly
                 ? "begin isolation level repeatable read read only"
                 : "begin",
         );
-        const value = await run(client);
+        value = await run(client);
         const result = await client.query("commit");
         if (result.command !== "COMMIT") throw new Error("TRANSACTION_ABORTED");
-        const committed = notices.get(client);
-        if (committed) for (const notify of committed) notify(pool);
-        return value;
+        committed = notices.get(client);
     } catch (error) {
         await client.query("rollback");
         throw error;
@@ -78,6 +78,8 @@ export async function transaction<T>(
         notices.delete(client);
         client.release();
     }
+    if (committed) for (const notify of committed) notify(pool);
+    return value;
 }
 export type Action = {
     actorId: string;

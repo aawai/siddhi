@@ -7,6 +7,7 @@ import {
     type ExecutionDirectory,
     type Capability,
 } from "../../../shared/execution.ts";
+import { softwareCapability } from "../../../shared/hosted.ts";
 import { receipt } from "../../../shared/items.ts";
 import { useIntent } from "../operations.ts";
 import { nodeLabel } from "./node.ts";
@@ -22,7 +23,13 @@ const formats = { text: "文字", attachment: "文件", diff: "Git 补丁" } as 
 const words = (data: FormData, key: string) =>
     String(data.get(key) ?? "").trim();
 function capabilityInput(data: FormData): Capability {
-    const preview = words(data, "preview") as keyof typeof formats;
+    const preview = words(data, "preview");
+    if (preview === "hosted")
+        return {
+            ...softwareCapability,
+            key: words(data, "key"),
+            version: Number(data.get("version")),
+        };
     const seconds = Number(data.get("duration"));
     const files = preview === "attachment",
         git = preview === "diff";
@@ -60,30 +67,55 @@ function capabilityInput(data: FormData): Capability {
         unit: git ? "file" : preview,
         dependencies: git ? ["git"] : [],
         verification: words(data, "verification"),
-        preview,
+        preview: preview as keyof typeof formats,
         metering: "free",
         lookup: "manual",
     };
 }
 function CapabilityFields() {
+    const [hosted, setHosted] = useState(false);
     return (
         <>
             <label>
-                能力名称
-                <input
-                    name="name"
-                    required
-                    maxLength={100}
-                    placeholder="例如：交付说明校对"
-                />
+                交付形式
+                <select
+                    name="preview"
+                    onChange={(e) => setHosted(e.target.value === "hosted")}
+                >
+                    {Object.entries(formats).map(([key, label]) => (
+                        <option value={key} key={key}>
+                            {label}
+                        </option>
+                    ))}
+                    <option value="hosted">站内 Git 补丁</option>
+                </select>
             </label>
-            <div className="exec-pair">
+
+            {hosted ? (
+                <p>
+                    {softwareCapability.name} · omp / Codex ·
+                    每次运行只需批准一次免费模型授权，可在委托的次数上限内调用。文件写入需逐个确认，推送分支和创建
+                    PR 须分别审批。
+                </p>
+            ) : (
+                <label>
+                    能力名称
+                    <input
+                        name="name"
+                        required
+                        maxLength={100}
+                        placeholder="例如：交付说明校对"
+                    />
+                </label>
+            )}
+            <div key={String(hosted)} className="exec-pair">
                 <label>
                     稳定标识
                     <input
                         name="key"
                         required
-                        pattern="[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*"
+                        pattern="[a-z][a-z0-9_\-]*(\.[a-z][a-z0-9_\-]*)*"
+                        defaultValue={hosted ? softwareCapability.key : ""}
                         maxLength={100}
                         placeholder="team.proofread"
                     />
@@ -100,53 +132,60 @@ function CapabilityFields() {
                     />
                 </label>
             </div>
-            <label>
-                交付形式
-                <select name="preview">
-                    {Object.entries(formats).map(([key, label]) => (
-                        <option value={key} key={key}>
-                            {label}
-                        </option>
-                    ))}
-                </select>
-            </label>
-            <label>
-                核验办法
-                <textarea
-                    name="verification"
-                    required
-                    maxLength={10000}
-                    placeholder="说明如何独立检查提交结果"
-                />
-            </label>
-            <div className="exec-pair">
-                <label>
-                    最长用时（秒）
-                    <input
-                        name="duration"
-                        type="number"
-                        required
-                        min={1}
-                        max={86400}
-                        defaultValue={1800}
-                    />
-                </label>
-                <label>
-                    最多重试次数
-                    <input
-                        name="retries"
-                        type="number"
-                        required
-                        min={0}
-                        max={5}
-                        defaultValue={1}
-                    />
-                </label>
-            </div>
-            <p className="meta">
-                仅用于免费、非 AI 执行。登记后本版本不可改写；变更请登记新版本。
-            </p>
+            {hosted ? (
+                <p className="meta">
+                    {softwareCapability.verification}
+                    。登记不授权运行，已登记或停用的版本不可覆盖。
+                </p>
+            ) : (
+                <>
+                    {" "}
+                    <label>
+                        核验办法
+                        <textarea
+                            name="verification"
+                            required
+                            maxLength={10000}
+                            placeholder="说明如何独立检查提交结果"
+                        />
+                    </label>
+                    <div className="exec-pair">
+                        <label>
+                            最长用时（秒）
+                            <input
+                                name="duration"
+                                type="number"
+                                required
+                                min={1}
+                                max={86400}
+                                defaultValue={1800}
+                            />
+                        </label>
+                        <label>
+                            最多重试次数
+                            <input
+                                name="retries"
+                                type="number"
+                                required
+                                min={0}
+                                max={5}
+                                defaultValue={1}
+                            />
+                        </label>
+                    </div>
+                    <p className="meta">
+                        仅用于免费、非 AI
+                        执行。登记后本版本不可改写；变更请登记新版本。
+                    </p>
+                </>
+            )}
         </>
+    );
+}
+function forNode(c: ExecutionDirectory["capabilities"][number]) {
+    return (
+        !c.disabled &&
+        c.definition.executors.some((k) => k === "external" || k === "node")
     );
 }
 function ExecutorFields({
@@ -189,13 +228,7 @@ function ExecutorFields({
                 允许使用的能力
                 <select name="capability" required>
                     {directory.capabilities
-                        .filter(
-                            (c) =>
-                                !c.disabled &&
-                                c.definition.executors.some(
-                                    (k) => k === "external" || k === "node",
-                                ),
-                        )
+                        .filter(forNode)
                         .map(({ id, definition: d }) => (
                             <option key={id} value={id}>
                                 {d.name} · v{d.version}
@@ -223,6 +256,7 @@ function ExecutorFields({
 function Directory({ workspace }: { workspace: Workspace }) {
     const path = "/workspaces/" + workspace.id + "/execution";
     const load = useRead(path, executionDirectory, planningScope(workspace));
+    const [duplicate, setDuplicate] = useState(false);
     const [sheet, show] = useState<Sheet>();
     const [issued, issue] = useState<string | null>();
     const [start, setStart] = useState(0);
@@ -230,6 +264,7 @@ function Directory({ workspace }: { workspace: Workspace }) {
     function close() {
         show(undefined);
         issue(undefined);
+        setDuplicate(false);
     }
     return (
         <>
@@ -240,13 +275,21 @@ function Directory({ workspace }: { workspace: Workspace }) {
                         if (!sheet) return;
                         if (sheet.kind === "disable")
                             await submit(sheet.path, {}, receipt);
-                        else if (sheet.kind === "capability")
+                        else if (sheet.kind === "capability") {
+                            const capability = capabilityInput(form);
+                            const duplicateVersion = capabilities.some(
+                                ({ definition }) =>
+                                    definition.key === capability.key &&
+                                    definition.version === capability.version,
+                            );
+                            setDuplicate(duplicateVersion);
+                            if (duplicateVersion) return;
                             await submit(
                                 path + "/capabilities",
-                                { capability: capabilityInput(form) },
+                                { capability },
                                 receipt,
                             );
-                        else {
+                        } else {
                             const { definition } = capabilities.find(
                                 (c) => c.id === form.get("capability"),
                             )!;
@@ -345,9 +388,7 @@ function Directory({ workspace }: { workspace: Workspace }) {
                                     {canManage && (
                                         <button
                                             disabled={
-                                                !capabilities.some(
-                                                    (c) => !c.disabled,
-                                                )
+                                                !capabilities.some(forNode)
                                             }
                                             onClick={() => {
                                                 setStart(Date.now());
@@ -443,7 +484,14 @@ function Directory({ workspace }: { workspace: Workspace }) {
                                                 directory={directory}
                                             />
                                         ) : (
-                                            <CapabilityFields />
+                                            <>
+                                                <CapabilityFields />
+                                                {duplicate && (
+                                                    <Notice>
+                                                        该版本已登记或停用，请使用新版本。
+                                                    </Notice>
+                                                )}
+                                            </>
                                         )}
                                     </Form>
                                 </Dialog>

@@ -142,14 +142,15 @@ export async function linuxArguments(options: SandboxOptions) {
     // prettier-ignore
     return [
         "--core=0", "--data=2147483648", "--nofile=512", "--nproc=2048",
-        "--fsize=67108864", "--cpu=3600", "--", "/usr/bin/bwrap",
+        "--fsize=201326592", "--cpu=3600", "--", "/usr/bin/bwrap",
         "--unshare-all", "--unshare-user", "--unshare-net", "--unshare-pid",
         "--disable-userns", "--assert-userns-disabled", "--cap-drop", "ALL",
         "--new-session", "--die-with-parent", "--clearenv", "--seccomp", "3",
         "--sync-fd", "4",
         "--hostname", "sandbox", "--proc", "/proc", "--remount-ro", "/proc",
         "--size", "134217728", "--tmpfs", "/tmp",
-        "--size", "67108864", "--tmpfs", "/home",
+        // omp unpacks its bundled native addon here; the default 64 MiB is insufficient.
+        "--size", "201326592", "--tmpfs", "/home",
         ...mounts,
         "--symlink", "/proc/self/fd", "/dev/fd",
         "--ro-bind", bridge, "/bridge.ts",

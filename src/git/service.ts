@@ -3,6 +3,7 @@ import {
     gitCheckout,
     gitRevision,
     gitCI,
+    gitPush,
     gitRequest,
     type GitCheckout,
     type GitOverview,
@@ -188,7 +189,7 @@ export async function overview(
     );
     const events = await client.query<{
         payload: Record<string, unknown>;
-        source: "manual" | "github";
+        source: "manual" | "github" | "hosted";
         commit: string;
     }>(
         `select ${attribution}, revision_id as "revisionId", commit_sha as "commit", source, payload from git_events where item_id=$1 order by id desc`,
@@ -201,12 +202,16 @@ export async function overview(
         checkouts: checkouts.rows.map(parseCheckout),
         revisions: revisions.rows.map((row) => gitRevision.parse(row)),
         ci: [],
+        pushes: [],
         requests: [],
     };
     for (const { payload, ...event } of events.rows) {
-        if ("kind" in payload)
-            // readGitHub persists a PR only after matching the upstream head
-            // to commit_sha. A manually pasted URL never makes this claim.
+        if (event.source === "hosted") {
+            const receipt = { ...payload, ...event };
+            if (payload.action === "push")
+                result.pushes.push(gitPush.parse(receipt));
+            else result.requests.push(gitRequest.parse(receipt));
+        } else if ("kind" in payload)
             result.requests.push(
                 gitRequest.parse({
                     ...payload,

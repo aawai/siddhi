@@ -58,7 +58,7 @@ function Entry({
                 <strong>{actions[bounds.action]}</strong>
                 <span>{states[expired ? "expired" : state]}</span>
             </div>
-            <p>{entry.description}</p>
+            <p className="exec-text">{entry.description}</p>
             <p>
                 目标：<bdi>{bounds.target}</bdi>
             </p>
@@ -135,7 +135,9 @@ function Entry({
                                 请选择
                             </option>
                             <option value="allow">
-                                仅批准本次{actions[bounds.action]}
+                                {bounds.action === "model"
+                                    ? "按上述范围批准模型授权"
+                                    : "仅批准本次" + actions[bounds.action]}
                             </option>
                             <option value="deny">拒绝</option>
                         </select>

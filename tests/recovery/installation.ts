@@ -16,10 +16,12 @@ const loader = [
 export function installation(
     directory: string,
     model?: { port: number; containsKey: (line: string) => boolean },
+    networkRoot = process.env.SIDDHI_E2E_ROOT,
 ) {
     const env = {
         ...process.env,
         SIDDHI_DATA: directory,
+        SIDDHI_E2E_ROOT: networkRoot,
         HOST: "127.0.0.1",
         SIDDHI_ORIGIN: "",
     };

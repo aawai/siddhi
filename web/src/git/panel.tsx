@@ -14,7 +14,11 @@ import { Notice } from "../ui.tsx";
 import { GitEditor, statuses, type Editor } from "./editor.tsx";
 import "./panel.css";
 
-type Props = { item: ItemDetail; reload: () => Promise<unknown> };
+type Props = {
+    item: ItemDetail;
+    reload: () => Promise<unknown>;
+    onCheckout: () => void;
+};
 type Edit = (editor: Editor) => void;
 const changes = { A: "新增", D: "删除", M: "修改" };
 const sources = { manual: "人工登记", github: "GitHub 同步" };
@@ -36,6 +40,9 @@ function Review({
     const { id, commit } = revision;
     const ci = overview.ci.filter(
         (run) => run.revisionId === id && run.commit === commit,
+    );
+    const pushes = overview.pushes.filter(
+        (push) => push.revisionId === id && push.commit === commit,
     );
     const requests = overview.requests.filter(
         (link) => link.revisionId === id && link.commit === commit,
@@ -84,14 +91,26 @@ function Review({
             >
                 {revision.patch}
             </pre>
-            <h3>CI 与合并请求</h3>
+            <h3>推送、CI 与合并请求</h3>
             {!commit ? (
                 <p className="meta">
                     补丁没有提交 SHA，不能关联 CI 或合并请求。
                 </p>
             ) : (
                 <>
-                    {!ci.length && !requests.length && (
+                    {pushes.map((push) => (
+                        <div key={push.id} className="git-record">
+                            <p>
+                                托管推送已核实 · <code>{push.ref}</code>
+                            </p>
+                            <p className="meta">
+                                提交 <code>{push.headSha}</code> ·{" "}
+                                {when(push.createdAt)}
+                            </p>
+                            <p className="meta">审批 {push.approvalId}</p>
+                        </div>
+                    ))}
+                    {!pushes.length && !ci.length && !requests.length && (
                         <p className="meta">此提交还没有回执或关联请求。</p>
                     )}
                     {ci.map((run) => (
@@ -120,15 +139,23 @@ function Review({
                                 {link.url}
                             </a>
                             <p className="meta">
-                                {link.kind === "github"
-                                    ? "GitHub PR"
-                                    : "外部 MR"}{" "}
+                                {link.source === "hosted"
+                                    ? `托管创建 PR · ${link.ref} → ${link.base}`
+                                    : link.kind === "github"
+                                      ? "GitHub PR"
+                                      : "外部 MR"}{" "}
                                 ·{" "}
                                 {link.headSha
                                     ? "已同步提交 " + link.headSha
                                     : "人工关联，未核实请求的实际提交"}{" "}
                                 · {when(link.createdAt)}
                             </p>
+                            {link.source === "hosted" && (
+                                <p className="meta">
+                                    目标基线 <code>{link.baseSha}</code> · 审批{" "}
+                                    {link.approvalId}
+                                </p>
+                            )}
                         </div>
                     ))}
                     {target && (
@@ -167,7 +194,7 @@ function Review({
     );
 }
 
-function Workspace({ item, reload }: Props) {
+function Workspace({ item, reload, onCheckout }: Props) {
     const path = `/items/${item.id}/git`;
     const [editor, edit] = useState<Editor>();
     const [checkoutId, selectBase] = useState<string>();
@@ -393,7 +420,10 @@ function Workspace({ item, reload }: Props) {
                         void refreshItem();
                     }}
                     saved={(id) => {
-                        if (editor.action === "checkouts") selectBase(id);
+                        if (editor.action === "checkouts") {
+                            selectBase(id);
+                            onCheckout();
+                        }
                         if (editor.action === "revisions") selectRevision(id);
                         report(
                             {

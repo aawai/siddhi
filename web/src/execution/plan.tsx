@@ -27,7 +27,7 @@ export function supports(n: NodeView, c: ActionPlan["capability"]) {
     );
 }
 const docs = z.array(documentSummary);
-const lines = (d: FormData, key: string) =>
+export const lines = (d: FormData, key: string) =>
     String(d.get(key) ?? "")
         .split(/\r?\n/)
         .filter(Boolean);
@@ -76,6 +76,28 @@ function FileFields({ itemId }: { itemId: string }) {
         </ReadResult>
     );
 }
+export function PathFields({ paths }: { paths: ActionPlan["paths"] }) {
+    return (
+        <>
+            {" "}
+            <label>
+                允许修改的路径
+                <textarea
+                    name="allow"
+                    required
+                    defaultValue={paths.allow.join("\n")}
+                />
+            </label>
+            <label>
+                禁止修改的路径
+                <textarea name="deny" defaultValue={paths.deny.join("\n")} />
+            </label>
+            <p className="meta">
+                每行一条相对路径，子目录以 / 结尾。只能缩小检出时的授权。
+            </p>
+        </>
+    );
+}
 function GitFields({ itemId }: { itemId: string }) {
     const sources = useRead("/items/" + itemId + "/git", gitOverview, itemId);
     const [gitId, selectGit] = useState("");
@@ -118,27 +140,7 @@ function GitFields({ itemId }: { itemId: string }) {
                                         current.baseline,
                                 )}
                             />
-                            <label>
-                                允许修改的路径
-                                <textarea
-                                    name="allow"
-                                    required
-                                    defaultValue={current.paths.allow.join(
-                                        "\n",
-                                    )}
-                                />
-                            </label>
-                            <label>
-                                禁止修改的路径
-                                <textarea
-                                    name="deny"
-                                    defaultValue={current.paths.deny.join("\n")}
-                                />
-                            </label>
-                            <p className="meta">
-                                每行一条相对路径，子目录以 /
-                                结尾。只能缩小检出时的授权。
-                            </p>
+                            <PathFields paths={current.paths} />
                         </div>
                     )}
                 </>

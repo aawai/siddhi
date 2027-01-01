@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { decisionText } from "./decision-fields.tsx";
 import { canCommand } from "../../../shared/transitions.ts";
 import { deliveryBlock, type StandardProps } from "../items/standard.ts";
 import { Form } from "../ui.tsx";
@@ -22,11 +23,7 @@ export function Delivery({
     const latest = item.candidates.at(-1);
     if (!active && !latest) return null;
 
-    const decisions = new Map<string, string>();
-    for (const question of item.questions) {
-        for (const decision of question.decisions)
-            decisions.set(decision.id, decision.body);
-    }
+    const decisions = decisionText(item);
     const accepted = item.candidates.find((c) => c.id === item.acceptedId);
     const delivered = item.candidates.find((c) => c.id === item.deliveredId);
     const editable = canCommand(item.status, "submit");

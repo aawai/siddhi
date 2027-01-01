@@ -43,8 +43,10 @@ export async function validateBase(
     );
     if (!result.rowCount) stale();
     await resourceAccess(client, itemScope(item), action.actorId, true);
-    await activeAgreement(client, item, action.actorId);
+    // A material revision conflict is a stale execution, even when the same
+    // document also invalidates the agreement snapshot.
     await materials(client, action.actorId, item, plan, true);
+    await activeAgreement(client, item, action.actorId);
 }
 export async function assignment(
     client: PoolClient,

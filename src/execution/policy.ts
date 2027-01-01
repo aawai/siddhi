@@ -63,6 +63,7 @@ export function checkDelegation(
         )
             invalid("上游不可按单查询，付费生成须逐次审批且禁止自动重试");
     } else if (
+        plan.hosted ||
         plan.mode !== 0 ||
         plan.control !== "manual" ||
         plan.model ||

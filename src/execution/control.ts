@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import type {
     ActionView,
+    AdoptResult,
     ExecutionOverview,
     RunCommand,
     RunEvent,
@@ -148,7 +149,20 @@ export async function control(
             if ((await load(client, id)).action.itemId !== item.id) notFound();
         },
         async () => {
-            if (run.revision !== input.revision) stale();
+            if (run.revision !== input.revision) {
+                // A lease renewal is not a change to the question being answered
+                // or the attempt a person is stopping. Any other event is.
+                if (
+                    !["answer", "pause", "takeback"].includes(type) ||
+                    input.revision >= run.revision
+                )
+                    stale();
+                const { rows } = await client.query<{ unchanged: boolean }>(
+                    "select count(*)=$3::bigint-$2::bigint and bool_and(kind='heartbeat') as unchanged from execution_events where run_id=$1 and revision>$2 and revision<=$3 and not isolated",
+                    [runId, input.revision, run.revision],
+                );
+                if (!rows[0].unchanged) stale();
+            }
             if (
                 (type !== "reassign" && (input.executor || input.nodeId)) ||
                 (type !== "reconcile" && input.result)
@@ -259,7 +273,7 @@ export async function adopt(
     actorId: string,
     itemId: string,
     runId: string,
-    input: { operationId: string; revision: number },
+    input: AdoptResult,
 ) {
     const item = await getItem(client, actorId, itemId, true);
     if (actorId !== item.assigneeId) forbidden();
@@ -318,7 +332,7 @@ export async function adopt(
                 ...input,
                 type: "submit",
                 body,
-                implementations,
+                implementations: input.implementations ?? implementations,
                 attachmentIds,
                 gitRevisionId: event.gitRevisionId,
                 sources,

@@ -4,6 +4,7 @@ import { pgRoot, verifyInstallation } from "./runtime.ts";
 import { join } from "node:path";
 import type pg from "pg";
 import { initialise, connect, verifyIdentity } from "./pool.ts";
+import { fileCleanup } from "./target.ts";
 import { finishSwitch, beginSwitch } from "./switch.ts";
 import { prepareRestore, reconcileStage } from "./isolation.ts";
 import { pinRetired } from "./retained.ts";
@@ -50,6 +51,7 @@ export async function openDatabase(
         try {
             try {
                 await pool?.end();
+                if (pool) await fileCleanup.get(pool)?.pending;
                 await afterDrain?.();
             } finally {
                 await cluster?.stop();
@@ -79,6 +81,7 @@ export async function openDatabase(
         if (!existing) await initialise(host, port, keys);
         const { pool: db, connection } = connect(host, port, keys);
         pool = db;
+        fileCleanup.set(db, { root });
         const before = existing ? await verifyIdentity(db, existing) : null;
         // Administrative recovery may be necessary precisely because an upgrade failed.
         if (boot)

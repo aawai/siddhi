@@ -15,12 +15,18 @@ import {
 import { ApiError, message } from "../api.ts";
 import { deliveryBlock, type StandardProps } from "../items/standard.ts";
 import { GitMaterial } from "../git/reference.tsx";
+import {
+    DecisionFields,
+    readEvidence,
+    decisionText,
+} from "../delivery/decision-fields.tsx";
 import { nodeLabel } from "./node.ts";
 import { useLogin } from "../identity/session.tsx";
 import { Dialog, Form, Notice } from "../ui.tsx";
 import { useIntent } from "../operations.ts";
 import { planningScope, ReadResult, useRead } from "../planning/read.tsx";
 import { when, type Place } from "../resource.tsx";
+import { HostedAction } from "./hosted.tsx";
 import { PlanAction, supports } from "./plan.tsx";
 import "./execution.css";
 
@@ -30,6 +36,7 @@ type Props = {
     onChanged: () => Promise<void>;
     onDenied: () => void;
     onRunChanged: () => void;
+    checkoutVersion: number;
     members: StandardProps["members"];
 };
 const states: Record<RunState | ActionState, string> = {
@@ -161,6 +168,7 @@ function Attempt({
                         : states[run.state]}
                 </span>
             </div>
+            <p className="meta exec-text">运行：{run.id}</p>
             {run.state === "stopping" && (
                 <Notice>
                     已撤销写入，尚未确认外部执行已停止。请先核对副作用再改派。
@@ -237,15 +245,42 @@ function ControlDialog({
     );
     const submit = useIntent(recheck);
     const adopt = type === "adopt";
+    const decisionIds = adopt
+        ? item.agreements.find((a) => a.id === item.agreementId)?.snapshot
+              .decisionIds
+        : undefined;
+    const delivered = adopt
+        ? run.events.find((e) => e.kind === "submit" && !e.isolated)?.payload
+        : undefined;
+    const hostedAnswer = type === "answer" && action.plan?.hosted;
+    const question = hostedAnswer
+        ? run.events.findLast((e) => e.kind === "ask" && !e.isolated)
+        : undefined;
+    const [invalidAnswer, warn] = useState(false);
     async function act(data: FormData) {
         if (type === "adopt")
-            await submit(path + "/adopt", { revision: item.revision }, receipt);
+            await submit(
+                path + "/adopt",
+                {
+                    revision: item.revision,
+                    implementations: decisionIds?.length
+                        ? readEvidence(data, decisionIds)
+                        : undefined,
+                },
+                receipt,
+            );
         else {
+            const reason = String(data.get("reason"));
+            if (hostedAnswer && reason.trim() === "批准" && reason !== "批准") {
+                warn(true);
+                return;
+            }
+            warn(false);
             const target = available.find((n) => n.id === data.get("node"));
             const command: Omit<RunCommand, "operationId"> = {
                 type,
                 revision: run.revision,
-                reason: String(data.get("reason")).trim(),
+                reason: reason.trim(),
             };
             if (type === "reassign" && target) {
                 command.nodeId = target.id;
@@ -278,6 +313,17 @@ function ControlDialog({
                             .map((e) => (
                                 <Event itemId={item.id} key={e.id} event={e} />
                             ))}
+                        {!!decisionIds?.length && (
+                            <DecisionFields
+                                ids={decisionIds}
+                                decisions={decisionText(item)}
+                                initial={
+                                    delivered && "implementations" in delivered
+                                        ? delivered.implementations
+                                        : undefined
+                                }
+                            />
+                        )}
                     </>
                 )}
                 {type === "reassign" && (
@@ -318,6 +364,22 @@ function ControlDialog({
                     <p>
                         将按原范围重新核权，创建新尝试。上次提交不能覆盖新工作。
                     </p>
+                )}
+                {hostedAnswer && (
+                    <>
+                        {question && (
+                            <Event event={question} itemId={item.id} />
+                        )}
+                        <p>
+                            工具执行请求只有精确答复「批准」才会放行，其他答复均不放行。普通提问可直接回答。模型、推送和
+                            PR 仍须在「动作审批」中分别决定。
+                        </p>
+                        {invalidAnswer && (
+                            <Notice>
+                                如需放行，请仅输入「批准」，不含空格或换行。
+                            </Notice>
+                        )}
+                    </>
                 )}
                 {!adopt && (
                     <label>
@@ -375,7 +437,12 @@ function Action({
     }
     if (
         run?.state === "submitted" &&
+        action.state === "submitted" &&
+        run.events.some((e) => e.kind === "submit" && !e.isolated) &&
         plan &&
+        plan.revision === item.revision &&
+        plan.agreementId === item.agreementId &&
+        action.candidateId === item.candidateId &&
         !plan.shadow &&
         !action.missing.length &&
         session.user.id === item.assigneeId
@@ -427,6 +494,22 @@ function Action({
                         {plan.capability.key} · v{plan.capability.version} ·
                         最长 {plan.limits.maxSeconds} 秒
                     </p>
+                    {plan.hosted && (
+                        <>
+                            <p>
+                                {plan.executor} ·{" "}
+                                {plan.hosted.delivery === "patch"
+                                    ? "只交补丁"
+                                    : "申请推送分支并创建 PR"}{" "}
+                                · 最多 {plan.limits.maxCalls} 次调用 ·
+                                单次输出上限 {plan.hosted.maxOutputTokens} Token
+                            </p>
+                            <p>
+                                额外只读：
+                                {plan.hosted.readOnly.join("、") || "无"}
+                            </p>
+                        </>
+                    )}
                     {plan.paths.allow.length > 0 && (
                         <p>
                             可改：{plan.paths.allow.join("、")}；禁止：
@@ -447,6 +530,18 @@ function Action({
             {run && (
                 <Attempt itemId={item.id} run={run} directory={directory} />
             )}
+            {plan?.hosted &&
+                run &&
+                ["queued", "claimed", "running", "waiting"].includes(
+                    run.state,
+                ) && (
+                    <p className="meta">
+                        {plan.executor} ·
+                        刷新进展查看提问和检查点，逐个确认文件写入。请在「动作审批」中核对本次运行的模型授权（一次批准，最多调用{" "}
+                        {plan.limits.maxCalls} 次）。推送分支和创建 PR
+                        须分别审批。
+                    </p>
+                )}
             {controls.length > 0 && (
                 <div className="row wrap">
                     {controls.map((type) => (
@@ -486,6 +581,7 @@ function History({
     onChanged,
     onDenied,
     onRunChanged,
+    checkoutVersion,
     members,
 }: Props) {
     const { session } = useLogin();
@@ -556,12 +652,27 @@ function History({
                                             item.ownerId === session.user.id &&
                                             value.itemRevision ===
                                                 item.revision && (
-                                                <button
-                                                    className="primary"
-                                                    onClick={() => create(true)}
-                                                >
-                                                    新建行动
-                                                </button>
+                                                <>
+                                                    <button
+                                                        className="primary"
+                                                        onClick={() =>
+                                                            create(true)
+                                                        }
+                                                    >
+                                                        新建行动
+                                                    </button>
+
+                                                    <HostedAction
+                                                        key={checkoutVersion}
+                                                        item={item}
+                                                        directory={data}
+                                                        recheck={onChanged}
+                                                        done={() => {
+                                                            refresh();
+                                                            onRunChanged();
+                                                        }}
+                                                    />
+                                                </>
                                             )}
                                     </div>
                                 </div>

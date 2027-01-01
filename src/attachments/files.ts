@@ -1,6 +1,13 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { link, mkdir, open, rm, type FileHandle } from "node:fs/promises";
+import {
+    link,
+    lstat,
+    mkdir,
+    open,
+    rm,
+    type FileHandle,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { PoolClient } from "pg";
 import { digest } from "../../shared/documents.ts";
@@ -75,31 +82,67 @@ export async function checkFile(path: string, bytes: number) {
         await file.close();
     }
 }
+export async function fileVersion(path: string) {
+    const { dev, ino, size, mtimeNs, ctimeNs } = await lstat(path, {
+        bigint: true,
+    });
+    return [dev, ino, size, mtimeNs, ctimeNs].join(":");
+}
+
+// An existing object can be a concurrent publisher or an interrupted prior
+// transaction. Verify it off-connection; never trust or overwrite its name.
+export async function verifyExisting(
+    root: string,
+    hash: string,
+    bytes: number,
+) {
+    try {
+        const path = await objectPath(root, hash);
+        const version = await fileVersion(path);
+        if ((await checkFile(path, bytes)) !== hash)
+            throw failure("CORRUPT_OBJECT");
+        return version;
+    } catch (error) {
+        // Collection may remove an unreferenced object before publication.
+        if (errorCode(error) !== "ENOENT") throw error;
+        return undefined;
+    }
+}
+
 export async function commitFile(
     root: string,
     part: string,
     hash: string,
-    bytes: number,
+    existing: string | undefined,
 ) {
     const destination = await objectPath(root, hash, true);
-    // An existing file can be a concurrent publisher or an interrupted prior
-    // transaction. Do not trust the name or overwrite the existing object.
     try {
         await link(part, destination);
     } catch (e) {
         if (errorCode(e) !== "EEXIST") throw e;
-        if ((await checkFile(destination, bytes)) !== hash)
-            throw failure("CORRUPT_OBJECT");
+        if (existing !== (await fileVersion(destination))) return false;
     }
     await syncDirectory(join(root, "objects", hash.slice(0, 2)));
+    return true;
 }
 export async function discardPart(
     root: string,
     generation: number,
     id: string,
 ) {
-    const path = await partPath(root, generation, id);
-    await rm(path, { force: true });
+    // Publication or cancellation has committed. Collection can retry a
+    // failed unlink without changing the result of the original operation.
+    try {
+        const path = await partPath(root, generation, id);
+        await rm(path, { force: true });
+    } catch (error) {
+        console.warn(
+            JSON.stringify({
+                event: "upload_cleanup_failed",
+                code: errorCode(error),
+            }),
+        );
+    }
 }
 
 function offsetConflict(received: number): never {

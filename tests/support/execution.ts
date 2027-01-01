@@ -31,10 +31,19 @@ export async function executionFixture(
         plan?: Partial<ActionPlan>;
         accountLimitMicros?: number;
     },
-    instance?: Awaited<ReturnType<typeof database>>,
+    instance?:
+        | Awaited<ReturnType<typeof database>>
+        | {
+              db: Awaited<ReturnType<typeof database>>;
+              people: Awaited<ReturnType<typeof threePeople>>;
+          },
 ) {
-    const db = instance ?? (await database(t));
-    const people = await threePeople(t, db);
+    const { db, people } =
+        instance && "people" in instance ? instance : await create(instance);
+    async function create(supplied?: Awaited<ReturnType<typeof database>>) {
+        const db = supplied ?? (await database(t));
+        return { db, people: await threePeople(t, db) };
+    }
     const { a, projectId, workspaceId } = people;
     const roles = memberPlans
         ? {
