@@ -16,6 +16,13 @@ import { id } from "../../shared/identity.ts";
 import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/noto-sans-sc";
 import "./style.css";
+import "./pixel/style.css";
+
+// Load the small local subset before a user goes offline in another theme.
+// A missing asset must not block login: CSS still provides a readable fallback.
+void document.fonts.load('16px "Siddhi Pixel SC"', "工作台").catch(() => {
+    console.warn("本机像素字体不可用，已使用系统字形。");
+});
 
 const root = createRootRoute({
     component: () => (

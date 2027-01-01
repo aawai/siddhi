@@ -355,9 +355,13 @@ export function sampler(
             sample.ok = true;
         } catch (error) {
             stop.throwIfAborted();
-            sample.error =
-                error instanceof Error
-                    ? error.message.slice(0, 180)
+            // Do not record response bodies or assertion diffs.
+            sample.error = signal.aborted
+                ? "timeout"
+                : error instanceof assert.AssertionError
+                  ? "incorrect result"
+                  : error instanceof Error && /^HTTP \d{3} /.test(error.message)
+                    ? error.message.slice(0, 8)
                     : "operation failed";
         }
         sample.ms = (end ?? performance.now()) - start;

@@ -429,6 +429,10 @@ test("S19 | source, queue, composition, continuous submission and per-question r
     await page.keyboard.press("Control+Enter");
     await expect(page.locator("html")).toHaveAttribute("data-theme", "clarify");
     await answer.dispatchEvent("compositionend", { data: "核" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "pixel");
+    await expect(answer).toBeFocused();
+    await expect(answer).toHaveValue("核对原操作");
+    await page.keyboard.press("Alt+Shift+t");
     await expect(page.locator("html")).toHaveAttribute(
         "data-theme",
         "standard",

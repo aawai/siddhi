@@ -295,9 +295,11 @@ function Writer({
                         ? "已加密保留本机草稿"
                         : "正在保留本机草稿…"}
                     {phase === "idle" && base && !conflict
-                        ? manual || entries.length
-                            ? " · 核对后请手动保存为新修订"
-                            : " · 停止输入后自动保存"
+                        ? !draft.title.trim()
+                            ? " · 补全标题后才能保存新修订"
+                            : manual || entries.length
+                              ? " · 核对后请手动保存为新修订"
+                              : " · 停止输入后自动保存"
                         : ""}
                 </p>
             )}

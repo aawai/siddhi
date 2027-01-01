@@ -8,7 +8,7 @@ import {
 } from "../../shared/reviews.ts";
 import { capture, createTeam, ownerLogin } from "./session.ts";
 
-test("M2-05 · 双来源同批决定，双风格核对回执并在窄窗恢复冲突草稿", async ({
+test("M2-05 · 双来源同批决定，三风格核对回执并在窄窗恢复冲突草稿", async ({
     page,
     baseURL,
 }, info) => {
@@ -135,6 +135,14 @@ test("M2-05 · 双来源同批决定，双风格核对回执并在窄窗恢复�
         await expect(rowButton(row)).toHaveAttribute("aria-current", "true");
         await source(i);
         if (i === 2) await capture(page, info, "journey-clarify-staged");
+        await theme("pixel");
+        await expect(editor).toBeFocused();
+        await expect(editor).toHaveValue(decisions[i]);
+        await expect(editor).toHaveJSProperty(
+            "selectionStart",
+            decisions[i].length - 1,
+        );
+        await source(i);
         await theme("standard");
         await expect(editor).toBeFocused();
         await button("加入批次").click();
@@ -175,10 +183,15 @@ test("M2-05 · 双来源同批决定，双风格核对回执并在窄窗恢复�
     await theme("clarify");
     await checkReceipts();
     await capture(page, info, "journey-clarify-receipts");
+    await theme("pixel");
+    await checkReceipts();
+    await capture(page, info, "journey-pixel-receipts");
+    await theme("standard");
+    await theme("clarify");
     await close();
     for (const i of [0, 2]) {
         await rowButton(targets[i]).click();
-        for (const style of ["standard", "clarify"]) {
+        for (const style of ["pixel", "standard", "clarify"]) {
             await theme(style);
             await source(i);
             await expect(
@@ -204,7 +217,7 @@ test("M2-05 · 双来源同批决定，双风格核对回执并在窄窗恢复�
     await source(1);
     await button("处理问题").click();
     await expect(editor).toBeFocused();
-    for (const style of ["standard", "clarify"]) {
+    for (const style of ["pixel", "standard", "clarify"]) {
         await theme(style);
         await expect(editor).toBeFocused();
         await expect(editor).toHaveValue(decisions[1]);
@@ -218,6 +231,8 @@ test("M2-05 · 双来源同批决定，双风格核对回执并在窄窗恢复�
     await expect(rowButton(changed)).toHaveAttribute("aria-current", "true");
     await expect(all).toHaveAttribute("aria-pressed", "true");
     await expect(queue).toContainText("共 5 条");
+    await theme("pixel");
+    await expect(rowButton(changed)).toBeFocused();
     await theme("standard");
     await expect(rowButton(changed)).toBeFocused();
     await capture(page, info, "journey-standard-narrow-queue");

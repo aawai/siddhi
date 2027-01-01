@@ -1,7 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { PanelsTopLeft } from "lucide-react";
 
-const themes = { standard: "Searcher 标准", clarify: "spec-clarify 工作台" };
+const themes = {
+    standard: "Searcher 标准",
+    clarify: "spec-clarify 工作台",
+    pixel: "Searcher 像素",
+};
 const schemes = { system: "跟随系统", light: "浅色", dark: "深色" };
 type Preference = { theme: keyof typeof themes; scheme: keyof typeof schemes };
 const defaults: Preference = { theme: "standard", scheme: "system" };

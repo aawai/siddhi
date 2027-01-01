@@ -115,6 +115,7 @@ function installApp(dest: string) {
         "reylo/schema.sql",
         "web/dist/index.html",
         "web/dist/licenses.txt",
+        "web/dist/Siddhi-Pixel-OFL.txt",
     ])
         copy(join(root, path), join(dest, path));
     for (const [dir, allow] of [
@@ -157,7 +158,11 @@ function installApp(dest: string) {
         )
             throw new Error(`前端许可缺失：${font}`);
     }
-    return { licenses, packages };
+    return {
+        licenses,
+        packages,
+        pixelFontLicense: "web/dist/Siddhi-Pixel-OFL.txt",
+    };
 }
 
 const preload = "--import ./scripts/offline.ts --import reylo/register";
