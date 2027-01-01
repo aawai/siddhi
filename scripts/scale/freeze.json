@@ -29,12 +29,12 @@
         "limitBytes": 134217728
     },
     "files": {
-        ".github/workflows/scale.yml": "e0a4aa65e5c050e2204f579892431b6f6dbbe2a3f5de3a812dfe3a870debd4f9",
+        ".github/workflows/scale.yml": "3d1d1d7f4cc50cd81a79ad36f8b6974a82498672eb7bf8c50fcb8de496359e76",
         "package.json": "3ae57ce4e76d9599fd6fbe8175944b7551a4764ef6529baec412078e05a1b719",
         "pnpm-lock.yaml": "cb96b691757577f65ef7af95abb30ed619da456f2123a445b808c496a04aadde",
         "scripts/install-pg.ts": "7e99faedad2893711a0bb82db9cd1d411b6e63c26e67e085b8f31dfe56f598af",
         "scripts/offline.ts": "9ef8290ee8161b7a4a9feb6c7a0420a913da09cb393a10ca601347136398e721",
-        "scripts/private-node/client.ts": "04e14e83b88791d7a19c5bdbc6dee8a450da56d2332bdee5fad2fa1b1a6927ad",
+        "scripts/private-node/client.ts": "9410ecdc50d1edb05d2998bc44a00ffab244680169ca104940a01911914794ee",
         "scripts/private-node/sample-worker.ts": "f36790fcd1b554de8bbc69dc1bd932dd3a86dbf67138bfe6bfd14235f93ebc76",
         "scripts/private-node/sample.ts": "00ec276ba15815611f54f9d40a499ed61c2b47a1808d06f178c3dc462dc55bfd",
         "scripts/scale/ci.sh": "a2fc762c90d0f781567fe5a1d148c05fa9d07042e175c66a6ea6c870251dcd05",

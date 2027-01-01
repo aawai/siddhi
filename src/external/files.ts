@@ -6,6 +6,8 @@ import {
     type RunView,
 } from "../../shared/execution.ts";
 import { runFileStart } from "../../shared/run-files.ts";
+import { studioCapability } from "../../shared/studio.ts";
+import { authorizeStudioFile } from "../studio/output.ts";
 import { input, pathId, type RequestContext } from "../api.ts";
 import type { Environment } from "../app.ts";
 import { lockQuota } from "../attachments/quota.ts";
@@ -67,10 +69,11 @@ async function access(
             (ref) => ref.type === "attachment" && ref.id === readId,
         )
     )
-        return { run, actor: principal.actorId };
+        return { run, plan, actor: principal.actorId };
     if (!capability.outputs.includes("attachment")) notFound();
     return {
         run,
+        plan,
         actor: {
             actorId: principal.actorId,
             runId: run.id,
@@ -103,8 +106,14 @@ fileRoutes.post(base, async (c) => {
                 runId,
                 request,
                 async () => {
-                    authorizedRun = (await access(client, principal, lease))
-                        .run;
+                    const { run, plan } = await access(
+                        client,
+                        principal,
+                        lease,
+                    );
+                    authorizedRun = run;
+                    if (plan.capability.key === studioCapability.key)
+                        await authorizeStudioFile(client, runId, plan, data);
                     const reserved = await reserveUpload(
                         client,
                         actorId,

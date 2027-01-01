@@ -9,7 +9,13 @@ import {
 } from "../../shared/execution.ts";
 import { authorized, input, pathId } from "../api.ts";
 import type { Environment } from "../app.ts";
-import { planAction, recheckAction } from "./actions.ts";
+import { studioRequest } from "../../shared/studio.ts";
+import {
+    checkStudioDispatch,
+    planAction,
+    quoteStudio,
+    recheckAction,
+} from "./actions.ts";
 import { adopt, control, disable, overview } from "./control.ts";
 import { directory, issue, register } from "./identity.ts";
 
@@ -67,6 +73,24 @@ executionRoutes.get(item, async (c) =>
         ),
     ),
 );
+executionRoutes.post(item + "/studio/check", async (c) => {
+    const { operationId } = await input(c, operation);
+    c.header("Cache-Control", "no-store");
+    return c.json(
+        await authorized(c, (client, actor) =>
+            checkStudioDispatch(client, actor.id, pathId(c), operationId),
+        ),
+    );
+});
+executionRoutes.post(item + "/studio/quote", async (c) => {
+    const request = await input(c, studioRequest);
+    c.header("Cache-Control", "no-store");
+    return c.json(
+        await authorized(c, (client, actor) =>
+            quoteStudio(client, actor.id, pathId(c), request),
+        ),
+    );
+});
 executionRoutes.post(item + "/actions", async (c) => {
     const data = await input(c, actionPlan);
     return c.json(

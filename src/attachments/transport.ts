@@ -61,6 +61,7 @@ export async function streamAttachment(
             "video/webm",
             "audio/mpeg",
             "audio/wav",
+            "audio/x-wav",
             "audio/ogg",
         ].includes(file.mime);
     const disposition =

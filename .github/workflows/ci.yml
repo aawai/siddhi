@@ -24,7 +24,7 @@ jobs:
             - name: Install sandbox runtime
               run: |
                   sudo apt-get update -qq
-                  sudo apt-get install -y --no-install-recommends bubblewrap
+                  sudo apt-get install -y --no-install-recommends bubblewrap ffmpeg fontconfig fonts-dejavu-core fonts-noto-cjk
             - name: Check unprivileged sandbox namespaces and mounts
               run: |
                   bwrap --version
@@ -42,6 +42,8 @@ jobs:
             - run: pnpm build
             - run: pnpm test:unit
             - run: pnpm test:integration
+            - name: Verify offline shot rendering and approved reuse
+              run: node --import ./scripts/offline.ts --import reylo/register --test tests/lab/studio.test.ts
             - run: pnpm test:pg
             - run: pnpm exec playwright install --with-deps chromium
             - run: pnpm test:e2e

@@ -1,10 +1,15 @@
 import type { PoolClient } from "pg";
+import type { Reconciliation } from "../../shared/reconciliation.ts";
 import type { ActionPlan, RunView } from "../../shared/execution.ts";
 import { activeAgreement } from "../delivery/agreements.ts";
+import { studioCapability, type StudioRequest } from "../../shared/studio.ts";
+import { buildStudioQuote, requireStudioPlan } from "../studio/plan.ts";
 import { resourceAccess } from "../identity/access.ts";
 import { getItem, itemScope, type Item } from "../items/store.ts";
 import {
     applyOnce,
+    lockOperation,
+    replay,
     audit,
     forbidden,
     invalid,
@@ -20,6 +25,33 @@ import { checkAdmission } from "./orders.ts";
 import { intersects, checkDelegation, stale } from "./policy.ts";
 import { actionFields, queue, type Action } from "./store.ts";
 
+function requirePlannable(item: Item) {
+    if (
+        item.kind !== "standard" ||
+        !(item.status === "pending" || item.status === "working")
+    )
+        invalid("请先固定标准事项的有效约定并指定执行人");
+}
+export async function quoteStudio(
+    client: PoolClient,
+    actorId: string,
+    itemId: string,
+    input: StudioRequest,
+) {
+    const item = await getItem(client, actorId, itemId, true);
+    if (item.ownerId !== actorId) forbidden();
+    if (
+        item.agreementId !== input.agreementId ||
+        item.revision !== input.revision
+    )
+        stale();
+    requirePlannable(item);
+    const agreement = await activeAgreement(client, item, actorId);
+    const quote = await buildStudioQuote(client, item, agreement, input);
+    await assignment(client, item, quote.plan);
+    await checkScope(client, item, quote.plan);
+    return quote;
+}
 export async function validateBase(
     client: PoolClient,
     item: Item,
@@ -33,17 +65,17 @@ export async function validateBase(
         item.candidateId !== action.candidateId
     )
         stale();
-    if (
-        item.kind !== "standard" ||
-        !(item.status === "pending" || item.status === "working")
-    )
-        invalid("请先固定标准事项的有效约定并指定执行人");
+    requirePlannable(item);
     const result = await client.query(
         `select from installation where generation=$1 and not safe_mode for share`,
         [action.epoch],
     );
     if (!result.rowCount) stale();
     await resourceAccess(client, itemScope(item), action.actorId, true);
+    if (plan.capability.key === studioCapability.key) {
+        const agreement = await activeAgreement(client, item, action.actorId);
+        return requireStudioPlan(client, item, agreement, plan);
+    }
     // A material revision conflict is a stale execution, even when the same
     // document also invalidates the agreement snapshot.
     await materials(client, action.actorId, item, plan, true);
@@ -144,6 +176,54 @@ export async function checkScope(
     )
         invalid("已有行动占用此写入范围，请先停止并核对");
 }
+// A check without the original board can never retry it. Close the unused
+// operation explicitly under the very same lock as planAction. A later POST
+// then sees a void receipt, never a fictitious successful dispatch.
+const voidStudio = "execution.studio.void";
+export async function checkStudioDispatch(
+    client: PoolClient,
+    actorId: string,
+    itemId: string,
+    operationId: string,
+): Promise<Reconciliation> {
+    // Check visibility before reporting contention. Use the writer's item →
+    // operation lock order, but do not queue behind a still-running POST.
+    const visible = await getItem(client, actorId, itemId);
+    if (visible.ownerId !== actorId) forbidden();
+    const locked = await client.query(
+        "select from items where id=$1 for update skip locked",
+        [itemId],
+    );
+    if (!locked.rowCount) return { state: "processing" };
+    const item = await getItem(client, actorId, itemId, true);
+    if (item.ownerId !== actorId) forbidden();
+    const action = {
+        actorId,
+        workspaceId: item.workspaceId,
+        operationId,
+        command: "execution.plan",
+    };
+    if (!(await lockOperation(client, action, false)))
+        return { state: "processing" };
+    const receipt = await replay(client, action, async (id) => {
+        const result = await client.query(
+            "select from execution_actions where id=$1 and item_id=$2 and actor_id=$3 and plan->'capability'->>'key'=$4",
+            [id, itemId, actorId, studioCapability.key],
+        );
+        if (!result.rowCount) notFound();
+    });
+    if (receipt) return { state: "committed", receipt };
+    await applyOnce(
+        client,
+        { ...action, command: voidStudio },
+        { itemId },
+        async (id) => {
+            if (id !== itemId) notFound();
+        },
+        async () => ({ id: itemId, revision: item.revision }),
+    );
+    return { state: "absent", retryToken: null };
+}
 export async function planAction(
     client: PoolClient,
     actorId: string,
@@ -177,6 +257,26 @@ export async function planAction(
             await materials(client, actorId, item, plan, true);
         },
         async () => {
+            if (
+                plan.capability.key === studioCapability.key &&
+                (await replay(
+                    client,
+                    {
+                        actorId,
+                        workspaceId,
+                        operationId: plan.operationId,
+                        command: voidStudio,
+                    },
+                    async (id) => {
+                        if (id !== itemId) notFound();
+                    },
+                ))
+            )
+                throw new Rejection(
+                    409,
+                    "WRITE_FENCED",
+                    "原派发已确认未提交并封存，请重新核价",
+                );
             const epoch = (
                 await client.query<{ generation: number }>(
                     "select generation from installation",

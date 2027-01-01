@@ -2,6 +2,7 @@ import { useState } from "react";
 import { z } from "zod";
 import { Check, ChevronRight } from "lucide-react";
 import { documentDetail, documentSummary } from "../../../shared/documents.ts";
+import { studioCapability } from "../../../shared/studio.ts";
 import { attachmentList } from "../../../shared/attachments.ts";
 import { gitOverview } from "../../../shared/git.ts";
 import { receipt, type ItemDetail } from "../../../shared/items.ts";
@@ -344,6 +345,7 @@ export function PlanAction({
     const options = directory.capabilities.filter(
         (c) =>
             !c.disabled &&
+            c.definition.key !== studioCapability.key &&
             c.definition.metering === "free" &&
             nodes.some(
                 (n) =>

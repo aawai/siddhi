@@ -30,6 +30,10 @@ import { Shadow } from "./shadow.tsx";
 import { modes } from "../../../shared/hosted.ts";
 import { HostedAction } from "./hosted.tsx";
 import { PlanAction, supports } from "./plan.tsx";
+import { parseStudioCut, parseStudioTask } from "../../../shared/studio.ts";
+import { RunPreview } from "../studio/preview.tsx";
+import { StudioEditor } from "../studio/editor.tsx";
+import { StudioSummary, StudioCommand } from "../studio/review.tsx";
 import "./execution.css";
 
 type Props = {
@@ -81,6 +85,13 @@ const eventNames: Record<string, string> = {
 };
 function Event({ event, itemId }: { event: ExecutionEvent; itemId: string }) {
     const p = event.payload;
+    const cut =
+        event.kind === "submit" &&
+        "type" in p &&
+        p.type === "submit" &&
+        parseStudioCut(p.body)
+            ? p
+            : null;
     return (
         <div className="exec-event">
             <div className="row wrap between">
@@ -97,7 +108,15 @@ function Event({ event, itemId }: { event: ExecutionEvent; itemId: string }) {
             {"reason" in p && p.reason && (
                 <p className="exec-text">{p.reason}</p>
             )}
-            {"body" in p && <p className="exec-text">{p.body}</p>}
+            {cut ? (
+                <RunPreview
+                    itemId={itemId}
+                    body={cut.body}
+                    attachmentIds={cut.attachmentIds}
+                />
+            ) : (
+                "body" in p && <p className="exec-text">{p.body}</p>
+            )}
             {"progress" in p && (
                 <>
                     <p className="exec-text">{p.progress}</p>
@@ -129,7 +148,7 @@ function Event({ event, itemId }: { event: ExecutionEvent; itemId: string }) {
                     </p>
                 ))}
             {event.git && <GitMaterial itemId={itemId} version={event.git} />}
-            {"attachmentIds" in p && !!p.attachmentIds?.length && (
+            {!cut && "attachmentIds" in p && !!p.attachmentIds?.length && (
                 <p>
                     随附 {p.attachmentIds.length} 份文件，请在事项附件中核对。
                 </p>
@@ -297,36 +316,36 @@ function ControlDialog({
     }
     return (
         <Dialog title={commands[type]} onClose={close}>
+            <strong>
+                {action.plan?.title ?? "受限行动"} · 尝试 {run.generation}
+            </strong>
+            {adopt && (
+                <>
+                    <p>
+                        按当前交付约定生成新候选。还需逐项验证和签署，不会直接完成事项。
+                    </p>
+                    {run.events
+                        .filter((e) => e.kind === "submit" && !e.isolated)
+                        .map((e) => (
+                            <Event itemId={item.id} key={e.id} event={e} />
+                        ))}
+                </>
+            )}
             <Form
                 submit={"确认" + commands[type]}
                 onSubmit={act}
                 danger={type === "takeback"}
             >
-                <strong>
-                    {action.plan?.title ?? "受限行动"} · 尝试 {run.generation}
-                </strong>
-                {adopt && (
-                    <>
-                        <p>
-                            按当前交付约定生成新候选。还需逐项验证和签署，不会直接完成事项。
-                        </p>
-                        {run.events
-                            .filter((e) => e.kind === "submit" && !e.isolated)
-                            .map((e) => (
-                                <Event itemId={item.id} key={e.id} event={e} />
-                            ))}
-                        {!!decisionIds?.length && (
-                            <DecisionFields
-                                ids={decisionIds}
-                                decisions={decisionText(item)}
-                                initial={
-                                    delivered && "implementations" in delivered
-                                        ? delivered.implementations
-                                        : undefined
-                                }
-                            />
-                        )}
-                    </>
+                {!!decisionIds?.length && (
+                    <DecisionFields
+                        ids={decisionIds}
+                        decisions={decisionText(item)}
+                        initial={
+                            delivered && "implementations" in delivered
+                                ? delivered.implementations
+                                : undefined
+                        }
+                    />
                 )}
                 {type === "reassign" && (
                     <label>
@@ -413,6 +432,7 @@ function Action({
     const owner = session.user.id === item.ownerId;
     const recheck = useIntent();
     const { plan, runs } = action;
+    const studio = plan && parseStudioTask(plan);
     const run = runs[0];
     const shadow =
         plan?.shadow && run?.state === "submitted"
@@ -475,6 +495,7 @@ function Action({
                     </span>
                 )}
             </div>
+            {studio && <StudioCommand id={action.id} />}
             {action.state === "waiting" &&
                 owner &&
                 plan &&
@@ -503,7 +524,11 @@ function Action({
                     <summary>
                         范围与停止条件 · {plan.materials.length} 份材料
                     </summary>
-                    <p className="exec-text">{plan.task}</p>
+                    {studio ? (
+                        <StudioSummary task={studio} />
+                    ) : (
+                        <p className="exec-text">{plan.task}</p>
+                    )}
                     <p>停止条件：{plan.stop}</p>
                     <p className="meta">
                         {plan.capability.key} · v{plan.capability.version} ·
@@ -688,6 +713,22 @@ function History({
                                                         新建行动
                                                     </button>
 
+                                                    <StudioEditor
+                                                        key={
+                                                            item.id +
+                                                            ":" +
+                                                            item.revision
+                                                        }
+                                                        item={item}
+                                                        agreement={agreement!}
+                                                        members={members}
+                                                        directory={data}
+                                                        recheck={onChanged}
+                                                        done={() => {
+                                                            refresh();
+                                                            onRunChanged();
+                                                        }}
+                                                    />
                                                     <HostedAction
                                                         key={checkoutVersion}
                                                         item={item}
