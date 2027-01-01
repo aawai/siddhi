@@ -5,6 +5,8 @@ import type { ProseNode, Body } from "./documents.ts";
 export function plainText(block: ProseNode): string {
     if (block.type === "text") return block.text ?? "";
     if (block.type === "hardbreak" || block.type === "hard_break") return "\n";
+    // Keep the same one-unit width as the inline ProseMirror atom.
+    if (block.type === "image") return "\uFFFC";
     if (!block.content) return "";
     const inline = ["paragraph", "heading", "code_block"].includes(block.type);
     return block.content.map(plainText).join(inline ? "" : "\n");

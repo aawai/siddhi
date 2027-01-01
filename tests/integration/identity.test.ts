@@ -170,6 +170,17 @@ test("page identity and epoch constrain reads and writes without replacing sessi
         201,
     );
     const before = await a.who();
+    for (const headers of [
+        {},
+        { "X-Expected-User-Id": actorId },
+        { "X-Expected-Epoch": owner.epoch! },
+    ] as Record<string, string>[]) {
+        await rejected(
+            await a.post("/teams", { name: "缺少身份或代次" }, headers, false),
+            400,
+            "EXPECTED_SESSION_REQUIRED",
+        );
+    }
     for (const [headers, code] of [
         [{ "X-Expected-User-Id": executorId }, "ACCOUNT_CHANGED"],
         [{ "X-Expected-Epoch": "other:1" }, "EPOCH_CHANGED"],

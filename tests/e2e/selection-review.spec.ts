@@ -1,3 +1,4 @@
+import { boundHeaders } from "../support/bound.ts";
 import { expect, test, type Page } from "@playwright/test";
 import { session } from "../../shared/identity.ts";
 import { itemDetail } from "../../shared/items.ts";
@@ -176,7 +177,7 @@ test("a removed respondent must be explicitly replaced on a reopened or open que
             const response = await other.request.post(
                 "/api/v1" + project.pathname + "/access",
                 {
-                    headers: { Origin: project.origin },
+                    headers: await boundHeaders(other, project.origin),
                     data: { userId: identity.user!.id, grant },
                 },
             );

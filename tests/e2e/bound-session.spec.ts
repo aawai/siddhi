@@ -1,3 +1,4 @@
+import { boundHeaders } from "../support/bound.ts";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import {
     blankWriter,
@@ -230,7 +231,7 @@ for (const mode of [
             const revoked = await owner.request.post(
                 "/api/v1" + new URL(project).pathname + "/access",
                 {
-                    headers: { Origin: new URL(project).origin },
+                    headers: await boundHeaders(owner, new URL(project).origin),
                     data: { userId: identity.user!.id, grant: false },
                 },
             );

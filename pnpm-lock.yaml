@@ -178,9 +178,15 @@ importers:
       '@milkdown/kit':
         specifier: 7.28.1
         version: 7.28.1(@codemirror/language@6.13.1)(@codemirror/state@6.7.6)(@codemirror/view@6.44.5)(@types/mdast@4.0.4)(micromark-util-types@2.0.3)(micromark@4.0.3)
+      '@noble/ciphers':
+        specifier: 2.5.0
+        version: 2.5.0
       '@tanstack/react-router':
         specifier: 1.172.1
         version: 1.172.1(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@zip.js/zip.js':
+        specifier: 2.31.1
+        version: 2.31.1
       diff:
         specifier: 10.0.1
         version: 10.0.1
@@ -190,6 +196,12 @@ importers:
       lucide-react:
         specifier: 1.89.0
         version: 1.89.0(@types/react@19.3.4)(react@19.3.1)
+      mdast-util-gfm:
+        specifier: 3.1.0
+        version: 3.1.0
+      mdast-util-to-markdown:
+        specifier: 2.2.6
+        version: 2.2.6
       pg:
         specifier: 8.23.1
         version: 8.23.1
@@ -212,6 +224,9 @@ importers:
       '@tailwindcss/vite':
         specifier: 4.3.5
         version: 4.3.5(vite@8.4.5(@types/node@26.6.12)(jiti@2.7.0))
+      '@types/mdast':
+        specifier: 4.0.4
+        version: 4.0.4
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12
@@ -227,6 +242,12 @@ importers:
       '@vitejs/plugin-react':
         specifier: 6.4.0
         version: 6.4.0(vite@8.4.5(@types/node@26.6.12)(jiti@2.7.0))
+      mdast-util-from-markdown:
+        specifier: 2.1.0
+        version: 2.1.0
+      micromark-extension-gfm:
+        specifier: 3.0.0
+        version: 3.0.0
       oxfmt:
         specifier: 0.84.0
         version: 0.84.0
@@ -401,6 +422,10 @@ packages:
 
   '@milkdown/utils@7.28.1':
     resolution: {integrity: sha512-zHktWHWkZL/xHmlY3k4edrrSZK1aerRX+XVOAggQZDjyVTA8wX0DKHhGph63hMWJ8ybVLJ21KYDo+UPtlY5fUw==}
+
+  '@noble/ciphers@2.5.0':
+    resolution: {integrity: sha512-8GB6VZwFrAex77/Mu3UBHhoTKxod8lc0yXxoGyhhyp9uXDLBVE4LoIQCJyOcQInmU7s7GcT0jqa3Vm7aTu7Xww==}
+    engines: {node: '>= 20.19.0'}
 
   '@ocavue/utils@1.14.0':
     resolution: {integrity: sha512-jg6wBBkWJEQW4ZSUVg9x9wEfsriQ07WvZ+KVUAzz1naMiE7fGm66KInx+cno1iJm4Q8slSI57warXmPOkMKe1g==}
@@ -1067,6 +1092,10 @@ packages:
 
   '@vue/shared@3.5.48':
     resolution: {integrity: sha512-ikUHOOKXU+tw2kbPWqEh++rIOXac/ruO7RCEn+iQV0QrtwZUTdBrfmx+i54QyNXLMx5FKxtXcX8jJolwA1WVgw==}
+
+  '@zip.js/zip.js@2.31.1':
+    resolution: {integrity: sha512-g4M77DgIk9cKzBOg5PpUZzmNNJ2zhCRo9eFI23V53zXPp+8X4MHHR4LI1PMwvml5x4U6IVP4sdR28Nc+ZtMoLw==}
+    engines: {bun: '>=0.7.0', deno: '>=1.0.0', node: '>=18.0.0'}
 
   acorn-jsx@5.3.2:
     resolution: {integrity: sha512-rq9s+JNhf0IChjtDXxllJ7g41oZk5SlXtp0LHwyA5cejwn7vKmKp4pPri6YEePv2PU65sAsegbXtIinmDFDXgQ==}
@@ -2281,6 +2310,8 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
+  '@noble/ciphers@2.5.0': {}
+
   '@ocavue/utils@1.14.0': {}
 
   '@oxc-project/types@0.163.0': {}
@@ -2711,6 +2742,8 @@ snapshots:
       '@vue/shared': 3.5.48
 
   '@vue/shared@3.5.48': {}
+
+  '@zip.js/zip.js@2.31.1': {}
 
   acorn-jsx@5.3.2(acorn@8.19.2):
     dependencies:

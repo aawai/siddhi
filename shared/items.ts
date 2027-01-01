@@ -34,11 +34,17 @@ export const itemSummary = scope.extend({
 });
 export const conditionInput = z.strictObject({
     id: id.optional(),
+    clauseIds: z.array(id).max(100).optional(),
     body: text,
     required: z.boolean(),
 });
 const condition = conditionInput.extend({ id, revision });
+const coSigners = {
+    signerIds: z.array(id).max(49).optional(),
+    independent: z.boolean().optional(),
+};
 export const proposal = z.strictObject({
+    ...coSigners,
     sourceRevision: revision.nullable(),
     assigneeId: id,
     scope: z.string().trim().max(10000),
@@ -65,6 +71,29 @@ export const baseline = z.strictObject({
         )
         .max(100),
 });
+export const candidateSource = z.discriminatedUnion("kind", [
+    z.strictObject({
+        kind: z.literal("document"),
+        documentId: id,
+        revision,
+        digest,
+    }),
+    z.strictObject({
+        kind: z.literal("link"),
+        url: z
+            .url({ protocol: /^https?$/ })
+            .max(2048)
+            .refine((value) => {
+                const parsed = URL.parse(value);
+                return !!parsed && !parsed.username && !parsed.password;
+            }),
+        version: z.string().trim().max(300),
+    }),
+]);
+const materials = {
+    attachmentIds: z.array(id).max(100).optional(),
+    sources: z.array(candidateSource).max(100).optional(),
+};
 const implementation = z.strictObject({
     decisionId: id,
     change: text,
@@ -90,6 +119,7 @@ export const itemCommand = z.discriminatedUnion("type", [
     command.extend({ type: z.literal("activate"), agreementId: id }),
     command.extend({
         type: z.literal("submit"),
+        ...materials,
         body: text,
         agreementId: id.optional(),
         implementations: z.array(implementation).optional(),
@@ -134,6 +164,7 @@ const discussion = question.extend({
     decisions: z.array(decision),
 });
 export const agreementSnapshot = z.strictObject({
+    ...coSigners,
     goal: title,
     description: z.string(),
     scope: z.string(),
@@ -155,6 +186,7 @@ const agreement = z.strictObject({
     createdAt: z.string(),
 });
 const candidate = record.extend({
+    ...materials,
     implementations: z.array(implementation),
     agreementId: id,
     version: revision,

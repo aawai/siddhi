@@ -477,7 +477,15 @@ test("S06: oversized offline create is never sent and a shorter draft saves norm
     const first = receipt.parse(await (await created).json());
     await saved(page, first.id, 1, original);
     await readRevision(page, first.id, 1, original);
-    expect(requests).toHaveLength(1);
+    const writes = requests.filter(
+        (request) =>
+            !/^\/api\/v1\/workspaces\/[a-f0-9-]+\/inbox\/visits$/.test(
+                new URL(request.url()).pathname,
+            ),
+    );
+    expect(writes.map((request) => new URL(request.url()).pathname)).toEqual([
+        documents,
+    ]);
 });
 
 test("S06: a negative check allows only the frozen create; later edits save as a new revision", async ({
