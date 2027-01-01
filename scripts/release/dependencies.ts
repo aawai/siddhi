@@ -13,6 +13,7 @@ import { join, relative } from "node:path";
 const roots = [
     "@hono/node-server",
     "aws4fetch",
+    "diff",
     "hono",
     "mdast-util-gfm",
     "mdast-util-to-markdown",
