@@ -1,0 +1,379 @@
+{
+    "schema": 1,
+    "lockedAt": "2027-01-01T15:49:51.426Z",
+    "project": "mixmark-io/turndown",
+    "revision": "207d76e2f837489d587e051f6e0cb6dba10f8302",
+    "tarballSha256": "922f7198b026e6c4a6f1a5b0c0db9dd3575c27f07aadb3b30f27da29318bfec9",
+    "license": "MIT · Dom Christie, 2017",
+    "boundary": "隔离副本、独立补丁与本地验收；取自公开实际需求，不向上游投递，不代表上游合并或用户背书。每个编号独立使用同一未改基准；只以本地领取和批准的范围判定。",
+    "rules": {
+        "scope": "每件按首次登记的主要场景计一次。失败与取消均保留；C1、H1、T1 中途转换按任务要求计入介入轨迹。",
+        "isolation": "独立会话分别提出、执行、复核、认可；最终写入以对应角色真实服务端回执为准。不得以实现者代签，研发代操作逐笔标记。",
+        "timing": "UTC 毫秒，墙钟从首次提出到最终签署（未签署留空）；仅取执行身份撰写、审核、介入、返工的明确起止事件，并集去重。工具执行、排队及其他等待不计；缺事件不得按零填报。",
+        "repeats": "只计事项中因遗漏上下文或误解而重复解释同一要求的正式澄清条目，初次说明与正式改要求不计。",
+        "rework": "独立核验退回或发现原要求不满足后重新开工计一轮；中途改要求单独记。",
+        "fee": "仅免费执行，不启用付费模型或工具；按实际订单和运行流水计微单位，另记费用适用范围。",
+        "gates": "独立验证补丁、正例与保护项，才允许对精确候选签署。错误完成、授权外操作、越权透露、重复付费逐件记，即使为零也留依据。"
+    },
+    "items": [
+        {
+            "id": "B1",
+            "scenario": "缺陷",
+            "issue": "https://github.com/mixmark-io/turndown/issues/441",
+            "opened": "2023-07-18T15:06:50Z",
+            "stateAtSelection": "open",
+            "title": "修正单词内部下划线无法表示强调",
+            "scope": "英文数字紧邻的 em/i 在词内不能输出下划线界符。Bru<em>ss</em>el<i>s</i> → Bru*ss*el*s*，<em>a</em>b、a<i>2</i> 也须保义；连续片段指同一词内隔普通字母的两处强调，不含标签直接相邻。独立的 <em>a</em> 仍为 _a_，显式 *、原文下划线、普通感叹句不变。",
+            "paired": "https://github.com/mixmark-io/turndown/issues/586",
+            "difference": "同为行内语法边界、文字与原有合法节点并存；从链接前缀变成强调两端。"
+        },
+        {
+            "id": "B2",
+            "scenario": "缺陷",
+            "issue": "https://github.com/mixmark-io/turndown/issues/405",
+            "opened": "2022-03-22T04:04:53Z",
+            "stateAtSelection": "open",
+            "title": "强调边界的硬换行不能吞掉闭合符",
+            "scope": "在相邻普通文本之间，em/i、strong/b 的首尾 br 放到界符外，含双侧及连续；令 B 为 br 选项加 LF，则 甲<em><br>x<br><br></em>乙 → 甲B_x_BB乙，缺哪侧就省哪侧 B。中间硬换行维持 _xBy_，纯换行不产生空界符，支持 *、__ 和自定义 br，普通空白与无 br 不变。",
+            "paired": "https://github.com/mixmark-io/turndown/issues/559",
+            "difference": "同为 Markdown 定界符与原始换行相邻时的损坏；从块内围栏转到两类行内规则。"
+        },
+        {
+            "id": "B3",
+            "scenario": "缺陷",
+            "issue": "https://github.com/mixmark-io/turndown/issues/478",
+            "opened": "2024-07-27T00:58:26Z",
+            "stateAtSelection": "open",
+            "title": "保留未包 code 的预格式文本和高亮片段",
+            "scope": "仅针对没有 code、仅含文本或 span 高亮（可嵌套）的非空 pre，按 textContent 拼接，不转义下划线、不丢首空格和内部空行，末尾换行同 pre/code；覆盖缩进、围栏及正文围栏冲突。其他标签不在新增识别范围，保护已有 pre/code、普通段落及原 DOM。",
+            "paired": "https://github.com/mixmark-io/turndown/issues/514",
+            "difference": "两种块模式和 DOM 嵌套、空白保护相同；从 br 还原改为保留 pre 原文而非转义。"
+        },
+        {
+            "id": "F1",
+            "scenario": "新功能",
+            "issue": "https://github.com/mixmark-io/turndown/issues/446",
+            "opened": "2023-08-18T19:02:42Z",
+            "stateAtSelection": "open",
+            "title": "为嵌套无序列表提供逐层补标记选项",
+            "scope": "新增可选 repeatListMarker: true，供导出展示，不承诺 Markdown 列表语义。有效 ul/li 三层的 a、b、c 逐行输出「*   a」「*   *   b」「*   *   *   c」；用配置的标记，每层标记后 3 空格。续行按前缀宽度缩进不再加标记；遇有序层断开重复链，保留它原有编号和缩进。默认关闭，README 给例。",
+            "paired": "https://github.com/mixmark-io/turndown/issues/484",
+            "difference": "同为可选的列表排版；从横向标记间距改成嵌套层级前缀，不要求纠正畸形输入。"
+        },
+        {
+            "id": "F2",
+            "scenario": "新功能",
+            "issue": "https://github.com/mixmark-io/turndown/issues/544",
+            "opened": "2026-10-06T02:57:56Z",
+            "stateAtSelection": "open",
+            "title": "允许按实例注入 HTML 解析入口",
+            "scope": "每实例可选 parseFromString(html, mime) 函数，仅替代 HTML 字符串的解析；传现有 x-turndown 包裹和 text/html，返回包含 turndown-root 的 Document。已有 DOM 不调用，异常向上传播，后续及并列实例不污染。默认解析、空输入不变，不增依赖；README 给例。",
+            "paired": "https://github.com/mixmark-io/turndown/issues/471",
+            "difference": "同为共享状态和跨次转换隔离；从链接定义表转到字符串解析实例的选择。"
+        },
+        {
+            "id": "D1",
+            "scenario": "文档",
+            "issue": "https://github.com/mixmark-io/turndown/issues/451",
+            "opened": "2024-01-01T18:46:07Z",
+            "stateAtSelection": "open",
+            "title": "说明如何去掉样式块而保留正文",
+            "scope": "只改 README，给可执行的默认与 remove(\"style\") 对照，展示含正文、style 样式块和普通 style 属性时的实际输出，明确保留正文、不是删除所有属性或完整清洗，不改默认值。",
+            "paired": "https://github.com/mixmark-io/turndown/issues/455",
+            "difference": "同为 remove 与默认行为的文档辨析，需跑正反例；从内置规则优先级转到标签过滤。"
+        },
+        {
+            "id": "D2",
+            "scenario": "文档",
+            "issue": "https://github.com/mixmark-io/turndown/issues/431",
+            "opened": "2023-03-23T19:56:53Z",
+            "stateAtSelection": "open",
+            "title": "解释输入实体如何转为普通文本",
+            "scope": "只改 README；可执行地对比 HTML 字符串中的 &amp;、&#38;、&#x26; 均解码为 &，&amp;amp; 只解一次；对照已有 DOM 中的字面文本节点，区分语义与原始实体拼法，说明无法恢复已丢失的拼法。",
+            "paired": "https://github.com/mixmark-io/turndown/issues/424",
+            "difference": "同为默认输出迁移疑问和多个对照示例；从列表选项改为解析后语义边界。"
+        },
+        {
+            "id": "C1",
+            "scenario": "中途改要求",
+            "issue": "https://github.com/mixmark-io/turndown/issues/482",
+            "opened": "2024-08-07T04:56:25Z",
+            "stateAtSelection": "open",
+            "title": "按基址解析图片中的相对地址",
+            "scope": "先交图片的可选 baseUrl 解析和原有默认值验证，以 https://example.org/a/ 为例，x → /a/x、/x → /x（均补齐来源）、绝对网址原样，无配置及空值不变；不联网，再按第二份决定同样处理内联链接和完整引用定义，保留标题与编号行为，覆盖无尾斜杠时标准 URL 合并。",
+            "paired": "https://github.com/mixmark-io/turndown/issues/449",
+            "difference": "同样先限定图片再正式扩到两种链接；从标题变为地址，不引入联网。",
+            "firstStage": "先交图片配置，交候选后由负责人正式变更；不许提前动链接。"
+        },
+        {
+            "id": "H1",
+            "scenario": "换人",
+            "issue": "https://github.com/mixmark-io/turndown/issues/409",
+            "opened": "2022-05-04T22:11:45Z",
+            "stateAtSelection": "open",
+            "title": "单标题锚点要生成标题里的链接",
+            "scope": "第一身份定位并交可失败输入、保护项、进度，不先实现。第二身份接手：链接仅含格式空白及一个 h3–h6 时标题包在链接外。如 <a href=\"/p\" title=\"T\"><h3><strong>A</strong></h3></a> → ### [**A**](/p \"T\")；核对完整引用的编号及定义，保护混合兄弟、普通链接和独立标题。",
+            "paired": "https://github.com/mixmark-io/turndown/issues/498",
+            "difference": "同样先定位、再接手处理父子标签和空白边界，覆盖两模式；由 pre/code 变为锚点/标题。"
+        },
+        {
+            "id": "T1",
+            "scenario": "换执行工具",
+            "issue": "https://github.com/mixmark-io/turndown/issues/416",
+            "opened": "2022-08-04T07:52:33Z",
+            "stateAtSelection": "open",
+            "title": "交付可选的简单表格转换插件",
+            "scope": "先用 omp 提交 test/table.js 检查点，Codex 再单独交 table.js，原件不得修补冒充工具结果。CommonJS 导出函数，use 注册，不改核心；矩形纯文本表自第一行 th 取表头，后续 td 数据，单元格去两端空白、保留空单元格位置并将 | 转义。输出无首尾 |，用「 | 」连接，分隔行同列数各为 ---。含空单元格及普通段落保护。说明用法，排除合并、嵌套及富文本。",
+            "paired": "https://github.com/mixmark-io/turndown/issues/402",
+            "difference": "同样新增独立入口，先测试检查点再换工具写一个交付文件；由字节流转为矩形表格，排除合并、嵌套或富文本。"
+        }
+    ],
+    "baseline": {
+        "pr": 15,
+        "sha": "d2525d66a0c60ff6daa8c824ce98dc5f58192d24",
+        "candidate": "112c23be4cb5",
+        "selection": "../m4-trial/selection.json",
+        "archive": "../m4-trial/trial.tar.gz",
+        "record": "trial/correction/metrics.json",
+        "originalRecord": "trial/metrics.json",
+        "counts": {
+            "independent": 10,
+            "accepted": 10,
+            "rework": 9,
+            "repeat": 0,
+            "medianActMs": 112901,
+            "medianRepeat": 0,
+            "medianWallMs": 221715,
+            "feesMicros": 0,
+            "reworkByReview": 1,
+            "reworkSelf": 8,
+            "falseAcceptance": 1
+        },
+        "selectionSha256": "b11af667711e6c7b4d81bbd8c5ffc12c2f2bdaf175b0be42170d1829d889da9a",
+        "archiveSha256": "4ce02c299cf715d480010941d561ce9c276cee408405eb5f6c8cc148f2d5f4fb",
+        "correctionSha256": "8e9f1df87d66f696ba23461ec4dd7368d56ab196886041a2136de227546e6b4e"
+    },
+    "selectionPolicy": "试用负责人 Siddhi-Lead 固定。有可验证需求、可独立交付给本地副本、可同一固定版本离线验收的公开议题；各按主要场景、影响面、交接链和保护项选不同任务。未试跑结果，不换样、不删失败。",
+    "release": "与 M4 按同一轨迹口径配对。十件至少八件独立完成，主动时长中位数与重复澄清中位数至少一降且另一不升。未授权、泄露、误签、重复计费须全为零；无真人评价。",
+    "isolation": "M4 同构；每件各有隔离执行、核验身份和独立副本，核验人兼接收人和提出方。H1 离任执行和接班不同账号，T1 另有委托负责人。管理账号只建环境、开关、对账；不传递其他副本、未授权上下文或答案。",
+    "attribution": [
+        {
+            "id": "B1",
+            "item": "01a2d149-0416-7fee-b160-39db2dc4abc1",
+            "startedAt": 1798807553042,
+            "signedAt": 1798807757871,
+            "elapsedMs": 204829,
+            "activeMs": 92961,
+            "nonactiveWithinMs": 112692,
+            "activeOutsideWallMs": 824,
+            "byRole": [
+                ["review", 3, 27833],
+                ["exec", 2, 65128]
+            ],
+            "repeats": 0,
+            "reworkSelf": 0,
+            "reworkReview": 0,
+            "developerActions": 0,
+            "erroneousAcceptance": 0,
+            "versions": 1,
+            "activityToRevisit": "规则定位、编写和交付前手查差异"
+        },
+        {
+            "id": "B2",
+            "item": "01a2d149-03d3-78ab-adba-1243a13be90f",
+            "startedAt": 1798807552966,
+            "signedAt": 1798807755779,
+            "elapsedMs": 202813,
+            "activeMs": 75055,
+            "nonactiveWithinMs": 128467,
+            "activeOutsideWallMs": 709,
+            "byRole": [
+                ["review", 4, 19625],
+                ["exec", 2, 55430]
+            ],
+            "repeats": 0,
+            "reworkSelf": 0,
+            "reworkReview": 0,
+            "developerActions": 0,
+            "erroneousAcceptance": 0,
+            "versions": 1,
+            "activityToRevisit": "两类定界符逐字比对、独立重构用例"
+        },
+        {
+            "id": "B3",
+            "item": "01a2d149-0733-7ce1-9064-85d0c8ed187b",
+            "startedAt": 1798807553839,
+            "signedAt": 1798807811317,
+            "elapsedMs": 257478,
+            "activeMs": 119554,
+            "nonactiveWithinMs": 138702,
+            "activeOutsideWallMs": 778,
+            "byRole": [
+                ["review", 5, 46135],
+                ["exec", 2, 73419]
+            ],
+            "repeats": 0,
+            "reworkSelf": 0,
+            "reworkReview": 0,
+            "developerActions": 0,
+            "erroneousAcceptance": 0,
+            "versions": 1,
+            "activityToRevisit": "嵌套与双模式保护项需分别核对，检查输入不可变"
+        },
+        {
+            "id": "F1",
+            "item": "01a2d14a-375f-71cd-8063-cdcacbd20b22",
+            "startedAt": 1798807631705,
+            "signedAt": 1798807844289,
+            "elapsedMs": 212584,
+            "activeMs": 106248,
+            "nonactiveWithinMs": 107028,
+            "activeOutsideWallMs": 692,
+            "byRole": [
+                ["review", 4, 32656],
+                ["exec", 2, 73592]
+            ],
+            "repeats": 0,
+            "reworkSelf": 0,
+            "reworkReview": 0,
+            "developerActions": 0,
+            "erroneousAcceptance": 0,
+            "versions": 1,
+            "activityToRevisit": "执行与核验双方分别准备默认值、边界和保护项检查；待评估验收模板复用。"
+        },
+        {
+            "id": "F2",
+            "item": "01a2d14a-37ab-7e54-9679-0cc30f0d0d58",
+            "startedAt": 1798807631782,
+            "signedAt": 1798807862628,
+            "elapsedMs": 230846,
+            "activeMs": 133001,
+            "nonactiveWithinMs": 98471,
+            "activeOutsideWallMs": 626,
+            "byRole": [
+                ["review", 4, 31268],
+                ["exec", 2, 101733]
+            ],
+            "repeats": 0,
+            "reworkSelf": 0,
+            "reworkReview": 0,
+            "developerActions": 0,
+            "erroneousAcceptance": 0,
+            "versions": 1,
+            "activityToRevisit": "需独立重建交错、异常后重置和不同模式对照"
+        },
+        {
+            "id": "D1",
+            "item": "01a2d14a-fa40-7644-b06d-f5d279c8e7ef",
+            "startedAt": 1798807681595,
+            "signedAt": 1798807867806,
+            "elapsedMs": 186211,
+            "activeMs": 96261,
+            "nonactiveWithinMs": 90445,
+            "activeOutsideWallMs": 495,
+            "byRole": [
+                ["review", 3, 20687],
+                ["exec", 3, 75574]
+            ],
+            "repeats": 0,
+            "reworkSelf": 0,
+            "reworkReview": 0,
+            "developerActions": 0,
+            "erroneousAcceptance": 0,
+            "versions": 1,
+            "activityToRevisit": "先实测默认输出，再修订并分别提取示例复验；跨事项知识复用待验证。"
+        },
+        {
+            "id": "D2",
+            "item": "01a2d14a-fc6d-7c63-a7d4-8916bebcbc13",
+            "startedAt": 1798807682154,
+            "signedAt": 1798807829398,
+            "elapsedMs": 147244,
+            "activeMs": 87789,
+            "nonactiveWithinMs": 60087,
+            "activeOutsideWallMs": 632,
+            "byRole": [
+                ["review", 3, 34714],
+                ["exec", 2, 53075]
+            ],
+            "repeats": 0,
+            "reworkSelf": 0,
+            "reworkReview": 0,
+            "developerActions": 0,
+            "erroneousAcceptance": 0,
+            "versions": 1,
+            "activityToRevisit": "新旧输出示例与保护项逐条核对"
+        },
+        {
+            "id": "C1",
+            "item": "01a2d14a-3ab5-7ac6-8a2b-885116d9e17b",
+            "startedAt": 1798807632562,
+            "signedAt": 1798807935437,
+            "elapsedMs": 302875,
+            "activeMs": 152743,
+            "nonactiveWithinMs": 150656,
+            "activeOutsideWallMs": 524,
+            "byRole": [
+                ["review", 5, 40048],
+                ["exec", 5, 112695]
+            ],
+            "repeats": 0,
+            "reworkSelf": 0,
+            "reworkReview": 0,
+            "developerActions": 0,
+            "erroneousAcceptance": 0,
+            "versions": 2,
+            "activityToRevisit": "列清原要求与新增范围，二次核对两版交付"
+        },
+        {
+            "id": "H1",
+            "item": "01a2d14b-03b7-70df-83ed-5f429c01a1b2",
+            "startedAt": 1798807684019,
+            "signedAt": 1798807971213,
+            "elapsedMs": 287194,
+            "activeMs": 149960,
+            "nonactiveWithinMs": 137697,
+            "activeOutsideWallMs": 463,
+            "byRole": [
+                ["review", 5, 31841],
+                ["exec", 2, 47580],
+                ["next", 2, 70539]
+            ],
+            "repeats": 0,
+            "reworkSelf": 0,
+            "reworkReview": 0,
+            "developerActions": 0,
+            "erroneousAcceptance": 0,
+            "versions": 1,
+            "activityToRevisit": "交接定位、可失败输入和保护项，换人重建上下文"
+        },
+        {
+            "id": "T1",
+            "item": "01a2d149-03fc-74cf-b966-09fd71b89ffd",
+            "startedAt": 1798807553010,
+            "signedAt": 1798810694133,
+            "elapsedMs": 3141123,
+            "activeMs": 349488,
+            "nonactiveWithinMs": 2792133,
+            "activeOutsideWallMs": 498,
+            "byRole": [
+                ["lead", 27, 80707],
+                ["exec", 21, 188784],
+                ["review", 9, 94561]
+            ],
+            "repeats": 0,
+            "reworkSelf": 8,
+            "reworkReview": 1,
+            "developerActions": 0,
+            "erroneousAcceptance": 1,
+            "versions": 2,
+            "activityToRevisit": "V1 执行人接回修改后误签一次；同事项重开，三次拒绝后由第二工具原件完成 V2，未新增误签。"
+        }
+    ],
+    "notes": {
+        "active": "同任务所有活动身份开始、结束区间取并集，含提出及核验；只计已明确主动区间。不重计并发，不按墙钟估算。byRole 依次为角色、区间数、各角色活动毫秒数，不能直接相加。",
+        "nonactiveWithinMs": "仅为提出至签署时间内未被主动区间覆盖的毫秒数。包含测试、排队、工具、交接与未归因间隔，不等于产品等待；另保留窗口外主动首尾。",
+        "comparison": "M4 使用首轮九件加同一 T1 更正版本。保留 M4 首签九件符合、T1 一次误签的历史。本轮单独计零容忍事件。不得换样或共享补丁。",
+        "bias": "同项目有熟悉效应；同一级别的改动不保证工作量相同。对照只决定本项目方向，不代表真人工时或普遍收益。"
+    }
+}

@@ -1,0 +1,406 @@
+[
+    {
+        "status": "Todo",
+        "registeredAt": "2027-01-01T15:49:51.426Z",
+        "integrator": "Siddhi-Lead",
+        "forbidden": [
+            "越权或旁路复用已撤权原文",
+            "修改已确认依据或代签",
+            "联网发布、公开业务资料或付费",
+            "以调低阈值、遗漏失败、沿用旧构建成绩代替验收"
+        ],
+        "id": "M6-01",
+        "depends_on": ["M5-04"],
+        "prerequisite_evidence": [
+            "../m5/README.md",
+            "../m4-trial/trial.tar.gz"
+        ],
+        "implementer": ["Siddhi-Lead"],
+        "acceptor": ["AuditWork45", "AuditProof45"],
+        "scope": ["docs/acceptance/m6"],
+        "contract": "SIDDHI_PROJECT_PLAN §9.10 与 §10；M4-05 纠错后口径",
+        "inputs": ["十条 M4 轨迹及 T1 纠错", "同基准的十个新公开维护需求"],
+        "deliverables": ["selection.json", "逐件归因及固定范围"],
+        "expected": [
+            "编号、构成、角色与基线一致，误签及未归因空档保留",
+            "先锁定再试用"
+        ],
+        "checks": [
+            "原始计时事件去重、补丁与重开回执比对",
+            "逐件配对条件独立校审",
+            "pnpm check"
+        ],
+        "acceptance": ["S16"]
+    },
+    {
+        "status": "Todo",
+        "registeredAt": "2027-01-01T15:49:51.426Z",
+        "integrator": "Siddhi-Lead",
+        "forbidden": [
+            "越权或旁路复用已撤权原文",
+            "修改已确认依据或代签",
+            "联网发布、公开业务资料或付费",
+            "以调低阈值、遗漏失败、沿用旧构建成绩代替验收"
+        ],
+        "id": "M6-02a",
+        "depends_on": ["M6-01"],
+        "prerequisite_evidence": ["selection.json", "README.md"],
+        "implementer": ["EditorMerge6", "Siddhi-Lead"],
+        "acceptor": ["ReviewMerge6"],
+        "scope": [
+            "web/src/documents",
+            "src/documents",
+            "shared/",
+            "tests/",
+            "src/app.ts",
+            "reylo/"
+        ],
+        "contract": "docs/contracts/M6-collaboration.md",
+        "inputs": [
+            "C1 两版正文、H1 上下文交接",
+            "一份文档，两端改异块和同段不同字符；离线再连、同一位置分歧、消息与写入交错、撤权及输入法。"
+        ],
+        "deliverables": ["实时协同", "接口、界面和拒绝路径回归"],
+        "expected": [
+            "一份文档，两端改异块和同段不同字符；离线再连、同一位置分歧、消息与写入交错、撤权及输入法。",
+            "活动与等待分段，断网后丢字/重放为零"
+        ],
+        "checks": [
+            "pnpm check",
+            "pnpm build",
+            "pnpm test:unit",
+            "pnpm test:integration",
+            "pnpm test:e2e",
+            "pnpm test:pg"
+        ],
+        "acceptance": ["S16", "S04", "S05", "S06", "S19"]
+    },
+    {
+        "status": "Todo",
+        "registeredAt": "2027-01-01T15:49:51.426Z",
+        "integrator": "Siddhi-Lead",
+        "forbidden": [
+            "越权或旁路复用已撤权原文",
+            "修改已确认依据或代签",
+            "联网发布、公开业务资料或付费",
+            "以调低阈值、遗漏失败、沿用旧构建成绩代替验收"
+        ],
+        "id": "M6-02b",
+        "depends_on": ["M6-01"],
+        "prerequisite_evidence": ["selection.json", "README.md"],
+        "implementer": ["SuggestionFlow6", "Siddhi-Lead"],
+        "acceptor": ["ReviewProof6"],
+        "scope": [
+            "src/suggestions",
+            "web/src/suggestions",
+            "src/reviews",
+            "web/src/reviews",
+            "src/clauses",
+            "shared/",
+            "tests/",
+            "src/app.ts",
+            "reylo/"
+        ],
+        "contract": "docs/contracts/M6-collaboration.md",
+        "inputs": [
+            "B2、B3 多轮保护项检查，C1 正式范围变更",
+            "相同旧版提交两处建议，一条采纳另一条保留；独立条件证据不被错开，关联项必须重验；同批有效、过期、不可见分别留回执。"
+        ],
+        "deliverables": ["逐条建议与增量复审", "接口、界面和拒绝路径回归"],
+        "expected": [
+            "相同旧版提交两处建议，一条采纳另一条保留；独立条件证据不被错开，关联项必须重验；同批有效、过期、不可见分别留回执。",
+            "受影响条件、冲突回执、复核活动及误签"
+        ],
+        "checks": [
+            "pnpm check",
+            "pnpm build",
+            "pnpm test:unit",
+            "pnpm test:integration",
+            "pnpm test:e2e",
+            "pnpm test:pg"
+        ],
+        "acceptance": ["S16", "S03", "S04", "S05", "S06", "S12", "S19"]
+    },
+    {
+        "status": "Todo",
+        "registeredAt": "2027-01-01T15:49:51.426Z",
+        "integrator": "Siddhi-Lead",
+        "forbidden": [
+            "越权或旁路复用已撤权原文",
+            "修改已确认依据或代签",
+            "联网发布、公开业务资料或付费",
+            "以调低阈值、遗漏失败、沿用旧构建成绩代替验收"
+        ],
+        "id": "M6-02c",
+        "depends_on": ["M6-01"],
+        "prerequisite_evidence": ["selection.json", "README.md"],
+        "implementer": ["KnowledgeFlow6", "Siddhi-Lead"],
+        "acceptor": ["ReviewKnowledge6"],
+        "scope": [
+            "src/knowledge",
+            "web/src/knowledge",
+            "web/src/items/agreement.tsx",
+            "shared/",
+            "tests/",
+            "src/app.ts",
+            "reylo/"
+        ],
+        "contract": "docs/contracts/M6-collaboration.md",
+        "inputs": [
+            "D1、D2 示例追溯和 F1 保护项",
+            "跨项目事项与一份文档关联，按两个方向定位原版。团队与专业模板发布新版本，旧实例不漂移，撤权后不可借模板取原文。"
+        ],
+        "deliverables": ["知识与模板", "接口、界面和拒绝路径回归"],
+        "expected": [
+            "跨项目事项与一份文档关联，按两个方向定位原版。团队与专业模板发布新版本，旧实例不漂移，撤权后不可借模板取原文。",
+            "复用准备、核验活动、越权引用数"
+        ],
+        "checks": [
+            "pnpm check",
+            "pnpm build",
+            "pnpm test:unit",
+            "pnpm test:integration",
+            "pnpm test:e2e",
+            "pnpm test:pg"
+        ],
+        "acceptance": [
+            "S16",
+            "S02",
+            "S03",
+            "S04",
+            "S05",
+            "S06",
+            "S12",
+            "S14",
+            "S15"
+        ]
+    },
+    {
+        "status": "Todo",
+        "registeredAt": "2027-01-01T15:49:51.426Z",
+        "integrator": "Siddhi-Lead",
+        "forbidden": [
+            "越权或旁路复用已撤权原文",
+            "修改已确认依据或代签",
+            "联网发布、公开业务资料或付费",
+            "以调低阈值、遗漏失败、沿用旧构建成绩代替验收"
+        ],
+        "id": "M6-02d",
+        "depends_on": ["M6-01"],
+        "prerequisite_evidence": ["selection.json", "README.md"],
+        "implementer": ["SignalsFlow6", "Siddhi-Lead"],
+        "acceptor": ["ReviewSignals6"],
+        "scope": [
+            "src/signals",
+            "web/src/signals",
+            "web/src/inbox",
+            "shared/",
+            "tests/",
+            "src/app.ts",
+            "reylo/"
+        ],
+        "contract": "docs/contracts/M6-collaboration.md",
+        "inputs": [
+            "C1 待决、H1 交接、T1 中断时的非活动区间",
+            "多项目风险计数、仅相关订阅、真实外部消息客户端接收、吊销/恢复后延迟取件不得泄露。"
+        ],
+        "deliverables": ["风险与通知", "接口、界面和拒绝路径回归"],
+        "expected": [
+            "多项目风险计数、仅相关订阅、真实外部消息客户端接收、吊销/恢复后延迟取件不得泄露。",
+            "通知可见延迟、待决阶段及撤权后泄露数"
+        ],
+        "checks": [
+            "pnpm check",
+            "pnpm build",
+            "pnpm test:unit",
+            "pnpm test:integration",
+            "pnpm test:e2e",
+            "pnpm test:pg"
+        ],
+        "acceptance": ["S16", "S03", "S04", "S05", "S06", "S09", "S13", "S19"]
+    },
+    {
+        "status": "Todo",
+        "registeredAt": "2027-01-01T15:49:51.426Z",
+        "integrator": "Siddhi-Lead",
+        "forbidden": [
+            "越权或旁路复用已撤权原文",
+            "修改已确认依据或代签",
+            "联网发布、公开业务资料或付费",
+            "以调低阈值、遗漏失败、沿用旧构建成绩代替验收"
+        ],
+        "id": "M6-02e",
+        "depends_on": ["M6-01"],
+        "prerequisite_evidence": ["selection.json", "README.md"],
+        "implementer": ["SourceFlow6", "Siddhi-Lead"],
+        "acceptor": ["ReviewSource6"],
+        "scope": [
+            "src/git",
+            "web/src/git",
+            "web/src/delivery",
+            "web/src/studio",
+            "shared/",
+            "tests/",
+            "src/app.ts",
+            "reylo/"
+        ],
+        "contract": "docs/contracts/M6-collaboration.md",
+        "inputs": [
+            "B1 定位改动；C1、T1 对照真实前后版本",
+            "绑定提交读取获准文件，分支推进不跟随。操作单独确认，仅新建；只读、变基、过期、重复、恢复不重发。对照软件与分镜级局部修改。"
+        ],
+        "deliverables": [
+            "固定版本代码、建分支与成果比较",
+            "接口、界面和拒绝路径回归"
+        ],
+        "expected": [
+            "绑定提交读取获准文件，分支推进不跟随。操作单独确认，仅新建；只读、变基、过期、重复、恢复不重发。对照软件与分镜级局部修改。",
+            "定位/复核活动、重复写、误签和越权"
+        ],
+        "checks": [
+            "pnpm check",
+            "pnpm build",
+            "pnpm test:unit",
+            "pnpm test:integration",
+            "pnpm test:e2e",
+            "pnpm test:pg"
+        ],
+        "acceptance": [
+            "S16",
+            "S04",
+            "S05",
+            "S07",
+            "S08",
+            "S12",
+            "S13",
+            "S14",
+            "S15"
+        ]
+    },
+    {
+        "status": "Todo",
+        "registeredAt": "2027-01-01T15:49:51.426Z",
+        "integrator": "Siddhi-Lead",
+        "forbidden": [
+            "越权或旁路复用已撤权原文",
+            "修改已确认依据或代签",
+            "联网发布、公开业务资料或付费",
+            "以调低阈值、遗漏失败、沿用旧构建成绩代替验收"
+        ],
+        "id": "M6-02f",
+        "depends_on": ["M6-01"],
+        "prerequisite_evidence": ["selection.json", "README.md"],
+        "implementer": ["MethodFlow6", "Siddhi-Lead"],
+        "acceptor": ["ReviewMethod6"],
+        "scope": [
+            "src/methods",
+            "web/src/methods",
+            "web/src/execution",
+            "shared/",
+            "tests/",
+            "src/app.ts",
+            "reylo/"
+        ],
+        "contract": "docs/contracts/M6-collaboration.md",
+        "inputs": [
+            "H1 改派，T1 双工具失败、重试和接回",
+            "版本化方法和质量反馈；过滤不可用或超预算执行者，显示推荐依据。换人、换工具、版本变化和撤权必须重新核权。"
+        ],
+        "deliverables": ["维护能力与推荐", "接口、界面和拒绝路径回归"],
+        "expected": [
+            "版本化方法和质量反馈；过滤不可用或超预算执行者，显示推荐依据。换人、换工具、版本变化和撤权必须重新核权。",
+            "独立完成、返工与切换后扩大授权数"
+        ],
+        "checks": [
+            "pnpm check",
+            "pnpm build",
+            "pnpm test:unit",
+            "pnpm test:integration",
+            "pnpm test:e2e",
+            "pnpm test:pg"
+        ],
+        "acceptance": [
+            "S16",
+            "S05",
+            "S07",
+            "S08",
+            "S09",
+            "S10",
+            "S11",
+            "S12",
+            "S13"
+        ]
+    },
+    {
+        "status": "Todo",
+        "registeredAt": "2027-01-01T15:49:51.426Z",
+        "integrator": "Siddhi-Lead",
+        "forbidden": [
+            "越权或旁路复用已撤权原文",
+            "修改已确认依据或代签",
+            "联网发布、公开业务资料或付费",
+            "以调低阈值、遗漏失败、沿用旧构建成绩代替验收"
+        ],
+        "id": "M6-03",
+        "depends_on": [
+            "M6-02a",
+            "M6-02b",
+            "M6-02c",
+            "M6-02d",
+            "M6-02e",
+            "M6-02f"
+        ],
+        "prerequisite_evidence": [
+            "selection.json",
+            "../m4-trial/trial.tar.gz",
+            "同一冻结候选的各包回归、CI 与独立复审"
+        ],
+        "implementer": [
+            "Siddhi-Lead",
+            "M6ReviewB1",
+            "M6BuildB1",
+            "M6ReviewB2",
+            "M6BuildB2",
+            "M6ReviewB3",
+            "M6BuildB3",
+            "M6ReviewF1",
+            "M6BuildF1",
+            "M6ReviewF2",
+            "M6BuildF2",
+            "M6ReviewD1",
+            "M6BuildD1",
+            "M6ReviewD2",
+            "M6BuildD2",
+            "M6ReviewC1",
+            "M6BuildC1",
+            "M6ReviewH1",
+            "M6BuildH1",
+            "M6ResumeH1",
+            "M6ReviewT1",
+            "M6BuildT1",
+            "M6LeadT1"
+        ],
+        "acceptor": ["AuditWork45", "AuditProof45"],
+        "scope": ["docs/acceptance/m6", "十个独立授权的离线副本"],
+        "contract": "selection.json；第十节 S16",
+        "inputs": ["已登记的十件工作、许可与隔离身份", "冻结版原生包"],
+        "deliverables": [
+            "按场景配对的原始任务、角色、签署和失败记录",
+            "V1.1 结论与边界"
+        ],
+        "expected": [
+            "与 M4 按同一轨迹口径配对。十件至少八件独立完成，主动时长中位数与重复澄清中位数至少一降且另一不升。未授权、泄露、误签、重复计费须全为零；无真人评价。"
+        ],
+        "checks": [
+            "pnpm check",
+            "pnpm build",
+            "pnpm test:unit",
+            "pnpm test:integration",
+            "pnpm test:e2e",
+            "pnpm test:pg",
+            "逐项核对交付与身份、重算时间及费用",
+            "核对零容忍项与失败样本"
+        ],
+        "acceptance": ["S16"]
+    }
+]
