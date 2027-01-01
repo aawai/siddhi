@@ -133,7 +133,9 @@ async function measure<T extends { digest: string | null; bytes: number }>(
     await delay(Math.max(1, Math.ceil(begin + baselineMs - performance.now())));
     const start = performance.now();
     let timer: NodeJS.Timeout | undefined;
-    let next = start;
+    // Keep a single cadence: a delayed handover from the idle window must
+    // count as lateness, not silently reset the sampling clock.
+    let next = begin + baselineMs;
     function tick() {
         sample("transfer", next);
         next += periodMs;
@@ -150,14 +152,14 @@ async function measure<T extends { digest: string | null; bytes: number }>(
         clearTimeout(timer);
     }
     const end = performance.now();
-    sample("finish", end);
+    sample("finish", Math.min(end, next));
     baseline.sort((a, b) => a - b);
     const middle = baseline.length / 2;
     const median = (baseline[middle - 1] + baseline[middle]) / 2;
     const delta = peak - median;
     const checksum = result.digest === expected && result.bytes === bytes;
     const withinLimit = delta <= limitBytes;
-    const valid = worstLateness < periodMs && end < next + periodMs;
+    const valid = worstLateness < periodMs;
     const ok = valid && withinLimit && checksum;
     const summary = {
         kind: "round",

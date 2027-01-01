@@ -40,8 +40,13 @@ async function execute(job: Job) {
 }
 createServer({ allowHalfOpen: true }, async (socket) => {
     try {
+        // The client half-closes after sending the job. A socket async iterator
+        // destroys the other half at EOF on Node 26, before the work can reply.
         let body = "";
-        for await (const chunk of socket) body += chunk;
+        socket.setEncoding("utf8").on("data", (chunk) => {
+            body += chunk;
+        });
+        await once(socket, "end");
         socket.end((await execute(JSON.parse(body))) ? "pass" : "fail");
     } catch {
         // Never print a failed command or parsed request; it contains cookies.
