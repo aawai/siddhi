@@ -19,7 +19,7 @@ import { continuitySample, digest } from "./continuity-sample.ts";
 import { application, inspect, tools } from "./upgrade-checks.ts";
 import { account, type browserClient, startApi } from "../support/identity.ts";
 import { previousSample, pg18Service } from "./predecessors.ts";
-import { crash, update, runPackage } from "./upgrade-process.ts";
+import { injectUpdateFault, update, runPackage } from "./upgrade-process.ts";
 
 // Never mistake a prior interrupted attempt's verified receipt for the backup
 // used by this switch. Read the full dump and immutable objects independently.
@@ -156,10 +156,11 @@ for (const from of [19, 18] as const) {
         assert.deepEqual(afterRefusal.check, baseline.check);
 
         const interruptions = [];
+        let verificationFailure;
         let prior = afterRefusal.receipts;
         if (from === 18) {
             for (const phase of ["import", "verify"] as const) {
-                const interruption = await crash(root, phase);
+                const interruption = await injectUpdateFault(root, phase);
                 const resumed = await old();
                 assert.deepEqual(
                     resumed.check,
@@ -167,8 +168,16 @@ for (const from of [19, 18] as const) {
                     `${phase} 中断后业务事实变化`,
                 );
                 interruptions.push({ interruption, resumed });
-                prior = resumed.receipts;
             }
+            const refusal = await injectUpdateFault(root, "mismatch");
+            const resumed = await old();
+            assert.deepEqual(
+                resumed.check,
+                baseline.check,
+                "核验拒绝后原库业务事实变化",
+            );
+            verificationFailure = { refusal, resumed };
+            prior = resumed.receipts;
         }
 
         const updated = await update(root, pkg, false);
@@ -298,6 +307,7 @@ for (const from of [19, 18] as const) {
                 refused,
                 afterRefusal,
                 interruptions,
+                verificationFailure,
                 updated,
                 retry,
                 success,

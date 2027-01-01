@@ -1,0 +1,133 @@
+{
+    "candidate": "dcedc4dd059b18597639c11c9b6c9d5be42d3b87",
+    "merged": "2e0ee6903827ea276a1229d15526a50a95208bc8",
+    "previous19": "513cdece7030d26317cbe97ba266a86a9071c138",
+    "run": 53120869305,
+    "validation": 53120869286,
+    "contents": {
+        "archive": "continuity.tar.gz",
+        "sha256": "b36b5944842c4e86c9df0b5ab87919dd9ec54b5ed25bf1045290ea8efc9e6397",
+        "filesPerPlatform": [
+            "backup-targets.json",
+            "verified/continuity.json",
+            "no-key/continuity.json",
+            "no-journal/continuity.json",
+            "upgrade-18-19.json",
+            "upgrade-19-19.json",
+            "native.json"
+        ]
+    },
+    "native": [
+        {
+            "target": "linux-x64",
+            "packageTarSha256": "c60353cff61b5f6934a5fec069e5e2758fce4c0e5de38db0216f64b2575489dd",
+            "build": "7eaee7ae2bd117aaeb6b8b9fc229ebd05b3f4aff6c523147f8258454db28aa56",
+            "previousBuild": "91c4773e69e0aff4b6d05322d5f859bde02e6f6712e0233ab0dfcfb1d05a8447",
+            "pg18": {
+                "postgres": "18.7",
+                "initdb": "18.7",
+                "pg_dump": "18.7",
+                "pg_restore": "18.7"
+            },
+            "pg19": {
+                "postgres": "19.0",
+                "initdb": "19.0",
+                "pg_dump": "19.0",
+                "pg_restore": "19.0"
+            },
+            "started": "2027-01-01T09:43:57.210Z",
+            "ended": "2027-01-01T09:50:49.180Z"
+        },
+        {
+            "target": "linux-arm64",
+            "packageTarSha256": "a1868ceceb1cdc3f736f9070216c5852b65addeb6fa05971c1ab69891fd4c78e",
+            "build": "fe9b4db21364134bf4e1ce46755e9ccab3915320542563091c27416f68c7785f",
+            "previousBuild": "7913c91452424247fc3c1eeab07677dc07a03f0af45bf63817a6a61f7618dc30",
+            "pg18": {
+                "postgres": "18.7",
+                "initdb": "18.7",
+                "pg_dump": "18.7",
+                "pg_restore": "18.7"
+            },
+            "pg19": {
+                "postgres": "19.0",
+                "initdb": "19.0",
+                "pg_dump": "19.0",
+                "pg_restore": "19.0"
+            },
+            "started": "2027-01-01T09:44:00.292Z",
+            "ended": "2027-01-01T09:50:25.757Z"
+        },
+        {
+            "target": "darwin-arm64",
+            "packageTarSha256": "2c5e2d358a7287cd5f1245391dae00be0c49073dc555fce4e7233dc6a5d117c9",
+            "build": "325e7d9cf8a8a09d3d96f3c149d6bb50b841614377194148b8df66ca6e054331",
+            "previousBuild": "bd92e4d1f0428683648cc3ef35df7cfa3fcd25f53191cfa615788a0344bdcaca",
+            "pg18": {
+                "postgres": "18.7",
+                "initdb": "18.7",
+                "pg_dump": "18.7",
+                "pg_restore": "18.7"
+            },
+            "pg19": {
+                "postgres": "19.0",
+                "initdb": "19.0",
+                "pg_dump": "19.0",
+                "pg_restore": "19.0"
+            },
+            "started": "2027-01-01T09:44:38.423Z",
+            "ended": "2027-01-01T09:54:30.593Z"
+        }
+    ],
+    "hostedArtifacts": [
+        {
+            "created_at": "2027-01-01T09:50:53Z",
+            "digest": "sha256:d8e31ccae7cf4d75e34eefbe0c30ab2bd2c6a4ef8c812a9228d59ca4882f0726",
+            "expires_at": "2027-01-15T09:50:52Z",
+            "name": "evidence-linux-x64",
+            "size_in_bytes": 1255714
+        },
+        {
+            "created_at": "2027-01-01T09:50:52Z",
+            "digest": "sha256:ce0f73693e4fe9e94ee7ee0688a93e4109c83d7d5b5b0d5575dc91819e32a96d",
+            "expires_at": "2027-01-08T09:50:49Z",
+            "name": "siddhi-linux-x64",
+            "size_in_bytes": 164226890
+        },
+        {
+            "created_at": "2027-01-01T09:54:39Z",
+            "digest": "sha256:68786c24d15d6a3726259c45b330aaffa4d1ab9c1bc58e2f8c67d76fc3772348",
+            "expires_at": "2027-01-15T09:54:37Z",
+            "name": "evidence-darwin-arm64",
+            "size_in_bytes": 1270782
+        },
+        {
+            "created_at": "2027-01-01T09:50:28Z",
+            "digest": "sha256:591df9761fe49a6004859221056f705de1f43767d238da511e90bebc60dbc13d",
+            "expires_at": "2027-01-08T09:50:26Z",
+            "name": "siddhi-linux-arm64",
+            "size_in_bytes": 161232402
+        },
+        {
+            "created_at": "2027-01-01T09:50:29Z",
+            "digest": "sha256:4ecb72998c013773cf3d6b87217ca0ba0de035cce74f50138e3a25f64ee2fe25",
+            "expires_at": "2027-01-15T09:50:28Z",
+            "name": "evidence-linux-arm64",
+            "size_in_bytes": 1252881
+        },
+        {
+            "created_at": "2027-01-01T09:54:37Z",
+            "digest": "sha256:5d5480da241f789fd1923d659531d3e4e56f6b0caa70363e88af7edd53de07e6",
+            "expires_at": "2027-01-08T09:54:31Z",
+            "name": "siddhi-darwin-arm64",
+            "size_in_bytes": 254102089
+        },
+        {
+            "created_at": "2027-01-01T09:58:10Z",
+            "digest": "sha256:ffef73329c4e48d4dee1979f9a8979df84d05a0b9a523f148f98cfb3b696dbf7",
+            "expires_at": "2027-01-15T09:58:09Z",
+            "name": "evidence-windows",
+            "size_in_bytes": 145278
+        }
+    ]
+}
