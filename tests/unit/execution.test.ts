@@ -6,6 +6,7 @@ import {
     restrictedTools,
     executionSchemas,
     runEvent,
+    runCommand,
     pathRule,
 } from "../../shared/execution.ts";
 import { sourceRevision } from "../../shared/git.ts";
@@ -15,8 +16,33 @@ import {
     providerView,
 } from "../../shared/providers.ts";
 import { approvalBounds } from "../../shared/metering.ts";
+import { canHostPatch, softwareCapability } from "../../shared/hosted.ts";
+
+test("S08 · 零预算托管不能排队等待一项必然超额的能力", () => {
+    const paid = capability.parse({
+        ...softwareCapability,
+        estimateMicros: 1,
+        limits: { ...softwareCapability.limits, budgetMicros: 1 },
+    });
+    assert.equal(canHostPatch(paid), false);
+    assert.equal(canHostPatch(softwareCapability), true);
+});
 
 const id = "01988888-aabb-7000-8000-000000000001";
+test("S08 · 写入批准不能从带空白的答复推断", () => {
+    const answer = {
+        operationId: id,
+        type: "answer",
+        revision: 3,
+        reason: "批准",
+    };
+    assert.equal(runCommand.parse(answer).reason, "批准");
+    for (const reason of [" 批准", "批准\n", "批准 "])
+        assert.equal(
+            runCommand.safeParse({ ...answer, reason }).success,
+            false,
+        );
+});
 const lease = {
     actionId: id,
     itemId: id,

@@ -123,6 +123,14 @@ export const actionPlan = operation.extend({
     model: modelRef.nullable(),
     limits,
     paths: pathScope,
+    hosted: z
+        .strictObject({
+            generation: revision,
+            readOnly: pathRule.array().max(100),
+            maxOutputTokens: z.int().min(1).max(32768),
+            delivery: z.enum(["patch", "pull_request"]),
+        })
+        .optional(),
     stop: text,
 });
 export const lease = z.strictObject({
@@ -176,7 +184,11 @@ export const runCommand = operation.extend({
         "retry",
         "reassign",
     ]),
-    reason: text,
+    reason: z
+        .string()
+        .min(1)
+        .max(10000)
+        .refine((value) => value === value.trim(), "指令理由首尾不能有空白"),
     nodeId: id.optional(),
     executor: executor.optional(),
     result: z.enum(["stopped", "review"]).optional(),
@@ -234,7 +246,11 @@ export type PathScope = z.infer<typeof pathScope>;
 export type ModelRef = z.infer<typeof modelRef>;
 
 export const registerCapability = operation.extend({ capability });
-export const adoptResult = operation.extend({ revision });
+export const adoptResult = operation.extend({
+    revision,
+    implementations: z.array(implementation).optional(),
+});
+export type AdoptResult = z.infer<typeof adoptResult>;
 export type ExecutorGrant = z.infer<typeof executorGrant>;
 export const nodeRegistration = receipt.extend({
     token: z.string().nullable(),

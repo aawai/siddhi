@@ -41,3 +41,7 @@ pnpm test:e2e tests/e2e/m3- tests/recovery/restart.spec.ts --project=production 
 | 四类目标           | 校验证书与错误 SAN，对公网 HTTPS、公网 HTTP、私网和本机分别核对默认值、用途、网络类别、同源授权、换端口、撤销、重定向 与实际连接数。                                                       | [命名空间入口](../../../scripts/model-lab.sh) · [收发计数](../../../tests/lab/model-origins.ts) · [传输反例](../../../tests/unit/models.test.ts)                                   |
 | 单次用量           | 回环样本输入 11、输出 2，单价均为每百万词元 1,000,000 微美元。预算 8,300，结算 13，余额 8,287；重放无第二次出站。写终帧失败不重复扣费，缺少用量或终态不报结清。                            | [逐请求](../../../tests/integration/model-gateway.test.ts) · [三类响应协议](../../../tests/unit/model-protocol.test.ts)                                                            |
 | 关闭与恢复         | 排队、预占未发、流中分别关闭并重启。发送意图、交给传输层、明确未发与拒绝重放分记；缺回执的意图待核对。接回、失联、转入待核对、停用能力和撤销来源会截断在途流。旧快照不恢复可用密钥或放行。 | [在途撤销](../../../tests/integration/model-revoke.test.ts) · [清单与换源](../../../tests/integration/ai-catalog.test.ts) · [冷启与试恢复](../../../tests/recovery/models.spec.ts) |
+
+## 公网 HTTP 实测（M3-05，阻塞）
+
+2027-01-01 05:13:11 UTC，在已合入 M3-03e 的隔离实例上验证负责人指定的公网 HTTP 服务。清单未放行时出站为 0；精确来源和明文风险经确认后，唯一一次清单请求收到 HTTP 401（`MODEL_AUTH`）。未发起生成请求，不能据此核销生成、用量或关停回执。需有效的鉴权信息才能继续。未记录地址、密钥或远端响应内容；本地推理实测不替代本项。

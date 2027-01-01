@@ -282,6 +282,7 @@ test("S07/S08 · 采纳固定被核对的 Git 版本；同补丁退回不能换 
         sendEvent(client, p, {
             ...nextLease,
             ...submission,
+            implementations: [],
             sequence: 1,
             eventId: id(),
         }),
@@ -296,12 +297,23 @@ test("S07/S08 · 采纳固定被核对的 Git 版本；同补丁退回不能换 
         404,
         "NOT_FOUND",
     );
-    await b.write(path + "/runs/" + next.runId + "/adopt", {
+    const adoption = path + "/runs/" + next.runId + "/adopt";
+    await rejected(
+        await b.post(adoption, { operationId: id(), revision: final.revision }),
+        422,
+        "INVALID_TRANSITION",
+    );
+    await b.write(adoption, {
         operationId: id(),
         revision: final.revision,
+        implementations: content.implementations,
     });
     const adopted = itemDetail.parse(await flow.read());
     assert.equal(adopted.candidates.at(-1)!.git?.id, staged.id);
+    assert.deepEqual(
+        adopted.candidates.at(-1)!.implementations,
+        content.implementations,
+    );
     assert.equal(adopted.candidates.at(-2)!.git?.id, repair);
     const available = gitReferences.parse(await b.read(revisions));
     assert.deepEqual(

@@ -85,8 +85,25 @@ export const gitRevision = submission.omit({ operationId: true }).extend({
 });
 const provenance = { ...origin, source: z.enum(["manual", "github"]) };
 export const gitCI = ciEvent.omit({ operationId: true }).extend(provenance);
-// commit identifies the local revision. Only a read from GitHub establishes
-// the remote PR head at the time of synchronization.
+const publication = {
+    source: z.literal("hosted"),
+    runId: id,
+    approvalId: id,
+    ref: refName,
+    base: refName,
+    baseSha: commitSha,
+    headSha: commitSha,
+};
+export const gitPush = z
+    .strictObject({
+        ...origin,
+        ...publication,
+        revisionId: id,
+        commit: commitSha,
+        action: z.literal("push"),
+    })
+    .refine((row) => row.headSha === row.commit);
+// A manual link cannot attest to the remote head.
 const linkedRequest = mergeRequest.omit({ operationId: true }).extend(origin);
 export const gitRequest = z
     .discriminatedUnion("source", [
@@ -99,6 +116,11 @@ export const gitRequest = z
             kind: z.literal("github"),
             headSha: commitSha,
         }),
+        linkedRequest.extend({
+            ...publication,
+            action: z.literal("pull_request"),
+            title: z.string().min(1).max(250),
+        }),
     ])
     .refine((row) => row.headSha === null || row.headSha === row.commit);
 export const gitOverview = z.strictObject({
@@ -108,6 +130,7 @@ export const gitOverview = z.strictObject({
     checkouts: z.array(gitCheckout),
     revisions: z.array(gitRevision),
     ci: z.array(gitCI),
+    pushes: z.array(gitPush),
     requests: z.array(gitRequest),
 });
 export type GitCheckout = z.infer<typeof gitCheckout>;
