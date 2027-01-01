@@ -54,6 +54,12 @@ const task = [
     "AC3: If the document is null, only return denied. Do not reveal the draft.",
     "AC2: Otherwise, if draft differs from submitted, return conflict with the latest document and the draft. A confirmed miss followed by a new create and an edited draft MUST also return conflict. If unchanged return saved with the latest document.",
 ].join("\n");
+const prTask = [
+    "Repair recover in src/save.ts. Keep the API unchanged. Update only the body of recover. Read test/recovery.ts. Write the whole source file once.",
+    "AC1: Call api.find first with session.operation. Only on null, call api.create with session.operation and session.submitted. Use one expression with a lazy nullish fallback to get the id, then await api.read on that id.",
+    "AC3: When the read returns null, return denied without a draft.",
+    "AC2: In all other cases compare ONLY session.draft and session.submitted. If different, return conflict with the latest document and session.draft. If equal return saved with the latest document. Remote document.body is irrelevant to this comparison.",
+].join("\n");
 const baseline = "496b116821161be56d4ed7ff604112dd718c4eef";
 
 // The fixture remains unchanged; this verifier-owned file exists only in the offline clone.
@@ -426,7 +432,7 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                     projectId,
             ),
         ).orders;
-    for (const sampleCase of selected) {
+    async function exercise(sampleCase: (typeof cases)[number]) {
         const pr = sampleCase === "codex";
         const decline = sampleCase === "decline";
         const revoke = sampleCase === "revoke";
@@ -463,16 +469,7 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
         await button("托管代码修订").click();
         const dlg = page.getByRole("dialog");
         await dlg.getByLabel("行动名称").fill("修复保存回执与权限复核");
-        // Keep the same acceptance contract. The Responses client previously
-        // misunderstood a remote edit as an unsent local change.
-        await dlg
-            .getByLabel("任务说明")
-            .fill(
-                pr
-                    ? task +
-                          "\nAC2 clarification: A local edit means session.draft differs from session.submitted. Never compare against document.body: even if the server changed, without local edits it is saved, not a conflict."
-                    : task,
-            );
+        await dlg.getByLabel("任务说明").fill(pr ? prTask : task);
         await dlg
             .getByLabel("停止条件")
             .fill(
@@ -673,7 +670,7 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                 join(output, "decline.json"),
                 JSON.stringify({ ...proof, resumed: false }, null, 2) + "\n",
             );
-            continue;
+            return;
         }
         if (taking) {
             assert.ok(requestedStop);
@@ -723,7 +720,7 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                         2,
                     ) + "\n",
                 );
-                continue;
+                return;
             }
             const edited = await flow.send(
                 b,
@@ -764,7 +761,7 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                     2,
                 ) + "\n",
             );
-            continue;
+            return;
         }
         assert.equal(finished.state, "submitted");
         assert.ok(
@@ -843,6 +840,7 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                     digest: revision.digest,
                     pushes: captured.pushes.length,
                     requests: captured.requests.length,
+                    prHead: captured.requests[0]?.headSha,
                 },
                 null,
                 2,
@@ -850,6 +848,10 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
         );
         console.log(sampleCase, revision.commit, checks);
     }
+    // One rejected candidate must fail the lab without masking the other
+    // executor's results or preventing the joint shutdown/recovery check.
+    for (const sampleCase of selected)
+        await t.test(sampleCase, () => exercise(sampleCase));
     await control(false);
     const closedAt = outbound.length;
     const count = (await ledger()).length;
