@@ -34,7 +34,8 @@ export async function openDatabase(
     const boot = purpose === "service";
     if (process.getuid?.() === 0) throw failure("UNPRIVILEGED_USER_REQUIRED");
     try {
-        await access("/usr/bin/setpriv", constants.X_OK);
+        if (process.platform === "linux")
+            await access("/usr/bin/setpriv", constants.X_OK);
         verifyInstallation(pgRoot);
     } catch (error) {
         throw failure("PG_RUNTIME_UNAVAILABLE", error);

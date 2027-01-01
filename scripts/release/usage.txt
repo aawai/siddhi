@@ -1,0 +1,27 @@
+悉地 · 离线安装与启停
+
+请按机器选择 Linux x64 / arm64（glibc 最低 2.36，需系统提供 /usr/bin/setpriv）或 macOS arm64 包。基础工作台不需要 Docker、联网或另装 Node.js、PostgreSQL。托管执行另需受控沙箱及授权。
+
+安装前先从可信渠道核对发行包 SHA-256。下载目录中用 sha256sum -c 包名.tar.gz.sha256（macOS 用 shasum -a 256 -c 包名.tar.gz.sha256）核对完整性。用普通用户 tar -xzf 包名.tar.gz 解压至空的、只有自己能修改的目录。不要覆盖已有安装。进入解压出的 siddhi 目录并执行：
+
+  ./verify
+  export SIDDHI_DATA="$HOME/悉地数据"
+  ./start
+
+默认访问 http://127.0.0.1:3080 。等到 database_ready 再进入工作台。关闭浏览器不会停止服务；前台模式用 Ctrl+C 正常退出，等进程结束再重启。不要直接启停数据库。安装目录需允许当前用户写入 Reylo 缓存。
+
+若不指定 SIDDHI_DATA，数据默认放在 ~/.local/share/siddhi 。请用安装目录以外的绝对路径，备份与主密钥分开保管。更改数据目录会改变所访问的实例。若需修改端口，在启动或注册前执行 export PORT=3081 。请勿把凭据放入启动参数或服务配置。
+
+登录时自动启动：先停止前台进程，然后在普通用户登录会话中执行：
+
+  ./service install    校验并注册当前用户服务，立即启动
+  ./service status     查看系统服务状态；就绪情况请另看 /api/ready
+  ./service stop       停服，保留注册
+  ./service start      重新启动已注册服务
+  ./service remove     停服并注销，不删除程序、数据、备份或密钥
+
+Linux 使用 systemd --user 的 siddhi.service，macOS 使用图形登录域中的 org.siddhi.server。服务随当前用户的登录会话运行，不保证注销后继续运行。安装时仅保存 SIDDHI_DATA、HOST、PORT、SIDDHI_ORIGIN、SIDDHI_ALLOW_HTTP 和 SIDDHI_MASTER_KEY_FILE 路径等启动设置，不复制密钥。若需修改配置或移动安装，请先从原目录 remove 后重新 install。已有同名服务不会被覆盖。
+
+管理命令示例：停服后，在相同的 SIDDHI_DATA 和密钥配置下运行 ./admin backup 。不要在服务仍运行时对数据目录执行管理操作。
+
+分发版本、来源和许可索引见 manifest.json；文件校验清单见 SHA256SUMS。Node.js 声明在 licenses/Node-LICENSE，前端与字体见 web/dist/licenses.txt，服务端各依赖保留原许可。PostgreSQL 许可、SPDX 清单和依赖声明随 .runtime/pg19 分发。

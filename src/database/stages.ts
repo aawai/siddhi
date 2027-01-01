@@ -47,10 +47,15 @@ export async function discardStage(root: string, id: string, stage: string) {
     try {
         const data = await readPrivate(join(dir, "pgdata", "postmaster.pid"));
         const pid = Number(data.split("\n", 1)[0]);
-        if (!Number.isSafeInteger(pid) || pid < 1) return;
-        // Linux: a process that still exists (even a reused PID) wins over cleanup.
-        await lstat("/proc/" + pid);
-        return;
+        if (!Number.isInteger(pid) || pid < 1 || pid > 0x7fffffff) return;
+        // Signal zero only tests existence. Even a reused or inaccessible PID
+        // wins over cleanup; never send a stop signal based on a pidfile.
+        try {
+            process.kill(pid, 0);
+            return;
+        } catch (error) {
+            if (errorCode(error) !== "ESRCH") return;
+        }
     } catch (error) {
         if (errorCode(error) !== "ENOENT") throw error;
     }

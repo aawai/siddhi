@@ -1,0 +1,113 @@
+name: Offline distribution
+on:
+    pull_request:
+    push:
+        branches: [main]
+    workflow_dispatch:
+permissions:
+    contents: read
+jobs:
+    native:
+        name: Offline · ${{ matrix.target }}
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - target: linux-x64
+                      os: ubuntu-26.04
+                    - target: linux-arm64
+                      os: ubuntu-26.04-arm
+                    - target: darwin-arm64
+                      os: macos-15
+        runs-on: ${{ matrix.os }}
+        timeout-minutes: 30
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+              with:
+                  version: 12.10.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26.11.1
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm pg:install
+            - run: pnpm build
+            - run: pnpm exec playwright install --with-deps chromium
+            - name: Install offline test enclosure and login session
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y --no-install-recommends bubblewrap dbus-user-session
+                  sudo loginctl enable-linger "$USER"
+                  sudo systemctl start "user@$(id -u).service"
+                  echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+                  echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+            - name: Native database lifecycle
+              run: >-
+                  node --import ./scripts/offline.ts --import reylo/register --test --test-concurrency=1
+                  tests/unit/native-platform.test.ts tests/pg/distribution.test.ts tests/pg/cluster.test.ts
+            - name: Build, disconnect, install, restart and coexist
+              run: |
+                  node scripts/release/package.ts "$RUNNER_TEMP/release"
+                  bash tests/lab/offline.sh "$RUNNER_TEMP/release/siddhi-${{ matrix.target }}.tar.gz" "$RUNNER_TEMP/lab"
+            - name: Verify user service and stop semantics
+              run: node tests/lab/service.ts
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: siddhi-${{ matrix.target }}
+                  path: ${{ runner.temp }}/release/*
+                  if-no-files-found: error
+                  compression-level: 0
+                  retention-days: 7
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: evidence-${{ matrix.target }}
+                  path: ${{ runner.temp }}/lab/proof/
+                  if-no-files-found: error
+                  retention-days: 14
+    windows:
+        name: Windows · Compose and persistent volume
+        runs-on: windows-2025
+        timeout-minutes: 35
+        needs: native
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+              with:
+                  version: 12.10.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 26.11.1
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile --ignore-scripts
+            - run: pnpm exec playwright install chromium
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  name: siddhi-linux-x64
+                  path: deploy/windows/
+            - uses: Vampire/setup-wsl@4c48163d9f981914dd8caa0fc335fe19cca5bff4 # v7.2.0
+              with:
+                  distribution: Ubuntu-24.04
+                  wsl-version: 2
+                  wsl-shell-user: root
+                  wsl-conf: |
+                      [boot]
+                      systemd=false
+            - name: Install Compose in WSL2
+              shell: wsl-bash {0}
+              run: |
+                  apt-get update -qq
+                  DEBIAN_FRONTEND=noninteractive apt-get install -y docker.io docker-compose-v2
+            - name: Drive container from the Windows browser
+              run: node tests/lab/windows.ts
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: evidence-windows
+                  path: ${{ runner.temp }}/proof/
+                  if-no-files-found: error
+                  retention-days: 14
