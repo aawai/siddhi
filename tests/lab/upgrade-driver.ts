@@ -16,7 +16,10 @@ function instrument() {
     // their own execArgv and environment, never a process-wide NODE_OPTIONS.
     const phase = process.env.SIDDHI_LAB_PHASE;
     delete process.env.SIDDHI_LAB_PHASE;
-    assert.ok(process.send && (phase === "import" || phase === "verify"));
+    assert.ok(
+        process.send &&
+            (phase === "import" || phase === "verify" || phase === "mismatch"),
+    );
     process.umask(0o077);
     const pkg = process.cwd();
     const entry = realpathSync(process.argv[1]);
@@ -30,7 +33,7 @@ function instrument() {
     const dump = join(pkg, ".runtime/pg18/bin/pg_dump");
     const restore = join(pkg, ".runtime/pg19/bin/pg_restore");
 
-    function pause(event: object): never {
+    function report(event: object) {
         process.send!({
             ...event,
             build,
@@ -41,6 +44,9 @@ function instrument() {
             pgDump: relative(pkg, dump),
             pgRestore: relative(pkg, restore),
         });
+    }
+    function pause(event: object): never {
+        report(event);
         // Keep cleanup, receipt insertion and switch from racing the parent's kill.
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
         process.exit(2);
@@ -84,6 +90,8 @@ function instrument() {
 
     let restores = 0;
     let target: string | undefined;
+    let source: string | undefined;
+    let injected = false;
     let imported = false;
     let dumped = false;
     childProcess.spawn = new Proxy(childProcess.spawn, {
@@ -91,6 +99,8 @@ function instrument() {
             const [file, flags, options] = args;
             if (basename(file) === "pg_dump") {
                 assert.equal(realpathSync(file), dump);
+                source = options.env.PGHOST;
+                assert.ok(source?.startsWith("/"));
                 dumped = true;
             }
             if (basename(file) === "pg_restore") {
@@ -105,6 +115,7 @@ function instrument() {
             ) {
                 target = options.env.PGHOST;
                 assert.ok(target?.startsWith("/"));
+                assert.notEqual(target, source);
                 child.once("close", (code) => {
                     imported = code === 0;
                 });
@@ -123,18 +134,44 @@ function instrument() {
                 imported &&
                 restores === 2 &&
                 pool.options.host === target &&
-                typeof args[0] === "string" &&
-                /insert into backups\b/i.test(args[0]) &&
-                args[1]?.[3] === "migration" &&
-                args[1]?.[5] === "verified"
+                typeof args[0] === "string"
             ) {
-                if (phase !== "verify") pause({ failure: "missed-import" });
-                pause({
-                    phase,
-                    restore: restores,
-                    importExit: 0,
-                    beforeReceipt: true,
-                });
+                // Alter only the second imported PG 19 copy. The application's
+                // own comparison must reject the actual rows, not a mocked result.
+                if (
+                    phase === "mismatch" &&
+                    !injected &&
+                    /from signatures\s*$/i.test(args[0])
+                ) {
+                    injected = true;
+                    return (async () => {
+                        const changed = await pool.query(
+                            `update signatures set verdict='returned', reason='升级核验演练'
+                             where verdict='accepted' and current_setting('server_version_num')::int / 10000 = 19 returning id`,
+                        );
+                        assert.equal(changed.rowCount, 1);
+                        report({
+                            phase,
+                            restore: restores,
+                            importExit: 0,
+                            changedSignature: changed.rows[0].id,
+                        });
+                        return Reflect.apply(query, pool, args);
+                    })();
+                }
+                if (
+                    /insert into backups\b/i.test(args[0]) &&
+                    args[1]?.[3] === "migration" &&
+                    args[1]?.[5] === "verified"
+                ) {
+                    if (phase !== "verify") pause({ failure: "missed-import" });
+                    pause({
+                        phase,
+                        restore: restores,
+                        importExit: 0,
+                        beforeReceipt: true,
+                    });
+                }
             }
             return Reflect.apply(query, pool, args);
         },

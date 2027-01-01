@@ -4,6 +4,7 @@ import type { Body } from "../../shared/documents.ts";
 import { openDatabase } from "../../src/database/instance.ts";
 import { fingerprint, transaction } from "../../src/write.ts";
 
+import { isolated, sameGroup } from "./isolation.ts";
 export const seed = "019b76da-a800-7000-8000-";
 export function key(n: number) {
     return seed + n.toString(16).padStart(12, "0");
@@ -201,8 +202,13 @@ export async function initialize(directory: string, password: string) {
             )
         ).rows[0];
         assert.deepEqual(counts, { members: 50, items: 10000, documents: 10 });
+        if (isolated)
+            await sameGroup(
+                (await db.pool.query("select pg_backend_pid() as pid")).rows[0]
+                    .pid,
+            );
         const settings = await db.pool.query(
-            `select name,setting,unit from pg_settings where name in ('server_version','max_connections','work_mem','shared_buffers','effective_cache_size','wal_level','synchronous_commit','fsync','jit','checkpoint_timeout','autovacuum','max_wal_size','statement_timeout','lock_timeout','max_parallel_workers','random_page_cost') order by name`,
+            `select name,setting,unit from pg_settings where name in ('server_version','max_connections','work_mem','shared_buffers','effective_cache_size','wal_level','synchronous_commit','fsync','jit','checkpoint_timeout','autovacuum','max_wal_size','statement_timeout','lock_timeout','max_parallel_workers','random_page_cost','maintenance_work_mem','max_worker_processes','full_page_writes','wal_buffers','block_size','max_parallel_workers_per_gather','effective_io_concurrency','checkpoint_completion_target','server_encoding','lc_collate','max_locks_per_transaction') order by name`,
         );
         return {
             seed,

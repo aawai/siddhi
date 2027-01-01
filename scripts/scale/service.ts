@@ -6,6 +6,7 @@ import { arch, cpus, release, totalmem, type } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
+import { address, isolated, sameGroup } from "./isolation.ts";
 const affinity = process.env.S19_SERVER_CPUS;
 export async function environment(root: string) {
     const files = ["package.json", "pnpm-lock.yaml", "scripts/offline.ts"];
@@ -27,6 +28,11 @@ export async function environment(root: string) {
     for (const file of files.sort())
         hash.update(file + "\0").update(await readFile(file));
     const fs = await statfs(root);
+    const cgroup = (await readFile("/proc/self/cgroup", "utf8")).trim();
+    const controller = join(
+        "/sys/fs/cgroup",
+        cgroup.startsWith("0::") ? cgroup.slice(3) : "",
+    );
     return {
         os: type(),
         kernel: release(),
@@ -38,18 +44,19 @@ export async function environment(root: string) {
         memoryBytes: totalmem(),
         filesystemType: fs.type,
         freeBytes: fs.bavail * fs.bsize,
-        cpuMax: await readFile("/sys/fs/cgroup/cpu.max", "utf8").then(
+        cpuMax: await readFile(join(controller, "cpu.max"), "utf8").then(
             (x) => x.trim(),
             () => null,
         ),
-        memoryMax: await readFile("/sys/fs/cgroup/memory.max", "utf8").then(
+        memoryMax: await readFile(join(controller, "memory.max"), "utf8").then(
             (x) => x.trim(),
             () => null,
         ),
-        clientCPUs: await cpuset(process.pid),
+        clientCPUs: isolated ? "see reference.json" : await cpuset(process.pid),
         serverCPUs: affinity ?? "inherit",
-        transport:
-            "HTTP 127.0.0.1; client and server processes on same host, bundled local PostgreSQL; not a frozen M4 reference environment",
+        transport: isolated
+            ? "HTTP over isolated veth; independent client service; local bundled PostgreSQL"
+            : "HTTP 127.0.0.1; client and server processes on same host, bundled local PostgreSQL; not a frozen M4 reference environment",
         sourceSha256: hash.digest("hex"),
         entry: "src/main.ts --api-only",
     };
@@ -76,14 +83,21 @@ export async function serve<T>(
         "--api-only",
     ];
     if (affinity) args.unshift("/usr/bin/taskset", "-c", affinity);
+    const host = isolated ? address : "127.0.0.1";
     const child = spawn(args[0], args.slice(1), {
         detached: true,
         stdio: ["ignore", "pipe", "inherit"],
         env: {
             PATH: process.env.PATH,
             TMPDIR: process.env.TMPDIR,
-            HOST: "127.0.0.1",
-            PORT: "0",
+            HOST: host,
+            PORT: isolated ? "3080" : "0",
+            ...(isolated
+                ? {
+                      SIDDHI_ORIGIN: `http://${host}:3080`,
+                      SIDDHI_ALLOW_HTTP: "1",
+                  }
+                : {}),
             SIDDHI_DATA: directory,
             NODE_ENV: "production",
         },
@@ -113,7 +127,7 @@ export async function serve<T>(
                     if (status.event === "listening") port = status.port;
                     if (status.event === "database_ready") {
                         assert(port > 0);
-                        resolve(`http://127.0.0.1:${port}`);
+                        resolve(`http://${host}:${port}`);
                         lines.close();
                         child.stdout.resume();
                     }
@@ -124,6 +138,29 @@ export async function serve<T>(
                 }
             });
         });
+        if (isolated) {
+            await sameGroup(child.pid!);
+            // The setup connection is already stopped. Check the newly booted
+            // postmaster inside the actual measured service on every restart.
+            const group = (await readFile("/proc/self/cgroup", "utf8")).trim();
+            const pids = (
+                await readFile(
+                    join("/sys/fs/cgroup", group.slice(3), "cgroup.procs"),
+                    "utf8",
+                )
+            )
+                .trim()
+                .split("\n");
+            const names = await Promise.all(
+                pids.map((pid) =>
+                    readFile(`/proc/${pid}/comm`, "utf8").catch(() => ""),
+                ),
+            );
+            assert(
+                names.some((name) => name.trim() === "postgres"),
+                "PostgreSQL missing from server cgroup",
+            );
+        }
         return await run(origin, await cpuset(child.pid!));
     } finally {
         lines.close();

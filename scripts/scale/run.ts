@@ -1,26 +1,14 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import {
-    mkdir,
-    mkdtemp,
-    readdir,
-    realpath,
-    rm,
-    writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import {
-    limits,
-    login,
-    sampler,
-    timeoutMs,
-    type Metric,
-    type Sample,
-} from "./client.ts";
-import { actors, initialize } from "./dataset.ts";
+import { limits, login, timeoutMs, type Metric } from "./client.ts";
+import { initialize } from "./dataset.ts";
+import { dispatch, formal, isolated } from "./isolation.ts";
+import { record, sample } from "./measure.ts";
+import { parameters, requireReference } from "./reference.ts";
 import { environment, serve } from "./service.ts";
 
 const { values, positionals } = parseArgs({
@@ -44,21 +32,23 @@ assert(
 const metrics = (Object.keys(limits) as Metric[]).filter((m) =>
     selected.includes(m),
 );
-const smoke = values.smoke;
-const warmMs = smoke ? 1000 : 60000;
-const iterations = smoke ? 1 : 100;
-const rounds = smoke ? 1 : 3;
-const mode = smoke ? "SMOKE-NOT-A-BASELINE" : "M2-05-S19-initial";
-const output = resolve(positionals[0]);
-await mkdir(output, { recursive: true });
-assert.equal((await readdir(output)).length, 0, "refusing to mix results");
-async function record(name: string, data: object) {
-    await writeFile(
-        join(output, name + ".json"),
-        JSON.stringify({ mode, ...data }, null, 2) + "\n",
-        { flag: "wx" },
-    );
+process.umask(0o077);
+const smoke = values.smoke || process.env.S19_MODE === "smoke";
+if (formal) {
+    assert(!smoke && !values.only && !process.env.S19_SERVER_CPUS);
+    await requireReference();
 }
+const warmMs = smoke ? 1000 : parameters.warmMs;
+const iterations = smoke ? 1 : parameters.iterations;
+const rounds = smoke ? 1 : parameters.rounds;
+const mode = smoke
+    ? "SMOKE-NOT-A-BASELINE"
+    : formal
+      ? "M4-04-S19-formal"
+      : "M2-05-S19-initial";
+const output = resolve(positionals[0]);
+await mkdir(output, { recursive: true, mode: 0o700 });
+assert.equal((await readdir(output)).length, 0, "refusing to mix results");
 const tmp = await realpath(tmpdir());
 const root = await mkdtemp(
     join(
@@ -72,15 +62,6 @@ const { signal } = shutdown;
 for (const s of ["SIGTERM", "SIGINT"] as const)
     process.on(s, () => shutdown.abort(new Error(s)));
 
-function summary(samples: Sample[]) {
-    const failures = samples.filter((x) => !x.ok).length;
-    return {
-        count: samples.length,
-        failures,
-        failureRate: failures / samples.length,
-    };
-}
-
 async function run() {
     const started = new Date().toISOString();
     const host = await environment(root);
@@ -91,7 +72,7 @@ async function run() {
     const sessions = await serve(directory, signal, (origin) =>
         login(origin, password, dataset.epoch, signal),
     );
-    await record("environment", {
+    await record(output, mode, "environment", {
         started,
         host,
         dataset,
@@ -103,86 +84,31 @@ async function run() {
         sessions: sessions.length,
         iterations,
         p95Rank: smoke ? null : 950,
-        timing: "monotonic ms; HTTP fetch through complete body; save read-back excluded; notify successful comment receipt to matching inbox mention after online SSE invalidation (receiver = (actor + 1) % 10)",
+        timing: "monotonic ms; HTTP fetch through complete body; save read-back excluded; notify firstRequestMs includes initial inbox GET through complete response; ms from successful comment receipt to matching inbox mention after online SSE invalidation (receiver = (actor + 1) % 10)",
         warmup: "one concurrent batch per 5 s maximum; no pause between measured requests; one restart and warmup per metric",
     });
     let ok = true;
     for (const metric of metrics) {
         await serve(directory, signal, async (origin, serverCPUs) => {
-            const measure = sampler(metric, origin, sessions, signal);
-            const cold = await measure(0, 0);
-            await record(metric + "-cold", { metric, serverCPUs, cold });
-            const begin = performance.now();
-            const warm: Sample[] = [];
-            let batch = 0;
-            do {
-                const next = performance.now() + 5000;
-                warm.push(
-                    ...(await Promise.all(
-                        actors.map((i) => measure(i, batch)),
-                    )),
-                );
-                batch++;
-                await sleep(
-                    Math.max(
-                        0,
-                        Math.ceil(
-                            Math.min(next, begin + warmMs) - performance.now(),
-                        ),
-                    ),
-                    undefined,
-                    { signal },
-                );
-            } while (performance.now() - begin < warmMs);
-            const warmup = {
-                elapsedMs: performance.now() - begin,
-                ...summary(warm),
-            };
-            await record(metric + "-warmup", {
+            const input = {
                 metric,
-                ...warmup,
-                samples: warm,
-            });
-            if (!cold.ok || warmup.failures) ok = false;
-            for (let round = 1; round <= rounds; round++) {
-                const roundStart = performance.now();
-                const samples = (
-                    await Promise.all(
-                        actors.map(async (actor) => {
-                            const rows: Sample[] = [];
-                            for (let n = 0; n < iterations; n++)
-                                rows.push(await measure(actor, n));
-                            return rows;
-                        }),
-                    )
-                ).flat();
-                const elapsedMs = performance.now() - roundStart;
-                const totals = summary(samples);
-                assert.equal(samples.length, actors.length * iterations);
-                const p95Ms = smoke
-                    ? null
-                    : samples.map((s) => s.ms).sort((a, b) => a - b)[949];
-                const meetsLimit =
-                    p95Ms === null
-                        ? null
-                        : totals.failures === 0 && p95Ms <= limits[metric];
-                const result = {
-                    mode,
-                    metric,
-                    round,
-                    elapsedMs,
-                    ...totals,
-                    p95Ms,
-                    limitMs: limits[metric],
-                    meetsLimit,
-                };
-                if (totals.failures || meetsLimit === false) ok = false;
-                await record(metric + "-" + round, { ...result, samples });
-                console.info(JSON.stringify(result));
-            }
+                origin,
+                sessions,
+                serverCPUs,
+                output,
+                mode,
+                smoke,
+                warmMs,
+                rounds,
+                iterations,
+            };
+            const passed = isolated
+                ? await dispatch({ kind: "metric", input })
+                : await sample(input, signal);
+            if (!passed) ok = false;
         });
     }
-    await record("summary", {
+    await record(output, mode, "summary", {
         started,
         finished: new Date().toISOString(),
         metrics,

@@ -119,6 +119,13 @@ test("S02: an authorized selection opens the original revision, returns to its q
             .getByRole("link", { name: "返回工作台" })
             .press("Enter");
         await expect(documentRow).toBeFocused();
+        const refreshed = page.waitForResponse("/api/v1/session");
+        await page.evaluate('window.dispatchEvent(new Event("focus"))');
+        await (await refreshed).finished();
+        await page.evaluate(
+            "new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))",
+        );
+        await expect(documentRow).toBeFocused();
         await expect(page.getByLabel("筛选事项")).toHaveValue("pending");
         const row = page.getByRole("link", { name: /核对超时规则/ });
         await row.press("Enter");

@@ -41,6 +41,19 @@ const heartbeatMs = 20_000;
 // for publication while staying below fetch's 300 s headers timeout.
 const completionMs = 280_000;
 export class NodeError extends Error {}
+
+type Content = { digest: string | null; bytes: number };
+// A failed integrity check must expose the observed value to the caller,
+// without putting paths, endpoints or credentials in the CLI error message.
+export class TransferMismatch extends NodeError {
+    readonly expected: Content;
+    readonly observed: Content;
+    constructor(message: string, expected: Content, observed: Content) {
+        super(message);
+        this.expected = expected;
+        this.observed = observed;
+    }
+}
 export type TransferOptions = {
     signal?: AbortSignal;
     // Confirmed bytes, including the starting offset on a resumed transfer.
@@ -427,7 +440,11 @@ export async function connectNode(path: string) {
                           ).json(),
                       );
                 if (result.digest !== expectedDigest || result.bytes !== bytes)
-                    throw new NodeError("上传摘要或大小不符");
+                    throw new TransferMismatch(
+                        "上传摘要或大小不符",
+                        { digest: expectedDigest, bytes },
+                        { digest: result.digest, bytes: result.bytes },
+                    );
                 return result;
             } finally {
                 await file.close();
@@ -554,14 +571,24 @@ export async function connectNode(path: string) {
                     const verified = await snapshot.stat({
                         bigint: true,
                     });
+                    const expected = { digest: info.digest, bytes: info.bytes };
                     if (verified.size !== version.size)
-                        throw new NodeError("下载文件大小不符");
-                    if (
-                        (await digest(snapshot, info.bytes, buffer, signal)) !==
-                        info.digest
-                    )
-                        throw new NodeError(
+                        throw new TransferMismatch(
+                            "下载文件大小不符",
+                            expected,
+                            { digest: null, bytes: Number(verified.size) },
+                        );
+                    const actual = await digest(
+                        snapshot,
+                        info.bytes,
+                        buffer,
+                        signal,
+                    );
+                    if (actual !== info.digest)
+                        throw new TransferMismatch(
                             "下载摘要不符，请移走断点文件后重试",
+                            expected,
+                            { digest: actual, bytes: info.bytes },
                         );
                     checkVersion(staged, verified);
                     return { temp, info, version, verified };

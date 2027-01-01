@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { hash, randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { readFile, writeFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { connectNode, partialPath } from "../../scripts/private-node/client.ts";
+import {
+    connectNode,
+    partialPath,
+    TransferMismatch,
+} from "../../scripts/private-node/client.ts";
 import { chunkBytes } from "../../shared/attachments.ts";
 import { privateFixture } from "../support/private-node.ts";
 
@@ -125,6 +129,26 @@ test("S09 私有节点指定领取、负责人答复、双向断点恢复和提�
     );
     assert.ok(received > 0 && received < content.length);
     await assert.rejects(readFile(target), { code: "ENOENT" });
+    // Same length, wrong data: compare the observed bytes and keep the
+    // original filename unpublished, then allow a clean resumed transfer.
+    const part = partialPath(target, file.digest!);
+    const corrupted = Buffer.from(content);
+    corrupted[0] ^= 1;
+    await writeFile(part, corrupted.subarray(0, received));
+    await assert.rejects(node.download(lease, file.id, target), (error) => {
+        assert.ok(error instanceof TransferMismatch);
+        assert.deepEqual(error.expected, {
+            digest: file.digest,
+            bytes: content.length,
+        });
+        assert.deepEqual(error.observed, {
+            digest: hash("sha256", corrupted),
+            bytes: content.length,
+        });
+        return true;
+    });
+    await assert.rejects(readFile(target), { code: "ENOENT" });
+    await writeFile(part, content.subarray(0, received));
     let offset: number | undefined;
     await node.download(lease, file.id, target, {
         progress: (n) => {

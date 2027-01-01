@@ -41,6 +41,7 @@ import { interruptEditor } from "./continuity-browser.ts";
 import {
     continuitySample,
     digest,
+    documentSnapshot,
     nodeAt,
     verifyDelivery,
     type Actor,
@@ -53,6 +54,8 @@ async function checkFrozen(managed: string, s: Sample, verified: boolean) {
         assert.equal(db.safeMode, true);
         assert.equal(await db.ready(), false);
         assert.equal(db.generation, 2);
+        const documents = await documentSnapshot(db);
+        assert.deepEqual(documents, s.documents);
         const signatures = await db.pool.query(
             `select c.id,c.version,c.body,s.verdict,s.signer_id as signer from candidates c join review_rounds r on r.candidate_id=c.id join signatures s on s.round_id=r.id where c.item_id=$1 order by c.version`,
             [s.signed.id],
@@ -99,6 +102,7 @@ async function checkFrozen(managed: string, s: Sample, verified: boolean) {
         return {
             orders,
             ...frozen,
+            documents,
             signatures: signatures.rowCount,
             digest: digest(bytes),
         };
@@ -755,6 +759,7 @@ test("S13/S18 · 同一 T0 快照、T1 原单与隔离恢复代次", async (t) =
                         interrupted,
                         T0: {
                             backup: s.point,
+                            documents: s.documents,
                             lease: s.lease,
                             expiresAt: s.heartbeat.expiresAt,
                             queued: s.orders[0].operationId,

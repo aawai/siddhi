@@ -9,6 +9,9 @@ test("S19 · 本机外观离线切换，保留中文组合输入、选区、焦�
     page,
     context,
 }, info) => {
+    const font = page.waitForResponse(
+        (r) => /siddhi-pixel-sc.*\.woff2/.test(r.url()) && r.ok(),
+    );
     await ownerLogin(page);
     const html = page.locator("html");
     await expect(html).toHaveAttribute("data-theme", "standard");
@@ -16,9 +19,22 @@ test("S19 · 本机外观离线切换，保留中文组合输入、选区、焦�
         .getByRole("navigation", { name: "工作空间" })
         .getByRole("link", { name: "空间设置" })
         .click();
-    await page
-        .getByLabel("视觉风格")
-        .selectOption({ label: "spec-clarify 工作台" });
+    const styles = page.getByLabel("视觉风格");
+    await styles.selectOption({ label: "Searcher 像素" });
+    const asset = await font;
+    expect(new URL(asset.url()).origin).toBe(new URL(page.url()).origin);
+    expect((await asset.body()).length).toBeLessThan(64 * 1024);
+    await expect(html).toHaveAttribute("data-theme", "pixel");
+    await expect(page.locator(".appearance h2")).toHaveCSS(
+        "font-family",
+        /Siddhi Pixel SC/,
+    );
+    await expect(page.locator(".rail-link.selected .lucide")).not.toHaveCSS(
+        "mask-image",
+        "none",
+    );
+    await capture(page, info, "appearance-pixel-light");
+    await styles.selectOption({ label: "spec-clarify 工作台" });
     await page.getByLabel("明暗模式").selectOption({ label: "深色" });
     await page.reload();
     await expect(page.getByLabel("视觉风格")).toHaveValue("clarify");
@@ -41,11 +57,23 @@ test("S19 · 本机外观离线切换，保留中文组合输入、选区、焦�
     page.on("request", (r) => {
         if (r.method() === "POST") posts.push(new URL(r.url()).pathname);
     });
+    const pixelLoaded = () =>
+        page.evaluate<boolean>(
+            `document.fonts.check('16px "Siddhi Pixel SC"',"工作台")`,
+        );
+    await expect.poll(pixelLoaded).toBe(true);
     await context.setOffline(true);
     await body.dispatchEvent("compositionstart");
     await page.keyboard.press("Alt+Shift+t");
     await expect(html).toHaveAttribute("data-theme", "clarify");
     await body.dispatchEvent("compositionend");
+    await expect(html).toHaveAttribute("data-theme", "pixel");
+    expect(await pixelLoaded()).toBe(true);
+    await expect(body).not.toHaveCSS("font-family", /Siddhi Pixel SC/);
+    expect(await selection()).toBe("同一份文稿");
+    await expect(body).toBeFocused();
+    await capture(page, info, "compose-pixel-dark");
+    await page.keyboard.press("Alt+Shift+t");
     await expect(html).toHaveAttribute("data-theme", "standard");
     expect(await selection()).toBe("同一份文稿");
     await expect(body).toBeFocused();

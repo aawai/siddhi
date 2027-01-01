@@ -27,7 +27,7 @@ import {
     finishOrder,
     reserveOrder,
 } from "../../src/metering/orders.ts";
-import { transaction } from "../../src/write.ts";
+import { fingerprint, transaction } from "../../src/write.ts";
 import { secondDraft, signedDelivery } from "../support/delivery.ts";
 import { account, rejected } from "../support/identity.ts";
 import { toolFixture } from "../support/metering.ts";
@@ -39,7 +39,26 @@ export interface Actor {
     post(path: string, data: unknown): Promise<Response>;
 }
 type Bill = { operationId: string; actualMicros: number };
+export async function documentSnapshot(db: Database) {
+    const { rows } = await db.pool.query<{
+        id: string;
+        head: number;
+        revision: number;
+        title: string;
+        body: unknown;
+        digest: string;
+    }>(`select d.id,d.revision as head,r.revision,r.title,r.body,r.digest
+        from documents d join document_revisions r on r.document_id=d.id
+        order by d.id,r.revision`);
+    assert.equal(new Set(rows.map((r) => r.id)).size, 2);
+    return rows.map(({ id, head, revision, title, body, digest }) => {
+        assert.equal(fingerprint({ title, body }), digest);
+        return { id, head, revision, digest };
+    });
+}
+
 export interface Sample {
+    documents: Awaited<ReturnType<typeof documentSnapshot>>;
     point: Manifest;
     signed: ItemDetail;
     attachment: string;
@@ -269,6 +288,7 @@ export async function continuitySample(
         assert.equal(reserved.state, "reserved");
         assert.equal((await run.account()).reservedMicros, 4);
         assert.equal((await a.who()).user?.id, actorId);
+        const documents = await documentSnapshot(db);
         const point = await createBackup(db, "manual");
         assert.ok(
             Date.parse(heartbeat.expiresAt) > Date.parse(point.createdAt),
@@ -325,6 +345,7 @@ export async function continuitySample(
         await assert.rejects(privateNode.renew(lease), /HTTP 401/);
         const ref = { key: capability.key, version: capability.version };
         return {
+            documents,
             point,
             signed,
             attachment,

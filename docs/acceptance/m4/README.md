@@ -20,3 +20,21 @@
 | Windows x64  | Windows 浏览器访问 WSL2 + Compose，复用经校验的 Linux x64 包。重复启动与卷锁检查通过，容器下线再启动保留原事项。不是 Windows 原生安装 | [查看](windows.png)      |
 
 这是分项验收，不等同于 M4 整批或 V1.0 放行。
+
+## M4-03 · S13、S18
+
+**Partial · 三个原生目标首轮。** [候选 dcedc4dd05](https://github.com/aawai/siddhi/commit/dcedc4dd059b18597639c11c9b6c9d5be42d3b87)，前置 [M4-02](https://github.com/aawai/siddhi/commit/513cdece7030d26317cbe97ba266a86a9071c138)。[构建、时间与归档 SHA-256](continuity.json)区分安装包、包内清单和 GitHub artifact；[原始记录](continuity.tar.gz)含每平台 7 份脱敏 JSON。[四平台任务](https://github.com/aawai/siddhi/actions/runs/53120869305)与[回归](https://github.com/aawai/siddhi/actions/runs/53120869286)通过。Windows 仅复跑 Compose，不列作原生升级。安装和演练命令以[工作流](../../../.github/workflows/distribution.yml)为准，以下实屏取自 Linux x86_64。
+
+| 目标         | 备份取回                    | 隔离恢复                       | 更新与故障           |
+| ------------ | --------------------------- | ------------------------------ | -------------------- |
+| Linux x86_64 | 本机、挂载、S3 各手动及定时 | 有流水、缺流水、缺密钥分别通过 | PG 19→19、18→19 通过 |
+| Linux arm64  | 本机、挂载、S3 各手动及定时 | 有流水、缺流水、缺密钥分别通过 | PG 19→19、18→19 通过 |
+| macOS arm64  | 本机、挂载、S3 各手动及定时 | 有流水、缺流水、缺密钥分别通过 | PG 19→19、18→19 通过 |
+
+- **03a** [目标演练](../../../tests/lab/backup-targets.sh)使用 16,777,253 字节附件。[仅本机](backup-local.png)提示整盘风险；[挂载不可用](backup-mount.png)、[S3 上传中断](backup-s3.png)均显示失败且未替换最近成功副本。S3 兼容端为隔离 SeaweedFS，按分片上传，不代表已在云账户投产。
+- **03b** [恢复演练](../../../tests/lab/continuity.test.ts)通过安装包启动和管理入口运行。T0 留有登录、邀请、租约与待派发意图；T1 停用成员、撤销节点、完成原单并新增一单。T2 旧会话、邀请及租约均不可用，先恢复人工读写，再分别核对账本、凭据与新运行授权。重登后[旧创建请求](no-key-t2-writer.png)被拒，不重播旧草稿；[正文](no-journal-t2-document.png)、[退回与认可](verified-t2-history.png)、附件摘要及限时诊断脱敏均核对。额外冷副本经包内校验后，在目录切换时强杀并用原包重启；网络计数只针对受观测的这一段，不外推全程。
+- 每分支原环境两次 POST、随后两次按操作号 GET，无重发。模拟订单分别 3、5 微单位，不发生供应商费用。有独立流水时补一笔、修一笔；缺主密钥必须重新授权。缺流水两笔均待核对、冻结 10 微单位，费用通道继续关闭，并非清零解冻。
+- **03c、03d** [更新演练](../../../tests/lab/upgrade.test.ts)：同主版由上一版真实发行包写入；PG 18.7 采用独立可读写样本服务，不冒充历史版本。两路先拒绝不可写备份目录；跨版另在导入事务中、导入完成而核验回执未落盘时中断。每次均重新启动原服务并写入；切换后分别保留旧服务 2、4 条写入。重试返回同一备份回执；新服务写入后强杀再启动，不回退。正常启动与更新走包入口，定点中断才用经校验的包内 Node 预加载观测器。
+- 集成与独立复核身份分离。复审发现原先部分演练绕过安装包、自动更新后显式更新可能再次切库，改用真实包并复用已核验回执。观测器首次也加载到 SQL 工作线程而超时，限主线程后重验。恢复回放与升级中断分别由独立审查身份复核；上述为首轮记录。
+
+[执行与独立核验记录](https://github.com/aawai/siddhi/pull/14#issuecomment-8280289831)：Siddhi-Lead 集成，TemporalFixture43、ActualRestore43、ActualUpgrade43-2 分别实现时序、恢复与更新；VerifyInterrupted43、VerifyReplay43 分别复核恢复和升级。ReleaseEvidence43 复审发现两项证据不足：强杀不能证明真实核验失败时的退路，正文需在恢复人工读写前按修订核验。因此保留上述原始结果，补验另记；各身份均为隔离自动化角色，不是用户访谈。

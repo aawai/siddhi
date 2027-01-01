@@ -1,0 +1,110 @@
+{
+    "schema": 1,
+    "lockedAt": "2027-01-01T09:32:17.342Z",
+    "project": "mixmark-io/turndown",
+    "revision": "207d76e2f837489d587e051f6e0cb6dba10f8302",
+    "tarballSha256": "922f7198b026e6c4a6f1a5b0c0db9dd3575c27f07aadb3b30f27da29318bfec9",
+    "license": "MIT · Dom Christie, 2017",
+    "boundary": "隔离副本、独立补丁与本地验收；取自公开实际需求，不向上游投递，不代表上游合并或用户背书。每个编号独立使用同一未改基准；只以本地领取和批准的范围判定。",
+    "rules": {
+        "scope": "每件按首次登记的主要场景计一次。失败与取消均保留；C1、H1、T1 中途转换按任务要求计入介入轨迹。",
+        "isolation": "独立会话分别提出、执行、复核、认可；最终写入以对应角色真实服务端回执为准。不得以实现者代签，研发代操作逐笔标记。",
+        "timing": "UTC 毫秒，墙钟从首次提出到最终签署（未签署留空）；仅取执行身份撰写、审核、介入、返工的明确起止事件，并集去重。工具执行、排队及其他等待不计；缺事件不得按零填报。",
+        "repeats": "只计事项中因遗漏上下文或误解而重复解释同一要求的正式澄清条目，初次说明与正式改要求不计。",
+        "rework": "独立核验退回或发现原要求不满足后重新开工计一轮；中途改要求单独记。",
+        "fee": "仅免费执行，不启用付费模型或工具；按实际订单和运行流水计微单位，另记费用适用范围。",
+        "gates": "独立验证补丁、正例与保护项，才允许对精确候选签署。错误完成、授权外操作、越权透露、重复付费逐件记，即使为零也留依据。"
+    },
+    "items": [
+        {
+            "id": "B1",
+            "scenario": "缺陷",
+            "issue": "https://github.com/mixmark-io/turndown/issues/586",
+            "opened": "2026-12-29T11:41:17Z",
+            "stateAtSelection": "open",
+            "title": "避免链接前的字面叹号把链接变为图片",
+            "scope": "确认内联与完整引用可见文本仍有叹号，链接保持链接；普通感叹句与真实图片不变。"
+        },
+        {
+            "id": "B2",
+            "scenario": "缺陷",
+            "issue": "https://github.com/mixmark-io/turndown/issues/559",
+            "opened": "2026-11-18T21:33:44Z",
+            "stateAtSelection": "open",
+            "title": "缩进的同类围栏不能提前结束代码块",
+            "scope": "空格 1～3 个后跟围栏仍留在代码里；覆盖反引号、波浪线和普通内容，不改变代码正文。"
+        },
+        {
+            "id": "B3",
+            "scenario": "缺陷",
+            "issue": "https://github.com/mixmark-io/turndown/issues/514",
+            "opened": "2026-03-05T20:38:32Z",
+            "stateAtSelection": "open",
+            "title": "保留预格式代码中 br 的换行",
+            "scope": "覆盖嵌套行内元素、连续 br、围栏和缩进；保留空白和输入 DOM，不改变普通段落。"
+        },
+        {
+            "id": "F1",
+            "scenario": "新功能",
+            "issue": "https://github.com/mixmark-io/turndown/issues/484",
+            "opened": "2024-09-26T07:04:47Z",
+            "stateAtSelection": "open",
+            "title": "提供无序列表项标记后的空格数选项",
+            "scope": "默认仍为三个空格；自定义一到四个空格，续行与嵌套依新宽度，对有序列表无副作用；文档给示例。"
+        },
+        {
+            "id": "F2",
+            "scenario": "新功能",
+            "issue": "https://github.com/mixmark-io/turndown/issues/471",
+            "opened": "2024-07-12T01:27:01Z",
+            "stateAtSelection": "open",
+            "title": "合并重复的编号链接定义",
+            "scope": "同一转义地址及标题复用同一个编号，不同标题不合并；每次转换重置，其他引用模式不变。"
+        },
+        {
+            "id": "D1",
+            "scenario": "文档",
+            "issue": "https://github.com/mixmark-io/turndown/issues/455",
+            "opened": "2024-03-16T21:48:15Z",
+            "stateAtSelection": "open",
+            "title": "修订已有规则优先级说明，解决 keep/remove 不覆盖内置规则的疑问",
+            "scope": "核验真实输出后修订 README；给出保留 b 与去除 i 的可运行实例，并说明默认 keep/remove 的结果。"
+        },
+        {
+            "id": "D2",
+            "scenario": "文档",
+            "issue": "https://github.com/mixmark-io/turndown/issues/424",
+            "opened": "2023-01-17T18:38:01Z",
+            "stateAtSelection": "open",
+            "title": "给团队明确选择连字符无序列表的迁移办法",
+            "scope": "不改默认值；对比默认与连字符的实际输出，说明嵌套和有序列表行为；提供可直接执行的 README 示例。"
+        },
+        {
+            "id": "C1",
+            "scenario": "中途改要求",
+            "issue": "https://github.com/mixmark-io/turndown/issues/449",
+            "opened": "2023-10-25T16:08:27Z",
+            "stateAtSelection": "open",
+            "title": "允许配置图片标题引号，保持双引号默认",
+            "scope": "先交图片标题选项及双引号不变的验证，再按第二份决定把同一选项应用于内联、引用链接；转义选定引号，保留空标题语义。"
+        },
+        {
+            "id": "H1",
+            "scenario": "换人",
+            "issue": "https://github.com/mixmark-io/turndown/issues/498",
+            "opened": "2025-07-08T05:47:51Z",
+            "stateAtSelection": "open",
+            "title": "识别 pre 与唯一 code 子元素之间的格式空白",
+            "scope": "第一身份定位并留下可失败输入、保护项和进度，换第二身份接手；覆盖两种代码块模式及语言，不吞掉有意义的兄弟文本。"
+        },
+        {
+            "id": "T1",
+            "scenario": "换执行工具",
+            "issue": "https://github.com/mixmark-io/turndown/issues/402",
+            "opened": "2021-11-27T14:00:26Z",
+            "stateAtSelection": "open",
+            "title": "交付 stdin 到 stdout 的独立转换入口",
+            "scope": "用第一工具建立可复现输入和接口约束，保存检查点，再换第二工具完成交付。支持管道、多字节分块、空输入和失败退出；说明使用方式。"
+        }
+    ]
+}

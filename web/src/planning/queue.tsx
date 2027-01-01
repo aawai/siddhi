@@ -30,11 +30,11 @@ type Position = {
     query: QueueQuery;
     board: boolean;
     selected: Map<string, number>;
-    focus?: string;
 };
+type SavedPosition = { state: Position; focus?: string };
 // The authenticated client changes on account or installation changes. Never
 // put private filter terms, selection or row content in shared browser storage.
-const positions = new WeakMap<ApiClient, Map<string, Position>>();
+const positions = new WeakMap<ApiClient, Map<string, SavedPosition>>();
 const uncertain = new WeakMap<
     ApiClient,
     Map<string, Map<string, PendingPlan>>
@@ -85,9 +85,13 @@ function ScopedQueue({
         else commands.delete(command.body.operationId);
         if (!commands.size) queues.delete(workspace.id);
     }
+    const saved = positions.get(api)?.get(key);
+    // Only this mount's incoming target can be restored. A late filter response
+    // while navigating away must not consume the next mount's return target.
+    const restore = useRef(saved?.focus);
     const [state, setState] = useState<Position>(
         () =>
-            positions.get(api)?.get(key) ?? {
+            saved?.state ?? {
                 query: {},
                 board: false,
                 selected: new Map(),
@@ -120,27 +124,29 @@ function ScopedQueue({
             name !== "page" &&
             !(name === "sort" && v === "updated"),
     ).length;
-    function remember(next: Position) {
+    function remember(next: Position, focus?: string) {
+        restore.current = undefined;
         let entries = positions.get(api);
         if (!entries) {
             entries = new Map();
             positions.set(api, entries);
         }
-        entries.set(key, next);
+        entries.set(key, { state: next, focus });
         setState(next);
     }
     function position(id: string) {
         const focus = "record-" + id;
-        return { id: focus, onClick: () => remember({ ...state, focus }) };
+        return { id: focus, onClick: () => remember(state, focus) };
     }
     useLayoutEffect(() => {
-        const stored = positions.get(api)?.get(key);
-        if (!stored?.focus || !page.value) return;
-        const row = document.getElementById(stored.focus);
-        if (!row && !documentsReady) return;
+        const focus = restore.current;
+        if (!focus) return;
+        const row = document.getElementById(focus);
+        if (!row && (!page.value || !documentsReady)) return;
+        restore.current = undefined;
+        if (saved?.focus === focus) delete saved.focus;
         (row ?? filter.current)?.focus();
-        delete stored.focus;
-    }, [api, key, page.value, documentsReady]);
+    }, [saved, page.value, documentsReady]);
     function apply(next: QueueQuery) {
         remember({ board, query: next, selected: new Map() });
         setMenu(undefined);

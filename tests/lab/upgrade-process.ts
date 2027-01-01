@@ -120,7 +120,10 @@ async function stopped(root: string) {
     }
 }
 
-export async function crash(root: string, phase: "import" | "verify") {
+export async function injectUpdateFault(
+    root: string,
+    phase: "import" | "verify" | "mismatch",
+) {
     const dir = process.env.SIDDHI_LAB_PACKAGE!;
     assert.ok(dir && isAbsolute(dir));
     const pkg = await realpath(dir);
@@ -147,17 +150,24 @@ export async function crash(root: string, phase: "import" | "verify") {
         {
             cwd: pkg,
             env: { ...env, SIDDHI_DATA: root, SIDDHI_LAB_PHASE: phase },
-            stdio: ["ignore", "ignore", "ignore", "ipc"],
+            stdio: ["ignore", "ignore", "pipe", "ipc"],
+            timeout: 200000,
         },
     );
-    const exited = once(child, "exit");
+    const exited = once(child, "close");
+    let failed = "";
+    createInterface({ input: child.stderr! }).on("line", (line) => {
+        if (line.startsWith('{"event":"update_failed"')) failed = line;
+    });
     try {
         const event = await Promise.race([
             once(child, "message", {
                 signal: AbortSignal.timeout(180000),
             }).then(([event]) => event),
             exited.then(([code, signal]) => {
-                assert.fail(`${phase} 中断点未到达：${code ?? signal}`);
+                assert.fail(
+                    `${phase} 注入点未到达：${code ?? signal} ${failed}`,
+                );
             }),
         ]);
         assert.equal(
@@ -167,6 +177,19 @@ export async function crash(root: string, phase: "import" | "verify") {
         );
         assert.equal(event.build, build);
         assert.equal(event.restore, 2);
+        const launcher = "./verify + bin/node --import (lab)";
+        if (phase === "mismatch") {
+            assert.equal(event.importExit, 0);
+            assert.ok(event.changedSignature);
+            const [exit, signal] = await exited;
+            assert.equal(exit, 1);
+            assert.equal(signal, null);
+            const receipt = JSON.parse(failed);
+            assert.equal(receipt.event, "update_failed");
+            assert.equal(receipt.code, "MIGRATION_FAILED");
+            assert.equal(receipt.cause, "UPDATE_VERIFY_FAILED");
+            return { ...event, launcher, exit, signal, receipt };
+        }
         if (phase === "import") {
             assert.equal(event.transactionActive, true);
             assert.equal(event.restoreSignal, "SIGKILL");
@@ -180,7 +203,7 @@ export async function crash(root: string, phase: "import" | "verify") {
         assert.equal(signal, "SIGKILL", `${phase} 未被实际强制中断`);
         return {
             ...event,
-            launcher: "./verify + bin/node --import (lab)",
+            launcher,
             signal,
         };
     } finally {
