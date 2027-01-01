@@ -71,18 +71,33 @@ export async function overview(
 ): Promise<ExecutionOverview> {
     const item = await getItem(client, actorId, itemId);
     const handoffs = await itemHandoffs(client, actorId, itemId);
-    const { rows } = await client.query<
-        Action & { problem: string | null; dependency: boolean }
-    >(
-        `select ${actionFields},${methodProblem} as problem,${dependencyProblem} as dependency from execution_actions a where a.item_id=$1 order by a.id desc`,
+    const { rows } = await client.query<Action>(
+        `select ${actionFields} from execution_actions a where a.item_id=$1 order by a.id desc`,
         [itemId],
     );
+    // Pre-upgrade inspections can read actions before the method tables exist.
+    // Resolve each method once, including those used by multiple dependants.
+    let issues: Map<string, string> | undefined;
+    if (rows.some((action) => action.plan.method)) {
+        const methods = await client.query<{
+            id: string;
+            problem: string | null;
+        }>(
+            `select a.id,${methodProblem} as problem from execution_actions a
+             where a.item_id=$1 and a.plan ? 'method'`,
+            [itemId],
+        );
+        for (const { id, problem } of methods.rows) {
+            if (problem) (issues ??= new Map()).set(id, problem);
+        }
+    }
     const actions: ActionView[] = [];
     for (const action of rows) {
         const { id, revision, state, candidateId, plan } = action;
         const missing: string[] = [];
-        if (action.problem) missing.push(action.problem);
-        if (action.dependency)
+        const problem = issues?.get(id);
+        if (problem) missing.push(problem);
+        if (issues && plan.dependsOn.some((dep) => issues.has(dep)))
             missing.push("前置行动的方法已失效，请重新核对前置成果并创建行动");
         let readable = true;
         try {

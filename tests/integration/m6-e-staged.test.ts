@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { readFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -129,6 +130,12 @@ test("S13 · 早期恢复后先升级到计量版结算订单，再升级到建�
         options: "-c search_path=previous",
     };
     const pool = new pg.Pool(connection);
+    // This extra pool is not owned by database(t). pg-pool can finish end()
+    // before the idle clients have disconnected from the shared cluster.
+    const disconnected: Promise<unknown>[] = [];
+    pool.on("connect", (client) => {
+        disconnected.push(once(client, "end"));
+    });
     const db = { ...live, pool, connection, generation: 7 };
     try {
         const lock = await readFile("reylo/reylo.lock", "utf8");
@@ -236,5 +243,6 @@ test("S13 · 早期恢复后先升级到计量版结算订单，再升级到建�
         }
     } finally {
         await pool.end();
+        await Promise.all(disconnected);
     }
 });
