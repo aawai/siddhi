@@ -22,7 +22,7 @@ import { useOperation } from "./operations.ts";
 import { ImportPanel } from "./imports/panel.tsx";
 import { ExportPanel } from "./exports/panel.tsx";
 import { Queue } from "./planning/queue.tsx";
-import { useRead, ReadResult } from "./planning/read.tsx";
+import { planningScope, useRead, ReadResult } from "./planning/read.tsx";
 import "./dashboard.css";
 
 function move(event: KeyboardEvent<HTMLElement>) {
@@ -51,7 +51,7 @@ function Recent(place: Place) {
     const docs = useRead(
         "/workspaces/" + workspace.id + "/documents",
         documents,
-        workspace,
+        planningScope(workspace),
     );
     const labels = new Map(workspace.projects.map((p) => [p.id, p.name]));
     return (
