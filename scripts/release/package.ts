@@ -110,6 +110,11 @@ function installApp(dest: string) {
         "scripts/offline.ts",
         "scripts/release/initialize.ts",
         "scripts/release/service.ts",
+        "scripts/private-node/client.ts",
+        "scripts/studio/run.ts",
+        "scripts/studio/worker.ts",
+        "scripts/studio/render.ts",
+        "scripts/studio/ffmpeg.ts",
         "scripts/release/integrity.ts",
         "reylo/reylo.lock",
         "reylo/schema.sql",
@@ -172,6 +177,7 @@ const launchers = {
     update: `${preload} scripts/update.ts`,
     initialize: `${preload} scripts/release/initialize.ts`,
     service: "scripts/release/service.ts",
+    studio: "scripts/studio/run.ts",
     verify: "scripts/release/integrity.ts",
 };
 function installLaunchers(dest: string) {
@@ -181,7 +187,7 @@ set -eu
 umask 077
 unset CDPATH NODE_OPTIONS NODE_PATH REYLO_ENGINE_PATH
 cd -P "$(dirname "$0")"
-${command.startsWith(preload) ? '"$PWD/bin/node" --no-addons scripts/release/integrity.ts >/dev/null\n' : ""}exec "$PWD/bin/node" --no-addons ${command} "$@"
+${command.startsWith(preload) || name === "studio" ? '"$PWD/bin/node" --no-addons scripts/release/integrity.ts >/dev/null\n' : ""}exec "$PWD/bin/node" --no-addons ${command} "$@"
 `;
         writeFileSync(join(dest, name), launcher, { mode: 0o755 });
     }

@@ -7,6 +7,7 @@ import {
     type ExecutionDirectory,
     type Capability,
 } from "../../../shared/execution.ts";
+import { studioCapability } from "../../../shared/studio.ts";
 import { softwareCapability } from "../../../shared/hosted.ts";
 import { receipt } from "../../../shared/items.ts";
 import { useIntent } from "../operations.ts";
@@ -17,7 +18,7 @@ import { when } from "../resource.tsx";
 import "./execution.css";
 
 type Sheet =
-    | { kind: "capability" | "node" }
+    | { kind: "capability" | "node" | "studio" }
     | { kind: "disable"; path: string; name: string };
 const formats = { text: "文字", attachment: "文件", diff: "Git 补丁" } as const;
 const words = (data: FormData, key: string) =>
@@ -196,6 +197,7 @@ function ExecutorFields({
     workspace: Workspace;
     directory: ExecutionDirectory;
 }) {
+    const [kind, selectKind] = useState("node");
     return (
         <>
             <label>
@@ -209,7 +211,11 @@ function ExecutorFields({
             </label>
             <label>
                 接入方式
-                <select name="kind">
+                <select
+                    name="kind"
+                    value={kind}
+                    onChange={(e) => selectKind(e.target.value)}
+                >
                     <option value="node">私有节点</option>
                     <option value="external">外部 API / MCP</option>
                 </select>
@@ -227,9 +233,12 @@ function ExecutorFields({
             </label>
             <label>
                 允许使用的能力
-                <select name="capability" required>
+                <select key={kind} name="capability" required>
                     {directory.capabilities
                         .filter(forNode)
+                        .filter(({ definition }) =>
+                            definition.executors.some((k) => k === kind),
+                        )
                         .map(({ id, definition: d }) => (
                             <option key={id} value={id}>
                                 {d.name} · v{d.version}
@@ -276,8 +285,14 @@ function Directory({ workspace }: { workspace: Workspace }) {
                         if (!sheet) return;
                         if (sheet.kind === "disable")
                             await submit(sheet.path, {}, receipt);
-                        else if (sheet.kind === "capability") {
-                            const capability = capabilityInput(form);
+                        else if (
+                            sheet.kind === "capability" ||
+                            sheet.kind === "studio"
+                        ) {
+                            const capability =
+                                sheet.kind === "studio"
+                                    ? studioCapability
+                                    : capabilityInput(form);
                             const duplicateVersion = capabilities.some(
                                 ({ definition }) =>
                                     definition.key === capability.key &&
@@ -334,6 +349,20 @@ function Directory({ workspace }: { workspace: Workspace }) {
                                             新增能力
                                         </button>
                                     )}
+                                    {canManage &&
+                                        !capabilities.some(
+                                            ({ definition }) =>
+                                                definition.key ===
+                                                studioCapability.key,
+                                        ) && (
+                                            <button
+                                                onClick={() =>
+                                                    show({ kind: "studio" })
+                                                }
+                                            >
+                                                登记分镜能力
+                                            </button>
+                                        )}
                                 </div>
                                 {!capabilities.length && (
                                     <p className="meta">
@@ -400,6 +429,24 @@ function Directory({ workspace }: { workspace: Workspace }) {
                                         </button>
                                     )}
                                 </div>
+                                {capabilities.some(
+                                    (c) =>
+                                        !c.disabled &&
+                                        c.definition.key ===
+                                            studioCapability.key,
+                                ) && (
+                                    <p className="meta">
+                                        分镜工作室仅支持私有节点。登记执行身份时选择事项所在项目和分镜能力。派发后在节点执行：
+                                        <code>
+                                            {
+                                                "./studio <连接文件绝对路径> <行动编号>"
+                                            }
+                                        </code>
+                                        。源码使用{" "}
+                                        <code>node scripts/studio/run.ts</code>{" "}
+                                        和相同参数。
+                                    </p>
+                                )}
                                 {!nodes.length && (
                                     <p className="meta">
                                         尚未登记私有节点或外部执行者。
@@ -455,26 +502,52 @@ function Directory({ workspace }: { workspace: Workspace }) {
                             {sheet && (
                                 <Dialog
                                     title={
-                                        sheet.kind === "capability"
-                                            ? "登记新能力"
-                                            : sheet.kind === "node"
-                                              ? "登记执行身份"
-                                              : "确认停用"
+                                        sheet.kind === "studio"
+                                            ? "登记分镜能力"
+                                            : sheet.kind === "capability"
+                                              ? "登记新能力"
+                                              : sheet.kind === "node"
+                                                ? "登记执行身份"
+                                                : "确认停用"
                                     }
                                     onClose={close}
                                 >
                                     <Form
                                         submit={
-                                            sheet.kind === "capability"
-                                                ? "登记能力"
-                                                : sheet.kind === "node"
-                                                  ? "签发凭据"
-                                                  : "确认停用"
+                                            sheet.kind === "studio"
+                                                ? "确认登记"
+                                                : sheet.kind === "capability"
+                                                  ? "登记能力"
+                                                  : sheet.kind === "node"
+                                                    ? "签发凭据"
+                                                    : "确认停用"
                                         }
                                         danger={sheet.kind === "disable"}
                                         onSubmit={act}
                                     >
-                                        {sheet.kind === "disable" ? (
+                                        {sheet.kind === "studio" ? (
+                                            <>
+                                                <strong>
+                                                    {studioCapability.name} ·
+                                                    studio.ffmpeg@1
+                                                </strong>
+                                                <p>
+                                                    {studioCapability.prerequisites.join(
+                                                        "。",
+                                                    )}
+                                                    。
+                                                </p>
+                                                <p>
+                                                    读取事项附件、回写检查点与成片。费用上限
+                                                    0，不自动重试。登记后需另行签发私有节点凭据。
+                                                </p>
+                                                <p className="meta">
+                                                    {
+                                                        studioCapability.verification
+                                                    }
+                                                </p>
+                                            </>
+                                        ) : sheet.kind === "disable" ? (
                                             <p>
                                                 停用「{sheet.name}
                                                 」将拒绝后续执行。已发送的材料无法收回。

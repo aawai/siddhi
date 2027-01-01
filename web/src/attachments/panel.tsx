@@ -36,7 +36,12 @@ function Preview({
         "image/webp",
     ].includes(file.mime);
     const video = ["video/mp4", "video/webm"].includes(file.mime);
-    const audio = ["audio/mpeg", "audio/wav", "audio/ogg"].includes(file.mime);
+    const audio = [
+        "audio/mpeg",
+        "audio/wav",
+        "audio/x-wav",
+        "audio/ogg",
+    ].includes(file.mime);
     if (!(image || video || audio)) return null;
     return (
         <details

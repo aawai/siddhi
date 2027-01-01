@@ -8,6 +8,7 @@ import type {
     RunView,
 } from "../../shared/execution.ts";
 import { itemCommand } from "../../shared/items.ts";
+import { studioCapability } from "../../shared/studio.ts";
 import { itemHandoffs } from "../handoffs/items.ts";
 import { projectAccess } from "../identity/access.ts";
 import { commandItem } from "../items/commands.ts";
@@ -314,11 +315,14 @@ export async function adopt(
                 invalid("只能人工采纳正式提交的待核对成果");
             if (item.revision !== input.revision) stale();
             await validateBase(client, item, action);
-            const cap = await capabilityFor(
-                client,
-                item.workspaceId,
-                plan.capability,
-            );
+            const cap =
+                plan.capability.key === studioCapability.key
+                    ? await assignment(client, item, plan)
+                    : await capabilityFor(
+                          client,
+                          item.workspaceId,
+                          plan.capability,
+                      );
             const { rows } = await client.query<{
                 payload: Extract<RunEvent, { type: "submit" }>;
             }>(
@@ -326,8 +330,14 @@ export async function adopt(
                 [run.id],
             );
             const event = rows[0]?.payload ?? notFound();
-            await validateOutput(client, item, plan, cap.definition, event);
-            const { body, implementations, attachmentIds } = event;
+            const attachmentIds = await validateOutput(
+                client,
+                item,
+                plan,
+                cap.definition,
+                event,
+            );
+            const { body, implementations } = event;
             const sources = plan.materials.flatMap((m) =>
                 m.type === "document"
                     ? [

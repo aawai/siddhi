@@ -18,10 +18,15 @@ type Candidate = ItemDetail["candidates"][number];
 export type Manifest = Required<Pick<Candidate, "attachmentIds" | "sources">> &
     Pick<Candidate, "git">;
 const documents = documentSummary.array();
-function useMaterials<T>(path: string | undefined, schema: ZodType<T>) {
+function useMaterials<T>(
+    path: string | undefined,
+    schema: ZodType<T>,
+    generation?: string,
+) {
     const { api } = useLogin();
     const [result, setResult] = useState<{
         path: string;
+        generation?: string;
         data?: T;
         error?: string;
     }>();
@@ -29,15 +34,20 @@ function useMaterials<T>(path: string | undefined, schema: ZodType<T>) {
         if (!path) return;
         const controller = new AbortController();
         void api.get(path, schema, controller.signal).then(
-            (data) => setResult({ path, data }),
+            (data) => {
+                if (!controller.signal.aborted)
+                    setResult({ path, generation, data });
+            },
             (e) => {
                 if (!controller.signal.aborted)
-                    setResult({ path, error: message(e) });
+                    setResult({ path, generation, error: message(e) });
             },
         );
         return () => controller.abort();
-    }, [api, path, schema]);
-    return result?.path === path ? result : undefined;
+    }, [api, path, schema, generation]);
+    return result?.path === path && result?.generation === generation
+        ? result
+        : undefined;
 }
 export const Files = createContext<AttachmentInfo[]>([]);
 export function useCandidateFiles(item: ItemDetail) {
@@ -46,6 +56,7 @@ export function useCandidateFiles(item: ItemDetail) {
             ? `/items/${item.id}/attachments`
             : undefined,
         attachmentList,
+        item.candidates.at(-1)?.id,
     );
     return { files: result?.data?.files ?? [], error: result?.error };
 }

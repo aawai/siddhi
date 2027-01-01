@@ -8,7 +8,7 @@ export const studioCapability = capability.parse({
     version: 1,
     name: "分镜工作室 · 离线合成",
     inputs: ["attachment"],
-    outputs: ["clip", "script", "subtitles", "video"],
+    outputs: ["attachment", "clip", "script", "subtitles", "video"],
     permissions: ["read", "files", "checkpoint", "submit"],
     prerequisites: [
         "同一事项的原创或已获许可材料，明确验证人与接收方，逐镜批准",
@@ -84,10 +84,16 @@ export const studioShot = z
         "底图须覆盖完整画面",
     )
     .refine((s) => s.offsetMs <= s.durationMs - 500, "对白起点过晚")
-    .refine(
-        (s) => !s.expression || s.expression.layer < s.layers.length,
-        "找不到表情层",
-    );
+    .refine((s) => {
+        if (!s.expression) return true;
+        const face = s.layers[s.expression.layer];
+        if (!face) return false;
+        const { first, after, up } = layerFrames(
+            face,
+            (s.durationMs * studioRate) / 1000,
+        );
+        return first + (up ? 1 : 0) < after;
+    }, "须指定至少显示一帧的表情层");
 export const studioBoard = z
     .strictObject({
         title: label(80),
@@ -207,12 +213,37 @@ export const studioFiles = {
     subtitles: "dialogue.srt",
 };
 export const studioRate = 25;
+export const pageBounds = { edge: 8192, pixels: 24_000_000, chunks: 4096 };
+export const pageLimits = `单边≤${pageBounds.edge} 像素、总计≤${pageBounds.pixels / 10000} 万像素、≤${pageBounds.chunks} 个 PNG 数据块`;
+export function permittedPage(width: number, height: number) {
+    return (
+        width > 0 &&
+        height > 0 &&
+        width <= pageBounds.edge &&
+        height <= pageBounds.edge &&
+        width * height <= pageBounds.pixels
+    );
+}
+// Convert percentages to half-open frame intervals once. FFmpeg uses the
+// explicit frame numbers (time-based fades round against the filter timebase).
+export function layerFrames(layer: StudioLayer, frames: number) {
+    const [on, off] = layer.show ?? [0, 100];
+    const [rise, fall] = layer.fade ?? [0, 0];
+    const first = Math.ceil((on * frames) / 100),
+        after = Math.ceil((off * frames) / 100);
+    const up = rise
+        ? Math.max(1, Math.ceil(((on + rise) * frames) / 100) - first)
+        : 0;
+    const down = fall ? after - Math.ceil(((off - fall) * frames) / 100) : 0;
+    return { first, after, up, down };
+}
+
 export const studioBounds = {
     png: 4 * 1024 ** 2,
     wav: 2 * 1024 ** 2,
     reference: 32 * 1024 ** 2,
     clip: 64 * 1024 ** 2,
-    movie: 256 * 1024 ** 2,
+    movie: 512 * 1024 ** 2,
 };
 export function formatClock(ms: number) {
     return new Date(ms).toISOString().slice(11, 23);

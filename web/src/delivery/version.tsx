@@ -1,5 +1,9 @@
 import { Files, Materials, materialLines } from "./materials.tsx";
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
+import { parseStudioCut } from "../../../shared/studio.ts";
+import { CutPreview } from "../studio/preview.tsx";
+import { bodySummary } from "../studio/preview-files.ts";
+import { BodyComparison } from "../studio/preview-diff.tsx";
 import { Compare } from "../compare.tsx";
 import type { StandardProps } from "../items/standard.ts";
 import { when } from "../resource.tsx";
@@ -32,7 +36,7 @@ export function candidateSummary(item: Item, person: StandardProps["person"]) {
     )!;
     const lines = [
         `候选 V${candidate.version} · 约定 A${agreement.version} · ${statuses[candidate.status]}`,
-        candidate.body,
+        bodySummary(candidate.body),
         ...materialLines(candidate, []),
     ];
     candidate.implementations.forEach(({ change, evidence }, i) => {
@@ -197,12 +201,11 @@ function Comparison({
             </button>
             {open && (
                 <>
-                    <Compare
-                        before={{
-                            label: `V${before.version}`,
-                            text: before.body,
-                        }}
-                        after={{ label: `V${after.version}`, text: after.body }}
+                    <BodyComparison
+                        before={before}
+                        after={after}
+                        itemId={item.id}
+                        files={files}
                     />
                     {before.attachmentIds?.length ||
                     after.attachmentIds?.length ||
@@ -262,6 +265,8 @@ export function Version({
     const agreement = item.agreements.find(
         (a) => a.id === candidate.agreementId,
     )!;
+    const files = useContext(Files);
+    const cut = useMemo(() => parseStudioCut(candidate.body), [candidate.body]);
     const before =
         candidate.parentId &&
         item.candidates.find((entry) => entry.id === candidate.parentId);
@@ -277,6 +282,14 @@ export function Version({
     const sourceId = candidate.restoredFrom ?? scope?.sourceId;
     const source =
         sourceId && item.candidates.find((entry) => entry.id === sourceId);
+    const prior =
+        cut &&
+        item.candidates.findLast(
+            (entry) =>
+                entry.version < candidate.version &&
+                entry.agreementId === candidate.agreementId &&
+                entry.status === "accepted",
+        );
     const records = new Map<string, Item["evidence"]>();
     for (const entry of item.evidence) {
         if (entry.candidateId !== candidate.id) continue;
@@ -321,8 +334,37 @@ export function Version({
                     {when(scope.createdAt)} 授权：{scope.reason}
                 </p>
             )}
-            <p className="prose-text delivery-text">{candidate.body}</p>
-            <Materials candidate={candidate} itemId={item.id} />
+            {cut ? (
+                <>
+                    <CutPreview
+                        cut={cut}
+                        itemId={item.id}
+                        files={files}
+                        attachmentIds={candidate.attachmentIds ?? []}
+                    />
+                    <details>
+                        <summary>查看全部随附材料与摘要</summary>
+                        <Materials candidate={candidate} itemId={item.id} />
+                    </details>
+                </>
+            ) : (
+                <>
+                    <p className="prose-text delivery-text">{candidate.body}</p>
+                    <Materials candidate={candidate} itemId={item.id} />
+                </>
+            )}
+            {prior &&
+                prior !== before &&
+                prior !== recognized &&
+                prior !== source && (
+                    <Comparison
+                        before={prior}
+                        after={candidate}
+                        decisions={decisions}
+                        item={item}
+                        person={person}
+                    />
+                )}
             {before && (
                 <Comparison
                     item={item}

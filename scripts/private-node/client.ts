@@ -41,6 +41,7 @@ const heartbeatMs = 20_000;
 // for publication while staying below fetch's 300 s headers timeout.
 const completionMs = 280_000;
 export class NodeError extends Error {}
+export class NodeRejection extends NodeError {}
 
 type Content = { digest: string | null; bytes: number };
 // A failed integrity check must expose the observed value to the caller,
@@ -174,9 +175,10 @@ export async function connectNode(path: string) {
         });
         if (!response.ok) {
             await response.body?.cancel();
-            throw new NodeError(
-                `节点请求失败（HTTP ${response.status}）${response.status === 401 ? "，凭据已失效，请停止执行" : ""}`,
-            );
+            const message = `节点请求失败（HTTP ${response.status}）${response.status === 401 ? "，凭据已失效，请停止执行" : ""}`;
+            if ([400, 401, 403, 404, 409, 413, 422].includes(response.status))
+                throw new NodeRejection(message);
+            throw new NodeError(message);
         }
         return response;
     }
@@ -200,10 +202,11 @@ export async function connectNode(path: string) {
         signal?.throwIfAborted();
         return value as T;
     }
-    const poll = (data: z.input<typeof nodePoll>) =>
+    const poll = (data: z.input<typeof nodePoll>, signal?: AbortSignal) =>
         json<{ actions: AvailableAction[]; stop: string[] }>(
             "/poll",
             nodePoll.parse(data),
+            signal,
         );
     const event = (data: z.input<typeof runEvent>, signal?: AbortSignal) =>
         json<EventReceipt>("/events", runEvent.parse(data), signal);
@@ -224,13 +227,15 @@ export async function connectNode(path: string) {
             signal,
         );
     };
-    async function heartbeat(active: Lease, signal?: AbortSignal) {
-        signal?.throwIfAborted();
-        const state = await json<RunView>(
-            "/runs/" + active.runId + "/status",
+    const status = (runId: string, signal?: AbortSignal) =>
+        json<RunView>(
+            "/runs/" + id.parse(runId) + "/status",
             undefined,
             signal,
         );
+    async function heartbeat(active: Lease, signal?: AbortSignal) {
+        signal?.throwIfAborted();
+        const state = await status(active.runId, signal);
         if (
             !["claimed", "running", "waiting"].includes(state.state) ||
             state.generation !== active.generation ||
@@ -274,7 +279,7 @@ export async function connectNode(path: string) {
     async function withHeartbeat<T>(
         input: Lease,
         external: AbortSignal | undefined,
-        mode: "wait" | "transfer",
+        mode: "wait" | "transfer" | "work",
         work: (active: Lease, signal: AbortSignal) => Promise<T>,
     ) {
         const active = lease.parse(input);
@@ -288,6 +293,12 @@ export async function connectNode(path: string) {
                 throw new NodeError("当前执行未在等待答复");
             if (mode === "transfer" && next.receipt.state === "waiting")
                 throw new NodeError("等待负责人答复期间不能传输文件");
+            if (
+                mode === "work" &&
+                (next.receipt.isolated !== false ||
+                    !["claimed", "running"].includes(next.receipt.state))
+            )
+                throw new NodeError("租约已失效，请停止执行");
             return next;
         }
         let latest = await beat();
@@ -305,7 +316,17 @@ export async function connectNode(path: string) {
         let timer: NodeJS.Timeout | undefined;
         let pending: Promise<void> | undefined;
         let done = false;
+        let expiryTimer: NodeJS.Timeout | undefined;
         function schedule() {
+            // A renewal request may outlive the last confirmed lease. Stop
+            // local subprocesses even if the server has not responded yet.
+            if (mode === "work") {
+                clearTimeout(expiryTimer);
+                expiryTimer = setTimeout(
+                    () => stop.abort(new NodeError("租约已到期，请停止执行")),
+                    Date.parse(latest.receipt.expiresAt!) - Date.now(),
+                );
+            }
             timer = setTimeout(() => {
                 pending = beat()
                     .then((next) => {
@@ -324,6 +345,7 @@ export async function connectNode(path: string) {
             done = true;
             clearTimeout(timer);
             await pending;
+            clearTimeout(expiryTimer);
         }
         signal.throwIfAborted();
         return { result, receipt: latest.receipt };
@@ -354,7 +376,10 @@ export async function connectNode(path: string) {
         active: Lease,
         source: string,
         operationId: string,
-        options: TransferOptions = {},
+        options: TransferOptions & {
+            mime?: string;
+            onReserve?: () => void;
+        } = {},
     ) {
         return transfer(active, options, async (root, headers, signal) => {
             const file = await open(
@@ -378,10 +403,12 @@ export async function connectNode(path: string) {
                 const start = runFileStart.parse({
                     operationId,
                     name: basename(source),
-                    mime: binary,
+                    mime: options.mime ?? binary,
                     bytes,
                     expectedDigest,
                 });
+                signal.throwIfAborted();
+                options.onReserve?.();
                 const response = await request(
                     root,
                     {
@@ -455,7 +482,9 @@ export async function connectNode(path: string) {
         active: Lease,
         fileId: string,
         target: string,
-        options: TransferOptions = {},
+        options: TransferOptions & {
+            checkInfo?: (info: z.infer<typeof attachmentInfo>) => void;
+        } = {},
     ) {
         // A resumed file can still have other writers. Publish a private inode
         // containing exactly the chunks hashed, never a hard link to .part.
@@ -477,6 +506,7 @@ export async function connectNode(path: string) {
                     );
                     if (!info.digest || info.id !== fileId)
                         throw new NodeError("附件尚未完成或编号不符");
+                    options.checkInfo?.(info);
                     const temp = partialPath(target, info.digest);
                     const file = await open(
                         temp,
@@ -620,14 +650,27 @@ export async function connectNode(path: string) {
         poll,
         renew,
         wait,
+        work: <T>(
+            active: Lease,
+            task: (signal: AbortSignal) => Promise<T>,
+            signal?: AbortSignal,
+        ) => withHeartbeat(active, signal, "work", (_, live) => task(live)),
         run,
         event,
         upload,
         download,
-        claim: (data: z.input<typeof claim>) =>
-            json<ClaimReceipt>("/claim", claim.parse(data)),
-        cancel: (data: z.input<typeof restrictedTools.cancel_run>) =>
-            json<unknown>("/cancel", restrictedTools.cancel_run.parse(data)),
+        claim: (data: z.input<typeof claim>, signal?: AbortSignal) =>
+            json<ClaimReceipt>("/claim", claim.parse(data), signal),
+        status,
+        cancel: (
+            data: z.input<typeof restrictedTools.cancel_run>,
+            signal?: AbortSignal,
+        ) =>
+            json<unknown>(
+                "/cancel",
+                restrictedTools.cancel_run.parse(data),
+                signal,
+            ),
         receipt: (data: z.input<typeof restrictedTools.get_receipt>) => {
             const ref = restrictedTools.get_receipt.parse(data);
             return json<unknown>(

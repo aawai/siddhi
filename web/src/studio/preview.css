@@ -1,0 +1,135 @@
+.cut-desk,
+.cut-section,
+.cut-change {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.55rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+}
+.cut-desk {
+    container: cut / inline-size;
+    padding-block: var(--panel-gap);
+    border-block: 1px solid var(--border);
+    color: var(--ink);
+}
+.cut-desk h3 {
+    font-size: var(--heading);
+}
+.cut-desk video {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    background: #101114;
+    border-radius: var(--radius);
+}
+.cut-desk audio {
+    display: block;
+    width: min(100%, 23rem);
+    margin-top: 0.4rem;
+}
+.cut-desk summary {
+    color: var(--accent);
+    line-height: var(--row-height);
+}
+.cut-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+}
+.cut-strip button {
+    display: grid;
+    flex-basis: 5.4rem;
+    gap: 0;
+    padding: 0.35rem;
+    text-align: left;
+    justify-content: start;
+    font-size: var(--small);
+    border: 0;
+    border-top: 3px solid var(--control);
+    border-radius: 0 0 var(--radius) var(--radius);
+    background: var(--surface);
+}
+.cut-strip button:hover {
+    background: var(--selected);
+}
+.cut-strip button[aria-current] {
+    background: var(--tint);
+    color: var(--accent);
+    border-color: currentColor;
+}
+.cut-strip button[aria-current] strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.cut-line {
+    border-inline-start: 3px solid var(--accent);
+    padding-inline-start: 0.75rem;
+    font-size: var(--heading);
+}
+.cut-missing {
+    color: var(--warn);
+}
+.cut-section > details,
+.cut-change {
+    border-top: 1px solid var(--border);
+    padding-top: 0.4rem;
+}
+.cut-exports {
+    gap: 0.3rem 1rem;
+}
+.cut-exports a {
+    line-height: var(--row-height);
+}
+.cut-desk .cut-source {
+    max-height: 25rem;
+    object-fit: contain;
+}
+.cut-layers,
+.cut-pair,
+.cut-fields {
+    display: grid;
+    min-width: 0;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+    gap: 0.6rem;
+}
+.cut-layers img {
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+    background: var(--surface);
+}
+.cut-desk figure {
+    min-width: 0;
+    font-size: var(--small);
+}
+.cut-fields {
+    grid-template-columns: minmax(0, 1fr);
+    margin-bottom: 0.55rem;
+}
+.cut-fields legend {
+    font-weight: 620;
+    padding-block: 0.45rem;
+}
+.cut-desk .compare {
+    min-width: 0;
+    font-size: var(--small);
+}
+.cut-desk .compare h3 {
+    font-size: var(--body);
+}
+@container cut (min-width: 31rem) {
+    .cut-fields {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    }
+    .cut-fields label:first-of-type {
+        grid-column: 1 / -1;
+    }
+}
+@container cut (max-width: 28rem) {
+    .cut-desk .compare,
+    .cut-pair {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

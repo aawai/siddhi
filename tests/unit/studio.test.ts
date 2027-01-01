@@ -81,6 +81,25 @@ test("S14 只替换指定表情，拒绝移动图层、偷改邻镜、隐式重�
         assert.throws(() => revisionTarget(cut, altered, change), /范围/);
     }
 });
+test("S14 表情层至少占一个可见帧，进出点按 25 fps 取样", () => {
+    const { board } = previous();
+    const shot = board.shots[0];
+    shot.durationMs = 1000;
+    shot.offsetMs = 0;
+    shot.layers[1].show = [97, 100];
+    assert.equal(studioBoard.safeParse(board).success, false);
+    shot.layers[1].show = [96, 100];
+    assert.equal(studioBoard.safeParse(board).success, true);
+    shot.layers[1].fade = [4, 0];
+    assert.equal(studioBoard.safeParse(board).success, false);
+    shot.layers[1].show = [3, 6];
+    shot.layers[1].fade = [3, 0];
+    assert.equal(studioBoard.safeParse(board).success, false);
+    shot.durationMs = 4000;
+    shot.layers[1].show = [29, 30];
+    delete shot.layers[1].fade;
+    assert.equal(studioBoard.safeParse(board).success, true);
+});
 test("S15 重配一句，字幕与后镜出入点跟随；不许借调时更换旁白或直接静音", () => {
     const { cut, board, change } = previous();
     cut.board.kind = board.kind = "novel";

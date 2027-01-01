@@ -61,6 +61,10 @@ assert.equal(config.upgradeSource.pgMajor, 18);
 assert.equal(existsSync(join(dir, "node_modules/reylo/src/cli.js")), false);
 const verify = join(dir, "verify");
 execFileSync(verify);
+assert.match(
+    execFileSync(join(dir, "studio"), ["--help"], { encoding: "utf8" }),
+    /行动编号/,
+);
 const guide = join(dir, "使用说明.txt");
 const original = readFileSync(guide);
 writeFileSync(guide, "truncated");

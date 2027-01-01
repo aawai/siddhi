@@ -1,4 +1,6 @@
 import { randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { studioCapability } from "../../shared/studio.ts";
 import type { PoolClient } from "pg";
 import type {
     Capability,
@@ -93,6 +95,13 @@ export async function manage(
     )
         forbidden();
 }
+function builtIn(definition: Capability) {
+    if (
+        definition.key === studioCapability.key &&
+        !isDeepStrictEqual(definition, studioCapability)
+    )
+        invalid("分镜能力只能使用内置定义与版本");
+}
 export async function capabilityFor(
     client: PoolClient,
     workspaceId: string,
@@ -102,7 +111,9 @@ export async function capabilityFor(
         `select id,definition from execution_capabilities where workspace_id=$1 and key=$2 and version=$3 and disabled_at is null for share`,
         [workspaceId, ref.key, ref.version],
     );
-    return rows[0] ?? notFound();
+    const cap = rows[0] ?? notFound();
+    builtIn(cap.definition);
+    return cap;
 }
 export async function register(
     client: PoolClient,
@@ -112,6 +123,7 @@ export async function register(
 ) {
     await manage(client, actorId, workspaceId);
     const { capability, operationId } = input;
+    builtIn(capability);
     return applyOnce(
         client,
         { workspaceId, actorId, operationId, command: "execution.register" },

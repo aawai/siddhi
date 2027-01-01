@@ -9,6 +9,9 @@ import type { Item } from "../items/store.ts";
 import { openDocument } from "../documents/head.ts";
 import { resolveGitInput, validateGitRevision } from "../git/service.ts";
 import { invalid, notFound } from "../write.ts";
+import { studioCapability } from "../../shared/studio.ts";
+import { verifiedStudioFiles } from "../studio/output.ts";
+import { inputFiles } from "./input-files.ts";
 import { restrictPaths, stale } from "./policy.ts";
 
 // Do not serialize ItemDetail for an executor: only explicit, fixed inputs travel.
@@ -22,6 +25,7 @@ export async function materials(
     historical = false,
 ) {
     const inputs = [];
+    let files: Awaited<ReturnType<typeof inputFiles>> | undefined;
     for (const ref of plan.materials) {
         switch (ref.type) {
             case "git": {
@@ -70,22 +74,18 @@ export async function materials(
                 break;
             }
             case "attachment": {
-                const { rows } = await client.query<{
-                    name: string;
-                    mime: string;
-                    digest: string;
-                }>(
-                    `select name,mime,digest from attachments where id=$1 and item_id=$2 and completed_at is not null ${lock ? "for share" : ""}`,
-                    [ref.id, item.id],
+                files ??= await inputFiles(
+                    client,
+                    item.id,
+                    plan.materials
+                        .filter((m) => m.type === "attachment")
+                        .map((m) => m.id),
+                    lock,
                 );
-                if (!rows[0]) notFound();
-                if (rows[0].digest !== ref.digest) stale();
+                const file = files.get(ref.id) ?? notFound();
+                if (file.digest !== ref.digest) stale();
                 if (read)
-                    inputs.push({
-                        ...ref,
-                        name: rows[0].name,
-                        mime: rows[0].mime,
-                    });
+                    inputs.push({ ...ref, name: file.name, mime: file.mime });
                 break;
             }
             case "candidate": {
@@ -127,6 +127,8 @@ export async function validateOutput(
             invalid("未授予补丁检查点权限");
     } else {
         if (!permissions.includes("submit")) invalid("未授予提交权限");
+        if (plan.capability.key === studioCapability.key)
+            return verifiedStudioFiles(client, item, plan, event);
         if (plan.shadow) {
             if (
                 !plan.hosted ||
@@ -174,4 +176,5 @@ export async function validateOutput(
         );
         if (files.rowCount !== event.attachmentIds.length) notFound();
     }
+    return event.attachmentIds;
 }
