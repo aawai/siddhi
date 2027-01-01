@@ -1,21 +1,31 @@
 import type { Pool, PoolClient } from "pg";
+import type { PathScope } from "../../shared/execution.ts";
 import { type JournalRecord } from "../../shared/metering.ts";
 import { Rejection, transaction } from "../write.ts";
 import { failure } from "../database/storage.ts";
 import { verifyJournal } from "./journal.ts";
 import type { Meter } from "./budgets.ts";
 
+type FrozenVersion = {
+    id: string;
+    workspace_id: string;
+    key: string;
+    version: number;
+};
+type HeldScope = { action_id: string; item_id: string; paths: PathScope };
 export type RecoveryOutcome = {
     added: number;
     changed: number;
     disabledNodes: string[];
     disabledCapabilities: string[];
+    registeredVersions?: FrozenVersion[];
     roleChanges?: { workspaceId: string; userId: string; role: string }[];
     revokedUsers: string[];
     previousGeneration: number;
     previousSystemId: string | null;
     withheld: number;
     heldActions?: string[];
+    missingScopes?: HeldScope[];
     successorGrants?: { projectId: string; userId: string }[];
 };
 
@@ -113,9 +123,9 @@ type Authority = {
     owners: { id: string; owner_id: string }[];
     disabledNodes: string[];
     disabledCapabilities: string[];
+    registeredVersions: FrozenVersion[];
     neverClaimed: string[];
-    unreviewed: string[];
-    claims: { action_id: string; generation: number }[];
+    claims: (HeldScope & { generation: number; unreviewed: boolean })[];
 };
 type Tables = {
     orders: boolean;
@@ -142,6 +152,14 @@ async function lastServing(
         );
     }
     if (!tables.access) return null;
+    const previous = tables.basis
+        ? (
+              await old.query<{ outcome: RecoveryOutcome; pending: boolean }>(
+                  "select outcome,reviewed_at is null as pending from execution_recovery where epoch=$1",
+                  [epoch],
+              )
+          ).rows[0]
+        : undefined;
     const ids = async (sql: string) =>
         (await old.query<{ id: string }>(sql)).rows.map((r) => r.id);
     return {
@@ -161,31 +179,49 @@ async function lastServing(
               )
             : [],
         disabledCapabilities: tables.nodes
-            ? await ids(
-                  "select id from execution_capabilities where disabled_at is not null order by id",
-              )
+            ? [
+                  ...new Set([
+                      ...(previous?.outcome.disabledCapabilities ?? []),
+                      ...(await ids(
+                          "select id from execution_capabilities where disabled_at is not null",
+                      )),
+                  ]),
+              ].sort()
             : [],
-        // A later restore can target a point before the run even existed.
-        // The action, not a claim event in that snapshot, carries this hold.
-        unreviewed: tables.basis
+        // Registration is immutable by (workspace, key, version), even if a
+        // chosen point predates the registration and has no row for that ID.
+        registeredVersions: tables.nodes
             ? (
-                  await old.query<{ id: string }>(
-                      `select id from execution_actions where state='review'
-                union select jsonb_array_elements_text(outcome->'heldActions')::uuid
-                from execution_recovery where epoch=$1 and reviewed_at is null`,
-                      [epoch],
+                  await old.query<FrozenVersion>(
+                      `select id,workspace_id,key,version from execution_capabilities
+             union select * from jsonb_to_recordset($1::jsonb) x(id uuid,workspace_id uuid,key text,version integer)`,
+                      [
+                          JSON.stringify(
+                              previous?.outcome.registeredVersions ?? [],
+                          ),
+                      ],
                   )
-              ).rows.map((r) => r.id)
-            : tables.nodes
-              ? await ids(
-                    "select id from execution_actions where state='review'",
-                )
-              : [],
-        claims: tables.nodes
-            ? (
-                  await old.query(`select r.action_id,max(r.generation) as generation from execution_runs r
-            join execution_events e on e.run_id=r.id where e.kind='claim' group by r.action_id`)
               ).rows
+            : [],
+        // A current review can come from a newer snapshot than all of its
+        // local events. If the row is absent, retain only its write scope.
+        claims: tables.nodes
+            ? [
+                  ...(
+                      await old.query<
+                          Authority["claims"][number]
+                      >(`select a.id as action_id,a.item_id,a.plan->'paths' as paths,
+            coalesce(c.generation,0) as generation,a.state='review' as unreviewed
+            from execution_actions a left join (
+                select r.action_id,max(r.generation) as generation from execution_runs r
+                join execution_events e on e.run_id=r.id where e.kind='claim' group by r.action_id
+            ) c on c.action_id=a.id where a.state='review' or c.action_id is not null`)
+                  ).rows,
+                  ...(previous?.pending
+                      ? (previous.outcome.missingScopes ?? [])
+                      : []
+                  ).map((s) => ({ ...s, generation: 0, unreviewed: true })),
+              ]
             : [],
         neverClaimed: tables.nodes
             ? await ids(`select r.id from execution_runs r where r.state in ('queued','stopped')
@@ -241,8 +277,13 @@ async function applyAuthority(stage: PoolClient, authority: Authority) {
         [JSON.stringify(authority.owners)],
     );
     await stage.query(
-        "update execution_capabilities set disabled_at=clock_timestamp() where id=any($1::uuid[]) and disabled_at is null",
-        [authority.disabledCapabilities],
+        `update execution_capabilities c set disabled_at=clock_timestamp() where disabled_at is null and
+         (id=any($1::uuid[]) or exists(select from jsonb_to_recordset($2::jsonb) x(id uuid,workspace_id uuid,key text,version integer)
+             where x.workspace_id=c.workspace_id and x.key=c.key and x.version=c.version and x.id<>c.id))`,
+        [
+            authority.disabledCapabilities,
+            JSON.stringify(authority.registeredVersions),
+        ],
     );
     return {
         revokedUsers: dropped.rows.map((row) => row.id),
@@ -270,33 +311,40 @@ async function settleUnclaimed(stage: PoolClient, ids: string[]) {
 // previously stopped action may already have a later attempt. Preserve its
 // write scope, not credentials or a synthetic run. The local review names
 // each such action explicitly after all outstanding orders are accounted for.
-// Keep only the ID if the selected point predates the action itself. A switch
+// Keep only the write scope if this point predates the action itself. A switch
 // back to a newer snapshot must not discard evidence of an outstanding claim.
 async function holdLateActions(stage: PoolClient, authority: Authority | null) {
-    const rows = await stage.query<{ id: string }>(
+    const rows = await stage.query<{
+        id: string;
+        item_id: string | null;
+        paths: PathScope;
+    }>(
         `with current as (
         select a.id,coalesce(max(r.generation),0) as generation
         from execution_actions a left join execution_runs r on r.action_id=a.id
         where a.state in ('review','failed','stopped') group by a.id
     ), late as (
-        select action_id,generation from jsonb_to_recordset($1::jsonb) l(action_id uuid,generation integer)
+        select * from jsonb_to_recordset($1::jsonb) l(action_id uuid,item_id uuid,paths jsonb,generation integer,unreviewed boolean)
     ), held as (
     update execution_actions a set state='review',revision=a.revision+1 from current c
     where c.id=a.id and not exists(select from execution_runs r where r.action_id=c.id and r.state='review')
-        and (exists(select from late l where l.action_id=c.id and l.generation>c.generation)
+        and (exists(select from late l where l.action_id=c.id and (l.unreviewed or l.generation>c.generation))
           or exists(select from execution_orders o where o.action_id=c.id and o.actual_micros is null)
-          or a.state='review' or c.id=any($3::uuid[])
+          or a.state='review'
           or (c.generation=0 and not $2::boolean)) returning a.id
-    ), known as (select action_id as id from late union select unnest($3::uuid[]))
-    select id from held
-    union select id from known k where not exists(select from execution_actions a where a.id=k.id)`,
-        [
-            JSON.stringify(authority?.claims ?? []),
-            !!authority,
-            authority?.unreviewed ?? [],
-        ],
+    ) select id,null::uuid as item_id,null::jsonb as paths from held
+    union all select action_id,item_id,paths from late l where not exists(select from execution_actions a where a.id=l.action_id)`,
+        [JSON.stringify(authority?.claims ?? []), !!authority],
     );
-    return rows.rows.map((r) => r.id).sort();
+    const missingScopes: HeldScope[] = [];
+    for (const row of rows.rows)
+        if (row.item_id)
+            missingScopes.push({
+                action_id: row.id,
+                item_id: row.item_id,
+                paths: row.paths,
+            });
+    return { heldActions: rows.rows.map((r) => r.id).sort(), missingScopes };
 }
 
 // The source pool here is opened only AFTER the application's pool has
@@ -425,9 +473,10 @@ export async function matchRetired(
                     disabledNodes: authority?.disabledNodes ?? [],
                     disabledCapabilities: authority?.disabledCapabilities ?? [],
                     roleChanges,
-                    heldActions: await holdLateActions(stage, authority),
+                    ...(await holdLateActions(stage, authority)),
                     successorGrants,
                     revokedUsers,
+                    registeredVersions: authority?.registeredVersions ?? [],
                     previousGeneration: db.generation,
                     previousSystemId,
                     withheld,

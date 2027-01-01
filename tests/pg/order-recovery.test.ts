@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { join } from "node:path";
 import { unlink, stat } from "node:fs/promises";
+import { nodeRegistration } from "../../shared/execution.ts";
 import { toolFixture } from "../support/metering.ts";
 import { rootForRecovery } from "../support/database.ts";
 import { openDatabase } from "../../src/database/instance.ts";
@@ -692,6 +693,119 @@ test("S13 后续尝试产生的未知订单阻止按备份中较早的运行释�
             );
         } finally {
             await current.stop();
+        }
+    } finally {
+        await db.stop();
+    }
+});
+
+test("S13 恢复到行动和能力登记之前，未核对路径继续冻结，已停用能力不能跨备份复活", async (t) => {
+    const root = await rootForRecovery(t);
+    let db = await openDatabase(root);
+    try {
+        const run = await executionFixture(t, false, undefined, db);
+        const { a, api, grant, capability, plan, as } = run;
+        const second = await selection(run, "重启时仍应保留核对范围");
+        const item = await second.agree();
+        const path = second.path + "/execution/actions";
+        const caps = run.root + "/capabilities",
+            nodes = run.root + "/nodes";
+        const before = await createBackup(db, "manual");
+        const definition = { ...capability, key: "docs.second" };
+        const registration = await a.write(caps, {
+            operationId: crypto.randomUUID(),
+            capability: definition,
+        });
+        const next = {
+            ...grant,
+            operationId: crypto.randomUUID(),
+            capabilities: [{ key: definition.key, version: 1 }],
+        };
+        const node = nodeRegistration.parse(await a.write(nodes, next));
+        const registered = await createBackup(db, "manual");
+        const work = {
+            ...plan,
+            revision: item.revision,
+            agreementId: item.agreementId!,
+            operationId: crypto.randomUUID(),
+        };
+        const action = await a.write(path, {
+            ...work,
+            capability: next.capabilities[0],
+            nodeId: node.id,
+        });
+        const claim = await run.available(node);
+        await as(node, (c, p) => claimAction(c, p, claim));
+        await a.write(caps + "/" + registration.id + "/disable", {
+            operationId: crypto.randomUUID(),
+        });
+        await api.stop();
+        async function resume(id: string) {
+            await db.restore(id, true);
+            db = await openDatabase(root);
+            await resumeReviewed(db);
+            await db.stop();
+            db = await openDatabase(root);
+            const current = await startApi(db);
+            const owner = current.client();
+            await owner.write("/login", account("甲"));
+            return { owner, stop: current.stop };
+        }
+        const first = await resume(before.id);
+        try {
+            const frozen = await first.owner.post(caps, {
+                operationId: crypto.randomUUID(),
+                capability: { ...definition, name: "同版本改名" },
+            });
+            assert.equal(frozen.status, 409);
+            await first.owner.write(caps, {
+                operationId: crypto.randomUUID(),
+                capability: { ...definition, version: 2 },
+            });
+            const fresh = await first.owner.write(nodes, {
+                ...grant,
+                operationId: crypto.randomUUID(),
+            });
+            const replacement = {
+                ...work,
+                operationId: crypto.randomUUID(),
+                nodeId: fresh.id,
+            };
+            const rejected = await first.owner.post(path, replacement);
+            assert.equal(rejected.status, 422);
+            assert.match(await rejected.text(), /已有行动占用此写入范围/);
+            const report = await chargeReview(db);
+            assert.deepEqual(report.recovery?.outcome.heldActions, [action.id]);
+            await confirmCharges(db, {
+                installationId: db.id,
+                generation: db.generation,
+                sequence: report.sequence,
+                checksum: report.checksum,
+                checkedActions: [action.id],
+                proof: "核对原单及停止回执",
+            });
+            await first.owner.write(path, replacement);
+        } finally {
+            await first.stop();
+        }
+        const again = await resume(registered.id);
+        try {
+            const denied = await again.owner.post(nodes, {
+                ...next,
+                operationId: crypto.randomUUID(),
+            });
+            assert.equal(denied.status, 404);
+            assert.equal(
+                (
+                    await db.pool.query(
+                        "select from execution_capabilities where id=$1 and disabled_at is not null",
+                        [registration.id],
+                    )
+                ).rowCount,
+                1,
+            );
+        } finally {
+            await again.stop();
         }
     } finally {
         await db.stop();

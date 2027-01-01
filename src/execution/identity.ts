@@ -114,7 +114,12 @@ export async function register(
         () => manage(client, actorId, workspaceId),
         async () => {
             const { rows } = await client.query<{ id: string }>(
-                `insert into execution_capabilities(workspace_id,actor_id,key,version,definition) values($1,$2,$3,$4,$5) on conflict do nothing returning id`,
+                `insert into execution_capabilities(workspace_id,actor_id,key,version,definition)
+                 select $1,$2,$3,$4,$5 where not exists (
+                     select from execution_recovery r join installation i on i.generation=r.epoch
+                     cross join lateral jsonb_to_recordset(r.outcome->'registeredVersions') k(workspace_id uuid,key text,version integer)
+                     where k.workspace_id=$1 and k.key=$3 and k.version=$4
+                 ) on conflict do nothing returning id`,
                 [
                     workspaceId,
                     actorId,

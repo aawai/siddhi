@@ -97,11 +97,15 @@ export async function checkScope(
     item: Item,
     plan: ActionPlan,
 ) {
-    const { rows } = await client.query<{ plan: ActionPlan }>(
-        `select plan from execution_actions where item_id=$1 and state in ('ready','active','stopping','review')`,
+    // A restored point may predate an action but not its parent item.
+    const { rows } = await client.query<Pick<ActionPlan, "paths">>(
+        `select plan->'paths' as paths from execution_actions where item_id=$1 and state in ('ready','active','stopping','review')
+         union all select s.paths from execution_recovery r join installation i on i.generation=r.epoch
+         cross join lateral jsonb_to_recordset(r.outcome->'missingScopes') s(item_id uuid,paths jsonb)
+         where r.reviewed_at is null and s.item_id=$1`,
         [item.id],
     );
-    if (rows.some((other) => intersects(plan.paths, other.plan.paths)))
+    if (rows.some((other) => intersects(plan.paths, other.paths)))
         invalid("已有行动占用此写入范围，请先停止并核对");
 }
 export async function planAction(
