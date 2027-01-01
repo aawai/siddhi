@@ -1,12 +1,11 @@
 // Adapted from Searcher web/src/features/documents/document-replace.ts @ cd5f95efd3e5ff2d879d3cd89dcdb6feb4ce7d5a.
 import { closeHistory } from "@milkdown/kit/prose/history";
-import { StepMap } from "@milkdown/kit/prose/transform";
+import { ReplaceHits } from "./replacement-step.ts";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import {
     type DocumentHit,
     type ReplaceScope,
     replacementHits,
-    replaceDocumentText,
 } from "./document-find.ts";
 
 export const expired = "内容或范围已变化，请重新预览";
@@ -30,7 +29,7 @@ export function previewReplacement(
     // Bound expansion before materializing strings: the entire API request is limited to 1 MiB.
     if (changed.length * replacement.length > 1024 * 1024)
         return "替换后正文过长，请缩小范围或精简替换内容";
-    const next = replaceDocumentText(original, changed, replacement);
+    const edits = ReplaceHits.create(original, changed, replacement);
     function valid(target: EditorView) {
         return (
             target === view &&
@@ -48,23 +47,12 @@ export function previewReplacement(
         apply(target: EditorView) {
             if (!valid(target)) return false;
             const { tr, selection } = view.state;
-            const from = changed[0].from;
-            const to = changed[changed.length - 1].to;
-            // A single slice avoids quadratic steps for repeated hits in one textblock.
-            tr.replace(
-                from,
-                to,
-                next.slice(
-                    from,
-                    to + next.content.size - original.content.size,
-                ),
-            );
-            if (!tr.doc.eq(next)) return false;
-            // Map just the actual edits, not the enclosing slice, including backward selections.
-            const ranges: number[] = [];
-            for (const hit of changed)
-                ranges.push(hit.from, hit.to - hit.from, replacement.length);
-            tr.setSelection(selection.map(tr.doc, new StepMap(ranges)));
+            if (
+                edits.edits.length !== changed.length ||
+                tr.maybeStep(edits).failed
+            )
+                return false;
+            tr.setSelection(selection.map(tr.doc, tr.mapping));
             view.dispatch(closeHistory(tr));
             if (view.state.doc === original) return false;
             view.dispatch(closeHistory(view.state.tr));

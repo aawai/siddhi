@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { Method } from "../../../shared/methods.ts";
 import { z } from "zod";
 import { Check, ChevronRight } from "lucide-react";
 import { documentDetail, documentSummary } from "../../../shared/documents.ts";
@@ -34,6 +35,7 @@ export const lines = (d: FormData, key: string) =>
         .filter(Boolean);
 type Plan = Omit<ActionPlan, "operationId">;
 type Props = {
+    selection?: { method: Method; nodeId: string };
     item: ItemDetail;
     actions: ActionView[];
     directory: ExecutionDirectory;
@@ -334,6 +336,7 @@ function MaterialFields({
     );
 }
 export function PlanAction({
+    selection,
     item,
     actions,
     directory,
@@ -341,12 +344,19 @@ export function PlanAction({
     done,
     recheck,
 }: Props) {
-    const nodes = directory.nodes.filter((n) => n.projectId === item.projectId);
+    const method = selection?.method;
+    const nodes = directory.nodes.filter(
+        (n) =>
+            n.projectId === item.projectId &&
+            (!selection || n.id === selection.nodeId),
+    );
     const options = directory.capabilities.filter(
         (c) =>
             !c.disabled &&
             c.definition.key !== studioCapability.key &&
+            (!method || method.capabilityId === c.id) &&
             c.definition.metering === "free" &&
+            !c.definition.permissions.includes("tool") &&
             nodes.some(
                 (n) =>
                     supports(n, c.definition) &&
@@ -400,7 +410,12 @@ export function PlanAction({
                 revision: item.revision,
                 agreementId: item.agreementId!,
                 title: String(data.get("title")).trim(),
-                task: String(data.get("task")).trim(),
+                ...(method
+                    ? { method: { id: method.id, version: method.version } }
+                    : {}),
+                task: [method?.instructions, String(data.get("task")).trim()]
+                    .filter(Boolean)
+                    .join("\n\n"),
                 capability: { key: cap.key, version: cap.version },
                 executor: node.kind,
                 nodeId: node.id,
@@ -435,6 +450,19 @@ export function PlanAction({
                 <>
                     <div hidden={!!stage}>
                         <Form submit="核对授权范围" onSubmit={preview}>
+                            {method && (
+                                <>
+                                    <strong>
+                                        {method.title} · 方法 v{method.version}
+                                    </strong>
+                                    <p className="exec-text">
+                                        {method.instructions}
+                                    </p>
+                                    <p className="meta">
+                                        只附上方法步骤；来源文档须另行勾选。
+                                    </p>
+                                </>
+                            )}
                             <label>
                                 行动名称
                                 <input name="title" required maxLength={300} />
@@ -443,14 +471,19 @@ export function PlanAction({
                                 任务说明
                                 <textarea
                                     name="task"
-                                    required
-                                    maxLength={10000}
+                                    required={!method}
+                                    maxLength={
+                                        method
+                                            ? 9998 - method.instructions.length
+                                            : 10000
+                                    }
                                     placeholder="这里只写允许发送给执行者的内容"
                                 />
                             </label>
                             <label>
                                 登记能力
                                 <select
+                                    disabled={!!method}
                                     value={capId}
                                     onChange={(e) => choose(e.target.value)}
                                 >
@@ -522,6 +555,12 @@ export function PlanAction({
                                 <strong>{stage.recipient}</strong>
                             </div>
                             <strong>{stage.plan.title}</strong>
+                            {method && (
+                                <p>
+                                    {method.title} · 方法 v{method.version} ·
+                                    来源修订 {method.sourceRevision}
+                                </p>
+                            )}
                             <p className="exec-text">{stage.plan.task}</p>
                             <p className="meta">
                                 交付约定 A

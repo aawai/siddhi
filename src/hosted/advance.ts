@@ -24,6 +24,7 @@ export async function sendForReview(
     lease: Lease,
     revision: GitRevision,
     results: FileResult[],
+    reviewed: ReadonlyMap<string, string>,
 ) {
     const { item, plan, run } = await activeLease(client, lease);
     if (
@@ -88,6 +89,7 @@ export async function sendForReview(
                 operationId: randomUUID(),
                 revision: current.revision,
                 conditionId: result.conditionId,
+                dependencyDigest: reviewed.get(result.conditionId),
                 conditionRevision: result.conditionRevision,
                 verdict: "pass",
                 body: result.proof,

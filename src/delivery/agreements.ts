@@ -12,6 +12,7 @@ import {
     conditionClausesCurrent,
 } from "../clauses/basis.ts";
 import { resourceAccess } from "../identity/access.ts";
+import { bindTemplate } from "../knowledge/instances.ts";
 import { currentBasis } from "../items/discussion.ts";
 import { itemScope, type Item } from "../items/store.ts";
 import { invalid, Rejection } from "../write.ts";
@@ -200,7 +201,7 @@ async function nextConditions(
 export async function propose(
     client: PoolClient,
     item: Item,
-    proposal: Proposal,
+    proposal: Proposal & { operationId: string },
 ) {
     const { ownerId, workspaceId, id } = item;
     const { assigneeId, acceptorId, scope, exclusions, preserve } = proposal;
@@ -262,6 +263,14 @@ export async function propose(
         from jsonb_array_elements($2::jsonb) with ordinality input(c,ordinality)`,
         [rows[0].id, JSON.stringify(conditions)],
     );
+    if (proposal.template)
+        await bindTemplate(
+            client,
+            item,
+            rows[0].id,
+            proposal,
+            proposal.template,
+        );
     await bindClauses(client, item, rows[0].id, proposal.conditions);
 }
 export async function confirm(

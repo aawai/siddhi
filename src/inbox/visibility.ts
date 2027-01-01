@@ -51,6 +51,7 @@ async function watermark(
         cursor: string;
         grants: string[];
         visible: string | null;
+        channels: string | null;
         requests: string | null;
         revocations: string | null;
         expired: string | null;
@@ -63,6 +64,10 @@ async function watermark(
         array(select p.id::text||':'||(p.owner_id=$2)::text from projects p where p.workspace_id=$1 and p.archived_at is null
              and (not p.private or exists(select from project_members pm where pm.project_id=p.id and pm.user_id=$2)) order by p.id) grants,
         (select bit_xor(hashtextextended(id::text,0)) from visible_items) visible,
+        (select bit_xor(hashtextextended(s.refreshed_id::text,0)) from signal_channels s join installation using(generation)
+            where s.workspace_id=$1 and s.user_id=$2 and (s.project_id is null or s.project_id in (
+                select p.id from projects p where p.workspace_id=$1 and p.archived_at is null
+                and (not p.private or exists(select from project_members pm where pm.project_id=p.id and pm.user_id=$2))))) channels,
         (select bit_xor(hashtextextended(e.id::text,0)) from visible_items i ${pendingRequest}) requests,
         (select bit_xor(hashtextextended(g.id::text,0)) from delivery_revocations v join agreements g on g.id=v.agreement_id
             join visible_items i on i.id=g.item_id where g.status in ('draft','pending','active')) revocations,

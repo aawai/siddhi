@@ -64,6 +64,25 @@ export async function revokeAssignments(
     projectId: string | null,
 ) {
     await revokeDeliveries(client, [{ userId, workspaceId, projectId }]);
+    // A dependency can still be pending: at this point there may be no run
+    // whose lease can be revoked. Fence the authorization of the plan itself.
+    // Once a run exists the latest attempt, not the immutable initial plan,
+    // identifies its issuer. Submitted evidence survives a node change; its
+    // method still needs the maintainer's and approver's authorization.
+    await client.query(
+        `insert into execution_method_revocations(action_id)
+        select a.id from execution_actions a join items i on i.id=a.item_id
+        join execution_methods m on m.id=(a.plan->'method'->>'id')::uuid
+        join agreements g on g.id=(a.plan->>'agreementId')::uuid and g.item_id=i.id
+        join execution_nodes n on n.id=coalesce(
+            (select r.node_id from execution_runs r where r.action_id=a.id order by r.generation desc limit 1),
+            (a.plan->>'nodeId')::uuid)
+        where (a.state<>'submitted' or $1::uuid in (m.maintainer_id,m.approved_by))
+          and ($2::uuid is null or i.workspace_id=$2) and ($3::uuid is null or i.project_id=$3)
+          and ($1::uuid in (a.actor_id,n.actor_id,m.maintainer_id,m.approved_by) or ${affectedRole("$1::uuid")})
+        order by a.id on conflict do nothing`,
+        [userId, workspaceId, projectId],
+    );
     await client.query(
         `insert into execution_revocations(run_id)
       select r.id from execution_runs r join execution_actions a on a.id=r.action_id
@@ -71,7 +90,9 @@ export async function revokeAssignments(
       join agreements g on g.id=(a.plan->>'agreementId')::uuid and g.item_id=i.id
       where r.state in ('queued','claimed','running','waiting')
         and ($2::uuid is null or i.workspace_id=$2) and ($3::uuid is null or i.project_id=$3)
-        and ($1::uuid in (a.actor_id,n.actor_id) or ${affectedRole("$1::uuid")})
+        and ($1::uuid in (a.actor_id,n.actor_id) or ${affectedRole("$1::uuid")}
+          or exists(select from execution_methods m where m.id=(a.plan->'method'->>'id')::uuid
+            and $1::uuid in (m.maintainer_id,m.approved_by)))
       order by r.id on conflict do nothing`,
         [userId, workspaceId, projectId],
     );

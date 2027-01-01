@@ -3,6 +3,7 @@ import test from "node:test";
 import type { DocumentDetail } from "../../shared/documents.ts";
 import type { ItemDetail, Receipt } from "../../shared/items.ts";
 import { impactReport } from "../../shared/clauses.ts";
+import { conditionReport } from "../../shared/suggestions.ts";
 import { database } from "../support/database.ts";
 import { baseline } from "../support/delivery.ts";
 import { rejected, threePeople } from "../support/identity.ts";
@@ -108,9 +109,13 @@ test("S03/S04 · 多对多依据精确到条件，签署、依赖与受限来源
                 implementations: [],
             });
             const { candidateId } = await read();
-            for (const condition of agreement.conditions)
+            const { checks } = conditionReport.parse(
+                await b.read(path + "/condition-review"),
+            );
+            for (const [i, condition] of agreement.conditions.entries())
                 await command(b, "verify", {
                     candidateId,
+                    dependencyDigest: checks[i].dependencyDigest ?? undefined,
                     conditionId: condition.id,
                     conditionRevision: condition.revision,
                     verdict: "pass",

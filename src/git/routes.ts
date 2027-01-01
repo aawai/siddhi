@@ -33,6 +33,7 @@ import {
     deliveryRevisions,
     overview,
     resolveGitInput,
+    validatedRevision,
 } from "./service.ts";
 
 export const gitRoutes = new Hono<Environment>();
@@ -50,6 +51,17 @@ gitRoutes.get(prefix + "/revisions", async (c) =>
             const itemId = pathId(c);
             await authorizeItem(client, actor.id, itemId);
             return gitReferences.parse(await deliveryRevisions(client, itemId));
+        }),
+    ),
+);
+gitRoutes.get(prefix + "/revisions/:revisionId", async (c) =>
+    c.json(
+        await authorized(c, async (client, actor) => {
+            const itemId = pathId(c);
+            await authorizeItem(client, actor.id, itemId);
+            return validatedRevision(client, itemId, pathId(c, "revisionId"), {
+                lock: false,
+            });
         }),
     ),
 );

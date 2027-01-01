@@ -20,12 +20,9 @@ export async function prepareMaterials(
     // returns use content, not upload IDs, display order or unversioned URLs.
     const content = new Set<string>();
     if (gitRevisionId) {
-        const git = await validatedRevision(
-            client,
-            item.id,
-            gitRevisionId,
-            adoptionRunId,
-        );
+        const git = await validatedRevision(client, item.id, gitRevisionId, {
+            runId: adoptionRunId,
+        });
         content.add("git:" + git.baseline + ":" + git.digest);
     }
     if (attachmentIds.length) {

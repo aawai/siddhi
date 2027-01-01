@@ -1,4 +1,10 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+    useEffect,
+    useEffectEvent,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from "react";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import {
     documentDetail,
@@ -24,6 +30,8 @@ import {
 } from "./drafts.ts";
 import { replace } from "./draft-store.ts";
 import { useJournal } from "./drafts-journal.ts";
+import { mergeDraft } from "./merge.ts";
+import { useLiveDocument } from "./live.ts";
 import { clearMarker, lostSnapshot, type Recovery } from "./drafts-open.tsx";
 function emptyDraft(): Draft {
     return {
@@ -94,6 +102,7 @@ export function useDocumentSession(
     place: Place,
     initial?: DocumentDetail,
     recovery?: Recovery,
+    asking = false,
 ) {
     const { api, refresh } = useLogin();
     const navigate = useNavigate();
@@ -102,6 +111,10 @@ export function useDocumentSession(
     const [entries, setEntries] = useState(recovery?.entries ?? []);
     const [damaged, setDamaged] = useState(recovery?.damaged ?? []);
     const [base, setBase] = useState(initial);
+    const [queued, setQueued] = useState<DocumentDetail>();
+    const [incoming, setIncoming] = useState<Draft["body"]>();
+    const [merged, setMerged] = useState(false);
+    const explicitRestore = useRef(false);
     const [draft, setDraft] = useState<Draft>(() => initial ?? emptyDraft());
     const latest = useRef(draft);
     const [manual, setManual] = useState(!!recovery?.warning);
@@ -134,13 +147,13 @@ export function useDocumentSession(
     const token = useRef<string | null>(null);
     const edits = useRef(0);
     const flight = useRef<AbortController | null>(null);
-    const source = useRef<{ resume?: () => void } | null>(null);
+    const source = useRef<{ rich: boolean; resume?: () => void } | null>(null);
     const sourceGeneration = useRef(0);
-    function sourceOpen(open: boolean) {
+    function sourceOpen(open: boolean, rich = false) {
         setSourceEditing(open);
         if (open) {
             sourceGeneration.current++;
-            source.current ??= {};
+            source.current ??= { rich };
         } else {
             source.current?.resume?.();
             source.current = null;
@@ -250,6 +263,7 @@ export function useDocumentSession(
             matchesHead(latest.current, base)
         ) {
             setDirty(false);
+            setMerged(false);
             void journal.clear();
             return;
         }
@@ -263,6 +277,9 @@ export function useDocumentSession(
         );
     }
     function reset(value: Draft, changed: boolean) {
+        setIncoming(undefined);
+        setMerged(false);
+        explicitRestore.current = false;
         latest.current = value;
         setDraft(value);
         setDirty(changed);
@@ -346,24 +363,59 @@ export function useDocumentSession(
                     return;
                 }
                 journal.vault.current = { scope, key };
-                const local = remote ? rebase(item.draft, remote) : item.draft;
-                if (
-                    !(await journal.persist(
-                        local,
-                        basis(remote),
-                        undefined,
-                        true,
-                        item,
-                    ))
-                ) {
-                    setError(
-                        "草稿无法接管，可能已在其他窗口处理。请重新打开。",
-                    );
-                    return;
+                let local = item.draft;
+                let combined = false;
+                if (remote) {
+                    // The user compared both branches before claiming this
+                    // draft. Reconstruct the verified ancestor, never infer it
+                    // from a revision number alone or move a retired block ID.
+                    if (item.base && item.base.revision < remote.revision) {
+                        const ancestor = await loadDocument(
+                            remote.id,
+                            item.base.revision,
+                            controller.signal,
+                        );
+                        controller.signal.throwIfAborted();
+                        if (ancestor.digest === item.base.digest) {
+                            const candidate = mergeDraft(
+                                ancestor,
+                                item.draft,
+                                remote,
+                            );
+                            if (candidate) {
+                                local = candidate;
+                                combined = true;
+                            }
+                        }
+                    }
+                    if (!combined) local = rebase(item.draft, remote);
                 }
-                setManual(true);
-                setRequiresEdit(!!item.requiresEdit);
-                reset(local, true);
+                if (remote && matchesHead(local, remote)) {
+                    // Stamp-checked single transaction: the editor already
+                    // shows this exact head. Do not re-encrypt or resubmit it.
+                    await replace(item);
+                    setManual(false);
+                    setRequiresEdit(false);
+                } else {
+                    if (
+                        !(await journal.persist(
+                            local,
+                            basis(remote),
+                            undefined,
+                            true,
+                            item,
+                        ))
+                    ) {
+                        setError(
+                            "草稿无法接管，可能已在其他窗口处理。请重新打开。",
+                        );
+                        return;
+                    }
+                    setManual(true);
+                    setRequiresEdit(!!item.requiresEdit);
+                    reset(local, true);
+                    setMerged(combined);
+                }
             } else await replace(item);
             setEntries((prev) => prev.filter((row) => row !== item));
         } catch (reason) {
@@ -394,6 +446,7 @@ export function useDocumentSession(
         const restored = rebase(version, base);
         setManual(true);
         reset(restored, true);
+        explicitRestore.current = true;
         void journal.persist(restored, basis(base));
     }
     function finish(attempt: Attempt) {
@@ -414,7 +467,7 @@ export function useDocumentSession(
         let generation: number;
         do {
             while (source.current) {
-                setPhase("source");
+                setPhase(source.current.rich ? "checking" : "source");
                 const dialog = source.current;
                 await new Promise<void>((resume) => {
                     dialog.resume = resume;
@@ -437,7 +490,7 @@ export function useDocumentSession(
     async function readConflict(id: string, signal: AbortSignal) {
         try {
             const remote = await readLatest(id, signal);
-            setConflict(remote);
+            setQueued(remote);
             setPhase("idle");
         } catch (reason) {
             if (!signal.aborted) setPhase("stale");
@@ -469,29 +522,39 @@ export function useDocumentSession(
             }
             created.current = attempt.operationId;
         }
-        finish(attempt);
-        setBase(remote);
-        if (
-            composition.current ||
-            (edits.current !== attempt.edits &&
-                (remote.revision !== saved.revision ||
-                    !matchesHead(latest.current, remote)))
-        ) {
-            if (composition.current) deferredInput.current = true;
+        // An acknowledged write can already have a successor. Its frozen
+        // content, not the older editor basis or the latest GET, is the
+        // common ancestor of keystrokes made while the reply was pending.
+        let acknowledged = remote;
+        if (remote.revision !== saved.revision) {
             const version = remote.versions.find(
                 (v) => v.revision === saved.revision,
             );
-            const savedBase = version
-                ? { revision: saved.revision, digest: version.digest }
-                : basis(base);
-            if (remote.revision !== saved.revision) {
-                conflictBasis.current = savedBase;
-                setConflict(remote);
-            }
-            if (!composition.current)
+            if (!version) throw new Error("找不到已确认的修订");
+            acknowledged = {
+                ...remote,
+                body: attempt.snapshot.body,
+                revision: version.revision,
+                digest: version.digest,
+                title: version.title,
+                updatedAt: version.createdAt,
+            };
+            setQueued(remote);
+        }
+        finish(attempt);
+        explicitRestore.current = false;
+        setMerged(false);
+        setBase(acknowledged);
+        if (
+            composition.current ||
+            (edits.current !== attempt.edits &&
+                !matchesHead(latest.current, acknowledged))
+        ) {
+            if (composition.current) deferredInput.current = true;
+            else
                 void journal.persist(
                     latest.current,
-                    savedBase,
+                    basis(acknowledged),
                     undefined,
                     true,
                 );
@@ -499,12 +562,9 @@ export function useDocumentSession(
         }
         void journal.clear();
         setManual(false);
-        if (remote.revision !== saved.revision) reset(remote, false);
-        else {
-            latest.current = remote;
-            setDraft(remote);
-            setDirty(false);
-        }
+        latest.current = acknowledged;
+        setDraft(acknowledged);
+        setDirty(false);
         if (!initial && !journal.vault.current?.scope.documentId)
             await openCreated(saved.id);
     }
@@ -567,13 +627,13 @@ export function useDocumentSession(
                 )
                     throw reason;
                 finish(attempt);
-                setManual(true);
                 void journal.persist(
                     composition.current ?? latest.current,
                     basis(base),
                 );
                 if (!creating && reason.code === "DOCUMENT_STALE")
                     return readConflict(attempt.target, signal);
+                setManual(true);
                 setError(message(reason));
                 return;
             }
@@ -688,6 +748,80 @@ export function useDocumentSession(
             flight.current = null;
         }
     }
+    // A signal only schedules a fresh authorized read. A racing write owns
+    // the basis until its receipt is known. In retry mode the previous
+    // operation is fenced absent, so a newer head supersedes that retry.
+    const paused =
+        asking ||
+        composing ||
+        sourceEditing ||
+        recovering ||
+        (phase !== "idle" && phase !== "retry");
+    // Network wakeups may precede the final IME input or the closing of a
+    // dialog. Coalesce them, then consume once against the current phase.
+    const [wakePending, setWakePending] = useState(false);
+    const resumeCheck = useEffectEvent(() => {
+        setWakePending(false);
+        if (phase === "unknown" || phase === "stale") void save();
+    });
+    useEffect(() => {
+        if (wakePending && !composing && !sourceEditing && !recovering)
+            resumeCheck();
+    }, [wakePending, composing, sourceEditing, recovering]);
+    const offline = useLiveDocument(
+        api,
+        revoked ? undefined : (queued ?? conflict ?? base),
+        paused ||
+            !recovery ||
+            !!queued ||
+            (!dirty && !!entries.length) ||
+            requiresEdit,
+        setQueued,
+        () => {
+            flight.current?.abort();
+            source.current?.resume?.();
+            setRevoked(true);
+        },
+        () => {
+            // Neither branch submits a document: stale retries only the
+            // authorized GET; unknown verifies the existing operation ID.
+            if (phase === "unknown" || phase === "stale") setWakePending(true);
+        },
+    );
+    const integrate = useEffectEvent((remote: DocumentDetail) => {
+        if (!base || remote.id !== base.id || remote.revision <= base.revision)
+            return;
+        if (phase === "retry" && pending.current) finish(pending.current);
+        const local = latest.current;
+        const next =
+            conflict || explicitRestore.current
+                ? undefined
+                : mergeDraft(base, local, remote);
+        if (!next) {
+            conflictBasis.current = basis(base);
+            setConflict(remote);
+            setManual(true);
+            if (!conflict) void journal.persist(local, basis(base));
+            return;
+        }
+        const changed = !matchesHead(next, remote);
+        latest.current = next;
+        setIncoming(next.body);
+        setBase(remote);
+        setDraft(next);
+        setMerged(changed);
+        setDirty(changed);
+        if (changed) void journal.persist(next, basis(remote));
+        else if (dirty) {
+            setManual(false);
+            void journal.clear();
+        }
+    });
+    useLayoutEffect(() => {
+        if (!queued || paused || revoked) return;
+        integrate(queued);
+        setQueued(undefined);
+    }, [queued, paused, revoked]);
     const autoSave = useEffectEvent(() => {
         void save(true);
     });
@@ -729,6 +863,9 @@ export function useDocumentSession(
         draft,
         dirty,
         editorKey,
+        incoming,
+        offline,
+        merged,
         sourceOpen,
         loadDocument,
         checkAccess,

@@ -108,13 +108,32 @@ async function proof(client: PoolClient, item: Item, snapshot: string) {
         verified: boolean;
         matching: boolean | null;
     }>(
-        `select c.id as "conditionId",c.revision as "conditionRevision",c.required,
-            e.id,e.verdict,e.dependency_snapshot=$4::jsonb as matching,re.evidence_id as "frozenId",
+        // A shared descendant remains in scope through any included root. The
+        // full snapshot has already been checked and locked by the caller;
+        // projecting it can change breadth-first order, never member identity.
+        `with recursive exclusions as (
+            select x.condition_id,x.target_id from condition_exclusions x join item_edges edge
+              on edge.item_id=x.item_id and edge.target_id=x.target_id and edge.created_at=x.edge_created_at
+            where x.agreement_id=$3 and edge.required
+         ), scoped as (select distinct condition_id from exclusions),
+         reach(condition_id,id) as (
+            select scoped.condition_id,edge.target_id from scoped cross join item_edges edge
+            where edge.item_id=$5 and edge.required and not exists (
+                select from exclusions x where x.condition_id=scoped.condition_id and x.target_id=edge.target_id)
+            union select r.condition_id,edge.target_id from reach r join item_edges edge on edge.item_id=r.id where edge.required
+         )
+         select c.id as "conditionId",c.revision as "conditionRevision",c.required,
+            e.id,e.verdict,case when scoped.condition_id is null then e.dependency_snapshot=$4::jsonb
+              else jsonb_array_length(e.dependency_snapshot)=(select count(*) from reach where condition_id=c.id)
+                and not exists (select from reach r left join jsonb_array_elements($4::jsonb) d on d->>'id'=r.id::text
+                  where r.condition_id=c.id and (d is null or not e.dependency_snapshot @> jsonb_build_array(d)))
+              end as matching,re.evidence_id as "frozenId",
             re.exception_id as "frozenException", x.id as "exceptionId",
             (a.snapshot->>'verifierId' is null or
               (e.author_id=(a.snapshot->>'verifierId')::uuid and e.author_id<>v.author_id)) as verified
          from conditions c join agreements a on a.id=c.agreement_id
          join candidates v on v.id=$1 and v.agreement_id=a.id
+         left join scoped on scoped.condition_id=c.id
          left join lateral (select id,author_id,verdict,item_revision,dependency_snapshot from evidence where candidate_id=$1 and condition_id=c.id
              and condition_revision=c.revision
              order by item_revision desc,id desc limit 1) e
@@ -131,7 +150,7 @@ async function proof(client: PoolClient, item: Item, snapshot: string) {
              and c.policy->>'riskOwnerId'=x.author_id::text and x.expires_at>clock_timestamp()
              and x.generation=(select generation from installation)
          where c.agreement_id=$3 order by c.ordinal`,
-        [item.candidateId, item.roundId, item.agreementId, snapshot],
+        [item.candidateId, item.roundId, item.agreementId, snapshot, item.id],
     );
     return {
         checks: rows,

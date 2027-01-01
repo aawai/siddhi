@@ -10,6 +10,8 @@ import { when } from "../resource.tsx";
 import { Exceptions } from "./approvals.tsx";
 import { ruleLabel } from "../items/verification.tsx";
 import { Verify } from "./actions.tsx";
+import { useVerification } from "../reviews/verification.ts";
+import { PatchComparison } from "./patch-comparison.tsx";
 
 type Item = StandardProps["item"];
 type Candidate = Item["candidates"][number];
@@ -232,6 +234,14 @@ function Comparison({
                             />
                         </section>
                     ) : null}
+                    {(before.git || after.git) && (
+                        <PatchComparison
+                            key={before.id + after.id}
+                            before={before}
+                            after={after}
+                            itemId={item.id}
+                        />
+                    )}
                     <EvidenceComparison
                         before={before}
                         after={after}
@@ -265,6 +275,31 @@ export function Version({
     const agreement = item.agreements.find(
         (a) => a.id === candidate.agreementId,
     )!;
+    const live =
+        candidate.id === item.candidateId &&
+        (candidate.status === "submitted" || candidate.status === "review");
+    // Draft and pending agreements own the condition report. It cannot
+    // establish eligibility for the older candidate, even after a reload.
+    const proposed =
+        live &&
+        item.agreements.some(
+            (a) =>
+                a.id !== candidate.agreementId &&
+                (a.status === "draft" || a.status === "pending"),
+        );
+    const { report, failure, refreshing, reload } = useVerification(
+        item.id,
+        item.revision,
+        live && !proposed,
+    );
+    const current =
+        live &&
+        !proposed &&
+        !refreshing &&
+        !failure &&
+        report?.revision === item.revision &&
+        report.candidateId === candidate.id &&
+        report.agreementId === candidate.agreementId;
     const files = useContext(Files);
     const cut = useMemo(() => parseStudioCut(candidate.body), [candidate.body]);
     const before =
@@ -416,18 +451,66 @@ export function Version({
                     </div>
                 ),
             )}
+            {proposed && (
+                <p role="status">新约定待固定，旧候选证据仅供回看。</p>
+            )}
+            {live && !proposed && failure && (
+                <p className="notice" role="alert">
+                    {failure}{" "}
+                    <button type="button" onClick={reload}>
+                        重新读取核验依据
+                    </button>
+                </p>
+            )}
+            {live && !proposed && !current && !failure && (
+                <p role="status">
+                    {refreshing
+                        ? "正在读取核验依据…"
+                        : "事项已更新，请检查更新后重新核对。"}
+                </p>
+            )}
             {agreement.conditions.map((condition, i) => {
                 const label = `AC${i + 1}`;
                 const entries = records.get(
                     condition.id + ":" + condition.revision,
                 );
                 const latest = entries?.at(-1);
+                const state = current
+                    ? report.checks.find(
+                          (row) => row.conditionId === condition.id,
+                      )?.state
+                    : undefined;
+                const invalidated =
+                    live &&
+                    latest &&
+                    (proposed
+                        ? "仅供回看"
+                        : state === "changed"
+                          ? "依赖已更新，须重验"
+                          : state === "basis"
+                            ? "原文或正式决定已变化，请核对约定"
+                            : state === "clause"
+                              ? "条款依据待复核"
+                              : state === "blocked"
+                                ? "依赖未就绪，暂不能核验"
+                                : state === "missing" || state === "draft"
+                                  ? "本版待核验"
+                                  : !state
+                                    ? "待核对证据有效性"
+                                    : null);
                 const unordered =
                     latest?.itemRevision === null &&
                     entries &&
                     entries.length > 1;
                 return (
-                    <div key={condition.id} className="stack delivery-check">
+                    <div
+                        key={condition.id}
+                        className="stack delivery-check"
+                        data-candidate-id={candidate.id}
+                        data-condition-id={condition.id}
+                        data-condition-revision={condition.revision}
+                        tabIndex={-1}
+                    >
                         <div className="row wrap between">
                             <strong>
                                 {label} · 修订 {condition.revision} ·{" "}
@@ -435,14 +518,17 @@ export function Version({
                             </strong>
                             <strong
                                 data-verdict={
-                                    unordered ? "review" : latest?.verdict
+                                    unordered || invalidated
+                                        ? "review"
+                                        : latest?.verdict
                                 }
                             >
                                 {unordered
                                     ? "历史顺序不明"
-                                    : latest
-                                      ? verdicts[latest.verdict]
-                                      : "未核对"}
+                                    : invalidated ||
+                                      (latest
+                                          ? verdicts[latest.verdict]
+                                          : "未核对")}
                             </strong>
                         </div>
                         <p className="prose-text">{condition.body}</p>
@@ -466,7 +552,10 @@ export function Version({
                         {entries?.map((entry, j) => (
                             <div key={entry.id}>
                                 <p className="meta">
-                                    证据 {j + 1} · {verdicts[entry.verdict]} ·{" "}
+                                    {invalidated || entry !== latest
+                                        ? "历史证据"
+                                        : "证据"}{" "}
+                                    {j + 1} · {verdicts[entry.verdict]} ·{" "}
                                     {entry.itemRevision === null &&
                                         "升级前记录 · "}
                                     {entry.delegatedRunId
@@ -490,6 +579,7 @@ export function Version({
                                 label={label}
                                 condition={condition}
                                 latest={latest}
+                                submitDisabled={state !== "failed"}
                                 approve={
                                     risk?.userId === condition.riskOwnerId &&
                                     !unordered
@@ -498,8 +588,11 @@ export function Version({
                                 }
                             />
                         )}
-                        {verify && (
+                        {!proposed && verify && report && (
                             <Verify
+                                report={report}
+                                current={current}
+                                reload={reload}
                                 key={latest?.id}
                                 label={label}
                                 condition={condition}

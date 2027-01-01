@@ -1,0 +1,40 @@
+.git-source,
+.git-approval {
+    overflow-wrap: anywhere;
+}
+.git-source :is(details, .stack, .row, h4),
+.git-approval > * {
+    min-width: 0;
+}
+.git-source summary {
+    padding-block: 0.45rem;
+    font-weight: 600;
+}
+.git-source details[open] > summary,
+.git-approval {
+    margin-bottom: var(--panel-gap);
+}
+.git-source-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: min(42vh, 24rem);
+    overflow: auto;
+}
+.git-source-list li + li {
+    border-top: 1px solid var(--border);
+}
+.git-source-list button {
+    width: 100%;
+    justify-content: start;
+    text-align: start;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-family: var(--font-mono, monospace);
+}
+.git-source-list button:focus-visible {
+    outline-offset: -3px;
+}
+.git-source-list svg {
+    flex-shrink: 0;
+}

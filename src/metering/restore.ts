@@ -7,6 +7,7 @@ import { verifyJournal } from "./journal.ts";
 import type { Meter } from "./budgets.ts";
 import { revokeDeliveries } from "../execution/revocation.ts";
 import { matchDeliveries } from "../delivery/recovery.ts";
+import { matchBranches } from "../git/recovery.ts";
 
 type FrozenVersion = {
     id: string;
@@ -24,6 +25,8 @@ export type RecoveryOutcome = {
     missingAgreements?: string[];
     closedPublications?: number;
     heldPublications?: number;
+    branchesFrozen?: boolean;
+    heldBranches?: number;
     roleChanges?: { workspaceId: string; userId: string; role: string }[];
     revokedUsers: string[];
     previousGeneration: number;
@@ -501,6 +504,11 @@ export async function matchRetired(
                     roleChanges,
                     ...(await holdLateActions(stage, authority)),
                     ...(await matchDeliveries(old, stage, db.generation)),
+                    ...(await matchBranches(
+                        old,
+                        stage,
+                        !!evidence && !!authority,
+                    )),
                     successorGrants,
                     revokedUsers,
                     registeredVersions: authority?.registeredVersions ?? [],

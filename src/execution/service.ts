@@ -40,6 +40,7 @@ import { materials, validateOutput } from "./materials.ts";
 import { requireCurrentGrant } from "./revocation.ts";
 import { checkAdmission, requireSettled, unsettled } from "./orders.ts";
 import { stale } from "./policy.ts";
+import { recordPresence, requireMethodDispatch } from "../methods/policy.ts";
 import {
     active,
     expired,
@@ -151,7 +152,16 @@ async function current(client: PoolClient, { item, plan, action, run }: Bound) {
     const cap = await assignment(client, item, plan);
     await requireCurrentGrant(client, run.id);
     if (!(await ready(client, item, plan))) stale();
-    if (run.state === "queued")
+    if (run.state === "queued") {
+        if (plan.method)
+            await requireMethodDispatch(
+                client,
+                item,
+                plan,
+                action.epoch,
+                cap.definition,
+                action.id,
+            );
         await checkAdmission(
             client,
             item,
@@ -160,6 +170,7 @@ async function current(client: PoolClient, { item, plan, action, run }: Bound) {
             action.epoch,
             action.id,
         );
+    }
     return cap.definition;
 }
 export async function authorizeRun(
@@ -200,11 +211,9 @@ export async function listActions(
     client: PoolClient,
     principal: ExecutionPrincipal,
 ): Promise<AvailableAction[]> {
-    return queuedActions(
-        client,
-        principal,
-        await lockAssignments(client, principal),
-    );
+    const rows = await lockAssignments(client, principal);
+    await recordPresence(client, principal.nodeId, principal.capabilities);
+    return queuedActions(client, principal, rows);
 }
 async function queuedActions(
     client: PoolClient,
@@ -252,6 +261,7 @@ export async function pollNode(
         principal,
         input.active.map((l) => l.runId),
     );
+    await recordPresence(client, principal.nodeId, input.capabilities);
     const actions = (await queuedActions(client, principal, rows)).filter((a) =>
         input.capabilities.some(
             (c) =>

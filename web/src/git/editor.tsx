@@ -120,7 +120,7 @@ function Inputs({ editor }: { editor: Editor }) {
                     </label>
                     <p className="meta">
                         每行一条相对路径，目录以 / 结尾，例如
-                        src/。禁止项优先，允许列表留空时只能阅读。
+                        src/。允许修改的路径也可浏览，禁止项优先。允许列表留空只记录基线，不能浏览文件、添加候选或新建分支。
                     </p>
                     <div className="git-paths">
                         <label>

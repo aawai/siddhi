@@ -70,13 +70,10 @@ async function current(
         source.digest !== checkout.digest
     )
         stale();
-    const candidate = await validatedRevision(
-        client,
-        item.id,
-        revision.id,
-        run.id,
-        plan.paths,
-    );
+    const candidate = await validatedRevision(client, item.id, revision.id, {
+        runId: run.id,
+        paths: plan.paths,
+    });
     if (
         candidate.checkoutId !== checkout.id ||
         candidate.commit !== revision.commit ||

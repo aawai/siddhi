@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { id } from "./identity.ts";
+import { templateRef } from "./knowledge.ts";
 import { gitReference } from "./git-reference.ts";
 import { pathRule } from "./path.ts";
 import { operation, scope, revision, source, digest } from "./documents.ts";
@@ -77,6 +78,7 @@ const coSigners = {
     independent: z.boolean().optional(),
 };
 export const proposal = z.strictObject({
+    template: templateRef.optional(),
     ...coSigners,
     endpoint: endpoint.optional(),
     sourceRevision: revision.nullable(),
@@ -213,6 +215,7 @@ export const itemCommand = z.discriminatedUnion("type", [
     }),
     command.extend({
         type: z.literal("verify"),
+        dependencyDigest: digest.optional(),
         candidateId: id,
         conditionId: id,
         conditionRevision: revision,

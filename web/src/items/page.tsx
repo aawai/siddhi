@@ -40,6 +40,7 @@ import { HandoffPanel } from "../handoffs/panel.tsx";
 import { AttachmentPanel } from "../attachments/panel.tsx";
 import { Provenance } from "../imports/panel.tsx";
 import { GraphPanel, CommentPanel } from "../graph/panel.tsx";
+import { ItemKnowledge } from "../knowledge/panel.tsx";
 import { ImpactPanel } from "../clauses/panel.tsx";
 import { Compare } from "../compare.tsx";
 import type { StandardProps } from "./standard.ts";
@@ -499,7 +500,7 @@ function hasDraft(root: HTMLElement | null, submitted?: HTMLFormElement) {
     if (changed && changed.form !== submitted) return true;
     for (const field of root.querySelectorAll<
         HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
-    >("input,textarea,select")) {
+    >("input,textarea,select:not([data-browse-only])")) {
         if (field.form === submitted) continue;
         if (field instanceof HTMLSelectElement) {
             if (!field.selectedOptions[0]?.defaultSelected) return true;
@@ -778,6 +779,7 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
             <GraphPanel {...team} />
             {standard && <ImpactPanel {...team} />}
             <CommentPanel {...team} />
+            <ItemKnowledge item={item} />
             <AttachmentPanel
                 itemId={item.id}
                 accessError={(reason, host) => {

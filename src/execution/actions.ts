@@ -22,6 +22,7 @@ import { requireMode } from "../delegation/policy.ts";
 import { requireGeneration } from "../models/control.ts";
 import { requireModel } from "../models/settings.ts";
 import { checkAdmission } from "./orders.ts";
+import { requireMethod, requireMethodDispatch } from "../methods/policy.ts";
 import { intersects, checkDelegation, stale } from "./policy.ts";
 import { actionFields, queue, type Action } from "./store.ts";
 
@@ -55,7 +56,9 @@ export async function quoteStudio(
 export async function validateBase(
     client: PoolClient,
     item: Item,
-    action: Pick<Action, "plan" | "actorId" | "candidateId" | "epoch">,
+    action: Pick<Action, "plan" | "actorId" | "candidateId" | "epoch"> & {
+        id?: string;
+    },
 ) {
     const { plan } = action;
     if (
@@ -72,6 +75,8 @@ export async function validateBase(
     );
     if (!result.rowCount) stale();
     await resourceAccess(client, itemScope(item), action.actorId, true);
+    if (plan.method)
+        await requireMethod(client, item, plan, plan.method, action.id);
     if (plan.capability.key === studioCapability.key) {
         const agreement = await activeAgreement(client, item, action.actorId);
         return requireStudioPlan(client, item, agreement, plan);
@@ -254,6 +259,8 @@ export async function planAction(
                 [itemId, id],
             );
             if (!prior.rowCount) notFound();
+            if (plan.method)
+                await requireMethod(client, item, plan, plan.method, id);
             await materials(client, actorId, item, plan, true);
         },
         async () => {
@@ -289,6 +296,14 @@ export async function planAction(
                 epoch,
             });
             const cap = await assignment(client, item, plan);
+            if (plan.method)
+                await requireMethodDispatch(
+                    client,
+                    item,
+                    plan,
+                    epoch,
+                    cap.definition,
+                );
             await checkAdmission(client, item, plan, cap.definition, epoch);
             const available = await ready(client, item, plan);
             if (available) await checkScope(client, item, plan);
@@ -325,6 +340,15 @@ async function requireReady(client: PoolClient, item: Item, action: Action) {
     if (!(await ready(client, item, plan))) invalid("前置行动尚未完成");
     await validateBase(client, item, action);
     const cap = await assignment(client, item, plan);
+    if (plan.method)
+        await requireMethodDispatch(
+            client,
+            item,
+            plan,
+            action.epoch,
+            cap.definition,
+            action.id,
+        );
     await checkScope(client, item, plan);
     await checkAdmission(
         client,
@@ -366,6 +390,14 @@ export async function recheckAction(
         { itemId, actionId },
         async () => {
             await materials(client, actorId, item, action.plan, true);
+            if (action.plan.method)
+                await requireMethod(
+                    client,
+                    item,
+                    action.plan,
+                    action.plan.method,
+                    action.id,
+                );
         },
         async () => {
             if (action.state !== "waiting") stale();

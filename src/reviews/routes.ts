@@ -18,9 +18,11 @@ import { addComment } from "../graph/comments.ts";
 import { invalidateRound } from "../delivery/review.ts";
 import { indexItem } from "../search/index.ts";
 import { markReview } from "./state.ts";
+import { conditionRoutes } from "./conditions.ts";
 import { listReviews, checkpoint, context } from "./queue.ts";
 
 export const reviewRoutes = new Hono<Environment>();
+reviewRoutes.route("/", conditionRoutes);
 reviewRoutes.get("/workspaces/:id/reviews", async (c) => {
     const query = reviewQuery.safeParse(c.req.query());
     if (!query.success) invalid("复核筛选条件无效");

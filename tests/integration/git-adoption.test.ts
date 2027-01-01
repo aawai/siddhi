@@ -11,7 +11,7 @@ import {
     type Capability,
     type ActionPlan,
 } from "../../shared/execution.ts";
-import { gitOverview } from "../../shared/git.ts";
+import { gitOverview, gitRevision } from "../../shared/git.ts";
 import { gitReferences } from "../../shared/git-reference.ts";
 import { itemDetail } from "../../shared/items.ts";
 import {
@@ -112,6 +112,16 @@ test("S07/S08 · 采纳固定被核对的 Git 版本；同补丁退回不能换 
     assert.equal(refs[0].id, copy);
     assert.notEqual(copy, first);
     await rejected(await c.send(revisions), 404, "NOT_FOUND");
+    const fixed = (id: string) => revisions + "/" + id;
+    await rejected(await c.send(fixed(first)), 404, "NOT_FOUND");
+    const saved = gitRevision.parse(await b.read(fixed(first)));
+    assert.equal(saved.digest, refs.find((r) => r.id === first)!.digest);
+    assert.deepEqual(saved.files, [{ path: "src/save.ts", status: "M" }]);
+    assert.doesNotMatch(saved.patch, /state:\s*"conflict"/);
+    assert.match(
+        gitRevision.parse(await b.read(fixed(repair))).patch,
+        /state:\s*"conflict"/,
+    );
     const content = flow.candidate(firstDraft);
     await rejected(
         await flow.post(b, { ...content, gitRevisionId: id() }),
@@ -288,6 +298,7 @@ test("S07/S08 · 采纳固定被核对的 Git 版本；同补丁退回不能换 
         }),
     );
     assert.deepEqual(gitReferences.parse(await b.read(revisions)), refs);
+    await rejected(await b.send(fixed(staged.id)), 404, "NOT_FOUND");
     await rejected(
         await b.post(flow.path + "/commands", {
             ...submission,
@@ -316,6 +327,15 @@ test("S07/S08 · 采纳固定被核对的 Git 版本；同补丁退回不能换 
     );
     assert.equal(adopted.candidates.at(-2)!.git?.id, repair);
     const available = gitReferences.parse(await b.read(revisions));
+    assert.equal(
+        gitRevision.parse(await b.read(fixed(staged.id))).id,
+        staged.id,
+    );
+    await db.pool.query(
+        "update git_revisions set patch = patch || 'tampered' where id = $1",
+        [first],
+    );
+    await rejected(await b.send(fixed(first)), 409, "GIT_INTEGRITY");
     assert.deepEqual(
         available.find((r) => r.id === staged.id),
         {

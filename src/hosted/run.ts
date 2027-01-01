@@ -4,6 +4,7 @@ import type { DatabaseTarget } from "../database/target.ts";
 import { modelGate } from "../models/gate.ts";
 import { correct, sendForReview } from "./advance.ts";
 import { evaluateCandidate } from "./criteria.ts";
+import { requireDependencies } from "../graph/edges.ts";
 import { preflight } from "./preflight.ts";
 import type { ApprovalRequest } from "../../shared/approvals.ts";
 import { runEvent, type Lease, type RunEvent } from "../../shared/execution.ts";
@@ -428,6 +429,24 @@ async function work(job: Job): Promise<Job | undefined> {
         checkpoint = undefined;
         if (job.checks.length) {
             phase = "核对约定规则";
+            // A child may be reopened while files are being inspected. Capture
+            // the basis before evaluation, never at adoption or on retry.
+            const reviewed = new Map<string, string>();
+            if (plan.mode === 4)
+                await tx(async (client) => {
+                    const { item } = await activeLease(client, lease);
+                    for (const { conditionId } of job.checks) {
+                        const scope = await requireDependencies(
+                            client,
+                            item,
+                            principal.actorId,
+                            [],
+                            conditionId,
+                        );
+                        if (scope.length)
+                            reviewed.set(conditionId, fingerprint(scope));
+                    }
+                });
             const results = await evaluateCandidate(
                 checkout,
                 revision,
@@ -475,7 +494,14 @@ async function work(job: Job): Promise<Job | undefined> {
                 await renewing;
                 signal.throwIfAborted();
                 await tx((client) =>
-                    sendForReview(client, principal, lease, revision, results),
+                    sendForReview(
+                        client,
+                        principal,
+                        lease,
+                        revision,
+                        results,
+                        reviewed,
+                    ),
                 );
                 return;
             }

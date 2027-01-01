@@ -7,6 +7,7 @@ import {
     type ActionView,
     type ExecutionDirectory,
     type RunHistory,
+    type NodeView,
     type ExecutionEvent,
     type RunCommand,
     type RunState,
@@ -29,6 +30,7 @@ import { when, type Place } from "../resource.tsx";
 import { Shadow } from "./shadow.tsx";
 import { modes } from "../../../shared/hosted.ts";
 import { HostedAction } from "./hosted.tsx";
+import { Methods, Replacement } from "../methods/panel.tsx";
 import { PlanAction, supports } from "./plan.tsx";
 import { parseStudioCut, parseStudioTask } from "../../../shared/studio.ts";
 import { RunPreview } from "../studio/preview.tsx";
@@ -260,6 +262,7 @@ function ControlDialog({
     recheck: () => Promise<void>;
 }) {
     const { type, action, run } = control;
+    const [replacement, selectReplacement] = useState<NodeView>();
     const path = "/items/" + item.id + "/execution/runs/" + run.id;
     const available = eligibleNodes(directory, item, action.plan).filter(
         (n) => n.id !== run.nodeId,
@@ -297,7 +300,9 @@ function ControlDialog({
                 return;
             }
             warn(false);
-            const target = available.find((n) => n.id === data.get("node"));
+            const target = action.plan?.method
+                ? replacement
+                : available.find((n) => n.id === data.get("node"));
             const command: Omit<RunCommand, "operationId"> = {
                 type,
                 revision: run.revision,
@@ -347,7 +352,15 @@ function ControlDialog({
                         }
                     />
                 )}
-                {type === "reassign" && (
+                {type === "reassign" && action.plan?.method && (
+                    <Replacement
+                        item={item}
+                        key={run.id + ":" + run.revision}
+                        run={run}
+                        select={selectReplacement}
+                    />
+                )}
+                {type === "reassign" && !action.plan?.method && (
                     <label>
                         新执行身份
                         <select required name="node">
@@ -460,7 +473,7 @@ function Action({
             const eligible = eligibleNodes(directory, item, plan);
             if (eligible.some((n) => n.id === run.nodeId))
                 controls.push("retry");
-            if (eligible.some((n) => n.id !== run.nodeId))
+            if (plan.method || eligible.some((n) => n.id !== run.nodeId))
                 controls.push("reassign");
         }
     }
@@ -484,6 +497,8 @@ function Action({
                 {plan && (
                     <span className="meta">
                         L{plan.mode} {modes[plan.mode]}
+                        {plan.method &&
+                            ` · 方法 v${plan.method.version} · ${plan.method.id.slice(-8)} · ${plan.capability.key} v${plan.capability.version}`}
                         {plan.shadow ? " · 仅影子对照" : ""}
                     </span>
                 )}
@@ -747,6 +762,18 @@ function History({
                                     <Notice>
                                         事项已更新，请刷新事项后核对执行依据。
                                     </Notice>
+                                )}
+                                {value.itemRevision === item.revision && (
+                                    <Methods
+                                        item={item}
+                                        actions={value.actions}
+                                        ready={ready}
+                                        recheck={onChanged}
+                                        refresh={() => {
+                                            refresh();
+                                            onRunChanged();
+                                        }}
+                                    />
                                 )}
                                 {!value.actions.length && (
                                     <p className="muted">

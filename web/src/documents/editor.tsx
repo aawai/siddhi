@@ -51,6 +51,8 @@ import { goToNextCell, isInTable } from "@milkdown/kit/prose/tables";
 import { RichTools } from "./editor/rich-tools.tsx";
 import { MarkdownSource } from "./editor/source.tsx";
 import { reveal } from "./editor/selection.ts";
+import { patchTransaction } from "./editor/remote.ts";
+import { historyGuard } from "./editor/history-guard.ts";
 import { selectedText, type SelectionRange } from "./editor/text-range.ts";
 import { analyzeDocument } from "./editor/navigation/editor-content.ts";
 import { Navigation } from "./editor/navigation/panel.tsx";
@@ -60,6 +62,7 @@ export type { SelectionRange };
 
 type Props = {
     initial: Body;
+    incoming?: Body;
     documentId?: string;
     title?: string;
     saved?: Body;
@@ -71,7 +74,7 @@ type Props = {
     verifyAccess: (signal: AbortSignal) => Promise<void>;
     imageError: () => void;
     accessError: (reason: unknown, host: boolean) => void;
-    onSourceOpen: (open: boolean) => void;
+    onSourceOpen: (open: boolean, rich?: boolean) => void;
     onSelection: (selection: SelectionRange | null) => void;
 };
 
@@ -187,6 +190,7 @@ export function DocumentEditor(props: Props) {
     const { readOnly, focusRange } = props;
     const root = useRef<HTMLDivElement>(null);
     const latest = useRef(props);
+    const applying = useRef(false);
     useLayoutEffect(() => {
         latest.current = props;
     });
@@ -256,6 +260,7 @@ export function DocumentEditor(props: Props) {
             })
             .use(preset)
             .use(history)
+            .use($prose(() => historyGuard(warn)))
             .use($prose(() => identities()))
             .use(
                 $prose(
@@ -268,7 +273,7 @@ export function DocumentEditor(props: Props) {
                                     if (disposed) return;
                                     const { doc, selection } = view.state;
                                     const changed = !before.doc.eq(doc);
-                                    if (changed)
+                                    if (changed && !applying.current)
                                         latest.current.onChange(bodyFrom(doc));
                                     if (
                                         changed ||
@@ -310,6 +315,26 @@ export function DocumentEditor(props: Props) {
         });
     }, [editor, readOnly]);
     useLayoutEffect(() => {
+        if (!editor || !props.incoming || readOnly) return;
+        const view = editor.ctx.get(editorViewCtx);
+        if (latest.current.initial !== props.incoming) return;
+        const nextDoc = view.state.schema.nodeFromJSON(props.incoming);
+        const tr = patchTransaction(view.state, nextDoc)
+            .setMeta("addToHistory", false)
+            .setMeta("remoteRevision", true);
+        if (!tr.docChanged) return;
+        const previous = selectedText(view.state.selection);
+        applying.current = true;
+        try {
+            view.dispatch(tr);
+            const next = selectedText(view.state.selection);
+            if (previous && next?.quote !== previous.quote)
+                latest.current.onSelection(null);
+        } finally {
+            applying.current = false;
+        }
+    }, [editor, props.incoming, readOnly]);
+    useLayoutEffect(() => {
         if (!editor || !props.saved || readOnly) return;
         const view = editor.ctx.get(editorViewCtx);
         view.dispatch(
@@ -337,6 +362,7 @@ export function DocumentEditor(props: Props) {
                     {editor && !readOnly && <Toolbar editor={editor} />}
                     {editor && !readOnly && (
                         <RichTools
+                            onDialog={(open) => props.onSourceOpen(open, true)}
                             key={props.documentId}
                             accessError={props.accessError}
                             editor={editor}

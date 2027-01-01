@@ -1,10 +1,12 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { activeRevisionScope } from "../../../shared/items.ts";
 import { DecisionFields, readEvidence } from "./decision-fields.tsx";
 import type { StandardProps } from "../items/standard.ts";
 import { MaterialEditor, type Manifest } from "./materials.tsx";
 import { useExceptionWindow } from "./approvals.tsx";
 import { Dialog, Form } from "../ui.tsx";
+import { ApiError } from "../api.ts";
+import type { ConditionReport } from "../../../shared/suggestions.ts";
 
 type Item = StandardProps["item"];
 type Send = StandardProps["send"];
@@ -391,42 +393,146 @@ export function Verify({
     candidateId,
     condition,
     label,
+    report,
+    current,
+    reload,
 }: {
     send: Send;
     candidateId: string;
     condition: Agreement["conditions"][number];
     label: string;
+    report: ConditionReport;
+    current: boolean;
+    reload: () => void;
 }) {
+    const check =
+        report.candidateId === candidateId
+            ? report.checks.find((row) => row.conditionId === condition.id)
+            : undefined;
+    // Bind once, only after this item revision has a matching report. A
+    // pending round and its reopened candidate share an ID, not eligibility.
+    const [binding, setBinding] = useState<{
+        seen: string | null | undefined;
+    }>();
+    useEffect(() => {
+        if (!binding && current && check)
+            setBinding({
+                seen:
+                    check.state === "changed"
+                        ? undefined
+                        : check.dependencyDigest,
+            });
+    }, [binding, current, check]);
+    if (!binding) return null;
+    const { seen } = binding;
+    const blocked =
+        !current ||
+        !check ||
+        check.state === "draft" ||
+        check.state === "basis" ||
+        check.state === "clause" ||
+        check.state === "blocked";
+    const changed = seen !== check?.dependencyDigest;
+    const dependencies = report.dependencies.filter(
+        (d) => !check?.excluded.includes(d.id),
+    );
     return (
-        <Form
-            className="delivery-verify"
-            submit={`记录 ${label}`}
-            onSubmit={(data) =>
-                send({
-                    type: "verify",
-                    candidateId,
-                    conditionId: condition.id,
-                    conditionRevision: condition.revision,
-                    verdict: data.get("verdict") as "pass" | "fail",
-                    body: String(data.get("body")),
-                })
-            }
-        >
-            <label>
-                {label} 结果
-                <select name="verdict" required defaultValue="">
-                    <option value="" disabled>
-                        请选择
-                    </option>
-                    <option value="pass">通过</option>
-                    <option value="fail">未通过</option>
-                </select>
-            </label>
-            <label>
-                {label} 证据
-                <textarea name="body" rows={1} required maxLength={100000} />
-            </label>
-        </Form>
+        <>
+            {(blocked || changed || dependencies.length > 0) && (
+                <div className="stack">
+                    {dependencies.length > 0 && (
+                        <p className="meta">
+                            {label} 核验依据：
+                            {dependencies
+                                .map(
+                                    (d) =>
+                                        d.title +
+                                        (d.version
+                                            ? " · V" + d.version
+                                            : "（待就绪）"),
+                                )
+                                .join("、")}
+                        </p>
+                    )}
+                    {blocked ? (
+                        <p className="notice">
+                            请先核对当前约定、条款与依赖状态。
+                        </p>
+                    ) : (
+                        changed && (
+                            <p className="notice">
+                                依赖版本已变化，请核验最新版本后再记录本条证据。
+                            </p>
+                        )
+                    )}
+                    <div className="row wrap">
+                        <button type="button" onClick={reload}>
+                            更新 {label} 依赖
+                        </button>
+                        {changed && !blocked && (
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    setBinding({
+                                        seen: check?.dependencyDigest,
+                                    })
+                                }
+                            >
+                                已按最新依赖重新核验 {label}
+                            </button>
+                        )}
+                    </div>
+                </div>
+            )}
+            <Form
+                className="delivery-verify"
+                submitDisabled={blocked || changed}
+                submit={`记录 ${label}`}
+                onSubmit={async (data) => {
+                    if (blocked || changed)
+                        throw new ApiError(422, {
+                            code: "DEPENDENCY_STALE",
+                            message: "请先核对约定和当前依赖再记录证据。",
+                            details: {},
+                        });
+                    try {
+                        await send({
+                            type: "verify",
+                            candidateId,
+                            conditionId: condition.id,
+                            conditionRevision: condition.revision,
+                            ...(seen ? { dependencyDigest: seen } : {}),
+                            verdict: data.get("verdict") as "pass" | "fail",
+                            body: String(data.get("body")),
+                        });
+                    } catch (error) {
+                        if (error instanceof ApiError && error.status === 422)
+                            reload();
+                        throw error;
+                    }
+                }}
+            >
+                <label>
+                    {label} 结果
+                    <select name="verdict" required defaultValue="">
+                        <option value="" disabled>
+                            请选择
+                        </option>
+                        <option value="pass">通过</option>
+                        <option value="fail">未通过</option>
+                    </select>
+                </label>
+                <label>
+                    {label} 证据
+                    <textarea
+                        name="body"
+                        rows={1}
+                        required
+                        maxLength={100000}
+                    />
+                </label>
+            </Form>
+        </>
     );
 }
 

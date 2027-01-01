@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { comments, graph, targets } from "../../shared/graph.ts";
+import { conditionReport } from "../../shared/suggestions.ts";
 import type { ItemDetail, Receipt } from "../../shared/items.ts";
 import { database } from "../support/database.ts";
 import { threePeople, rejected } from "../support/identity.ts";
@@ -252,21 +253,30 @@ test("S03: replacing a signed prerequisite requires fresh parent evidence and si
             flow.path + "/commands",
             command((await flow.read()).revision, input),
         );
+    async function proof(index: number) {
+        const { checks } = conditionReport.parse(
+            await b.read(flow.path + "/condition-review"),
+        );
+        return {
+            ...flow.verify(index),
+            dependencyDigest: checks[index].dependencyDigest,
+        };
+    }
     async function verify() {
         for (const index of draft.agreements.at(-1)!.conditions.keys())
-            await b.json(await post(b, flow.verify(index)));
+            await b.json(await post(b, await proof(index)));
         await b.json(await post(b, flow.review()));
         return flow.read();
     }
     for (const index of draft.agreements.at(-1)!.conditions.keys())
-        await b.json(await post(b, flow.verify(index)));
+        await b.json(await post(b, await proof(index)));
     const beforeReview = await a.write<Receipt>(
         childPath + "/commands",
         command(first.revision, { type: "reopen" }),
     );
     const second = await deliver(beforeReview.revision, "第二版");
     await rejected(await post(b, flow.review()), 422, "INVALID_TRANSITION");
-    await b.json(await post(b, flow.verify(0)));
+    await b.json(await post(b, await proof(0)));
     await rejected(await post(b, flow.review()), 422, "INVALID_TRANSITION");
     assert.deepEqual((await flow.read()).rounds, []);
     const round = await verify();

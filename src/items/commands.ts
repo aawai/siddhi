@@ -22,6 +22,7 @@ import { publication, requireSettled } from "../delivery/publication.ts";
 import { discuss, reselect, staleDecision } from "./discussion.ts";
 
 import { indexItem } from "../search/index.ts";
+import { authorizeInstance } from "../knowledge/instances.ts";
 
 export async function executeItem(
     client: PoolClient,
@@ -178,7 +179,17 @@ export async function commandItem(
             operationId: input.operationId,
         },
         { id, ...input, adoptionRunId, delegatedRunId },
-        (resource) => authorizeItem(client, actorId, resource, true),
+        async (resource) => {
+            await authorizeItem(client, actorId, resource, true);
+            if (input.type === "propose")
+                await authorizeInstance(
+                    client,
+                    actorId,
+                    resource,
+                    input.operationId,
+                    true,
+                );
+        },
         async () => {
             const extra = await executeItem(
                 client,

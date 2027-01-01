@@ -16,6 +16,7 @@ import { dirname, isAbsolute, join, normalize } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { commitSha } from "../../shared/git-reference.ts";
+import { sourcePath } from "../../shared/branches.ts";
 import {
     type GitCheckout,
     type GitFile,
@@ -24,7 +25,7 @@ import {
     type SourceRevision,
 } from "../../shared/git.ts";
 import { pathRule } from "../../shared/execution.ts";
-import { fingerprint, invalid, Rejection, sha256 } from "../write.ts";
+import { fingerprint, invalid, notFound, Rejection, sha256 } from "../write.ts";
 
 const execute = promisify(execFile);
 const upstream = z
@@ -125,23 +126,32 @@ async function isolated<T>(
         git: (...args: string[]) => Promise<string>,
         directory: string,
         raw: (...args: string[]) => Promise<Buffer>,
+        command: (args: string[], input: string) => Promise<Buffer>,
     ) => Promise<T>,
+    signal?: AbortSignal,
 ) {
     requireRemote(repository);
     const local = isAbsolute(repository);
     const cwd = await mkdtemp(join(tmpdir(), "siddhi-git-"));
     const env = gitEnvironment(cwd, local);
-    async function raw(...args: string[]) {
-        const { stdout } = await execute("git", [...isolatedConfig, ...args], {
+    async function command(args: string[], input?: string) {
+        const running = execute("git", [...isolatedConfig, ...args], {
             cwd,
             env,
             timeout: 30000,
+            signal,
             killSignal: "SIGKILL",
             maxBuffer: 2 * 1024 * 1024,
             encoding: "buffer",
         });
-        return stdout;
+        if (input !== undefined) {
+            const stdin = running.child.stdin!;
+            stdin.on("error", () => running.child.kill("SIGKILL"));
+            stdin.end(input);
+        }
+        return (await running).stdout;
     }
+    const raw = (...args: string[]) => command(args);
     async function git(...args: string[]) {
         return new TextDecoder("utf-8", {
             fatal: true,
@@ -161,7 +171,7 @@ async function isolated<T>(
                 ).trim() !== "true")
         )
             invalid("仅允许已授权的裸仓库");
-        return await run(git, cwd, raw);
+        return await run(git, cwd, raw, command);
     } catch (error) {
         if (error instanceof Rejection) throw error;
         if (
@@ -182,7 +192,7 @@ async function isolated<T>(
         await rm(cwd, { recursive: true, force: true });
     }
 }
-// Run only against an isolated object database reconstructed by withCandidate.
+// Run only against an isolated object database reconstructed from a frozen input.
 // Keep credentials out of argv, Git configuration files and error messages.
 export function publicationRemote(
     repository: string,
@@ -196,9 +206,15 @@ export function publicationRemote(
         deadline.throwIfAborted();
         const env: NodeJS.ProcessEnv = gitEnvironment(cwd, false);
         if (authorization) {
-            env.GIT_CONFIG_COUNT = "1";
+            // Give receive-pack a fresh connection. On a reused discovery
+            // connection libcurl can retry the POST after a lost response.
+            env.GIT_CONFIG_COUNT = "3";
             env.GIT_CONFIG_KEY_0 = "http.extraHeader";
             env.GIT_CONFIG_VALUE_0 = "Authorization: Basic " + authorization;
+            env.GIT_CONFIG_KEY_1 = "http.version";
+            env.GIT_CONFIG_VALUE_1 = "HTTP/1.1";
+            env.GIT_CONFIG_KEY_2 = "http.extraHeader";
+            env.GIT_CONFIG_VALUE_2 = "Connection: close";
         }
         const child = spawn("git", [...isolatedConfig, ...args], {
             cwd,
@@ -246,6 +262,25 @@ export function publicationRemote(
         }
     }
     return {
+        async head(ref: string) {
+            const name = "refs/heads/" + ref;
+            const lines = await run([
+                "ls-remote",
+                "--refs",
+                "--",
+                repository,
+                name,
+            ]);
+            let head: string | null = null;
+            for (const line of lines.split("\n")) {
+                const [sha, target] = line.split("\t");
+                if (target !== name) continue;
+                if (head || !commitSha.safeParse(sha).success)
+                    invalid("无法核对远程分支");
+                head = sha;
+            }
+            return head;
+        },
         async verify(
             base: string,
             baseline: string,
@@ -499,6 +534,224 @@ async function fetchBaseline(git: Git, { repository, baseline }: GitCheckout) {
     )
         invalid("无法复现基线");
 }
+type BranchRemote = {
+    verify: (base: string, baseline: string, ref: string) => Promise<void>;
+    create: (
+        ref: string,
+        commit: string,
+        authorization: string,
+    ) => Promise<void>;
+};
+export function withBranchRemote<T>(
+    checkout: GitCheckout,
+    signal: AbortSignal,
+    run: (remote: BranchRemote) => Promise<T>,
+) {
+    return isolated(
+        checkout.repository,
+        async (git, cwd) => {
+            signal.throwIfAborted();
+            await fetchBaseline(git, checkout);
+            return run(publicationRemote(checkout.repository, cwd, signal));
+        },
+        signal,
+    );
+}
+
+// Observation never fetches the source commit. It may no longer be
+// advertised, and there may be no local checkout after a restore.
+export function readBranchHead(
+    repository: string,
+    ref: string,
+    signal: AbortSignal,
+) {
+    return isolated(
+        repository,
+        async (_git, cwd) =>
+            publicationRemote(repository, cwd, signal).head(ref),
+        signal,
+    );
+}
+
+// Stream one directory at a time. Only descend through eligible paths and
+// never pass a pathname to Git: ls-tree pathspec support varies by version.
+async function* sourceEntries(
+    cwd: string,
+    checkout: GitCheckout,
+    path: string | undefined,
+    signal: AbortSignal,
+) {
+    const { baseline, paths } = checkout;
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+    const pending = [{ tree: baseline, prefix: "" }];
+    let directories = 0;
+    while (pending.length) {
+        const { tree, prefix } = pending.pop()!;
+        deadline.throwIfAborted();
+        const child = spawn(
+            "git",
+            [...isolatedConfig, "ls-tree", "-lz", tree],
+            {
+                cwd,
+                env: gitEnvironment(cwd, false),
+                signal: deadline,
+                killSignal: "SIGKILL",
+                stdio: ["ignore", "pipe", "ignore"],
+            },
+        );
+        const done = once(child, "close").then(
+            ([code]) => code === 0,
+            () => false,
+        );
+        let tail = "";
+        let skipping = false;
+        child.stdout.setEncoding("utf8");
+        try {
+            for await (const chunk of child.stdout) {
+                const buffer: string = tail + chunk;
+                let start = 0;
+                for (;;) {
+                    const end = buffer.indexOf("\0", start);
+                    if (end < 0) break;
+                    const line = buffer.slice(start, end);
+                    start = end + 1;
+                    if (skipping) {
+                        skipping = false;
+                        continue;
+                    }
+                    const match =
+                        /^(040000 tree|100(?:644|755) blob) ([\da-f]+) +(\d+|-)\t(.+)$/u.exec(
+                            line,
+                        );
+                    if (!match) continue;
+                    const [, kind, oid, length, name] = match;
+                    const file = prefix + name;
+                    if (
+                        name.includes("\ufffd") ||
+                        !sourcePath.safeParse(file).success
+                    )
+                        continue;
+                    if (kind === "040000 tree") {
+                        const folder = file + "/";
+                        if (matches(folder, paths.deny)) continue;
+                        const needed =
+                            path === undefined
+                                ? matches(folder, paths.allow) ||
+                                  paths.allow.some((rule) =>
+                                      rule.startsWith(folder),
+                                  )
+                                : path.startsWith(folder);
+                        if (!needed) continue;
+                        if (++directories > 4096)
+                            invalid("基线目录过多，请缩小检出路径");
+                        pending.push({ tree: oid, prefix: folder });
+                    } else if (
+                        (path === undefined || file === path) &&
+                        allowed(file, paths) &&
+                        length !== "-" &&
+                        Number(length) <= 524288
+                    ) {
+                        yield { file, oid, size: Number(length) };
+                    }
+                }
+                // An oversized unterminated name cannot fit the path contract.
+                // Discard the rest of this record rather than accumulating it.
+                if (buffer.length - start > 1280) skipping = true;
+                tail = skipping ? "" : buffer.slice(start);
+            }
+            if (!(await done) || tail || skipping) invalid("无法核对基线目录");
+        } finally {
+            if (child.exitCode === null && child.signalCode === null)
+                child.kill("SIGKILL");
+            await done;
+        }
+    }
+}
+
+// Read blobs in bounded batches so the listing never advertises unusable files.
+export async function readSource(
+    checkout: GitCheckout,
+    path: string | undefined,
+    signal: AbortSignal,
+) {
+    const { repository, baseline, paths } = checkout;
+    if (
+        path !== undefined &&
+        (!sourcePath.safeParse(path).success || !allowed(path, paths))
+    )
+        notFound();
+    if (!paths.allow.length) return { baseline, files: [] };
+    return isolated(
+        repository,
+        async (git, cwd, _raw, command) => {
+            signal.throwIfAborted();
+            await fetchBaseline(git, checkout);
+            const files: string[] = [];
+            const batch: { oid: string; file: string; size: number }[] = [];
+            const decoder = new TextDecoder("utf-8", {
+                fatal: true,
+                ignoreBOM: true,
+            });
+            let bytes = 0,
+                total = 0,
+                count = 0;
+            let text: string | undefined;
+            async function load() {
+                signal.throwIfAborted();
+                const data = await command(
+                    ["cat-file", "--batch"],
+                    batch.map((entry) => entry.oid + "\n").join(""),
+                );
+                let start = 0;
+                for (const { oid, file, size } of batch) {
+                    const end = data.indexOf(10, start);
+                    if (
+                        end < 0 ||
+                        data.toString("ascii", start, end) !==
+                            `${oid} blob ${size}` ||
+                        data[end + 1 + size] !== 10
+                    )
+                        invalid("无法核对基线文件");
+                    const body = data.subarray(end + 1, end + 1 + size);
+                    start = end + 2 + size;
+                    let value: string;
+                    try {
+                        value = decoder.decode(body);
+                    } catch (error) {
+                        if (error instanceof TypeError) continue;
+                        throw error;
+                    }
+                    if (/[^\P{Cc}\t\n\r\f]/u.test(value)) continue;
+                    if (path === undefined) files.push(file);
+                    else text = value;
+                }
+                bytes = 0;
+                batch.length = 0;
+            }
+            for await (const entry of sourceEntries(
+                cwd,
+                checkout,
+                path,
+                signal,
+            )) {
+                const { size } = entry;
+                total += size;
+                if (++count > 2048 || total > 32 * 1024 * 1024)
+                    invalid("基线文件过多或过大，请缩小检出路径");
+                if (bytes + size > 1024 * 1024) await load();
+                batch.push(entry);
+                bytes += size;
+                if (path !== undefined) break;
+            }
+            if (batch.length) await load();
+            if (path === undefined) return { baseline, files: files.sort() };
+            if (text === undefined) notFound();
+            return { baseline, path, text };
+        },
+        signal,
+    );
+}
+
 async function inspectIndex(
     git: Git,
     { baseline, paths }: GitCheckout,
