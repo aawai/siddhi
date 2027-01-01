@@ -2,6 +2,7 @@ import type { PoolClient } from "pg";
 import { handoffHistory } from "../../shared/handoffs.ts";
 import type { HandoffRequest } from "../../shared/team.ts";
 import { abandon } from "../delivery/candidates.ts";
+import { requireSettled } from "../delivery/publication.ts";
 import { resourceAccess } from "../identity/access.ts";
 import { authorizeItem, getItem, itemScope } from "../items/store.ts";
 import { applyOnce, forbidden, invalid, Rejection } from "../write.ts";
@@ -18,6 +19,7 @@ export async function itemHandoffs(
         `select id,item_id as "itemId",item_revision as "itemRevision",
             from_id as "fromId",to_id as "toId",issuer_id as "issuerId",
             agreement_id as "agreementId",candidate_id as "candidateId",accepted_id as "acceptedId",
+            delivered_id as "deliveredId",published_id as "publishedId",
             progress,blockers,next_step as next,to_json(created_at) as "createdAt"
          from handoffs where item_id=$1 and ($2 or $3 in (from_id,to_id,issuer_id))
          order by item_revision desc`,
@@ -56,14 +58,15 @@ export async function handoff(
             const closed =
                 item.status === "done" || item.status === "cancelled";
             if (closed && !owner) invalid("已结束的事项只能移交负责人");
+            await requireSettled(client, item);
             const fromId = owner ? ownerId : (assigneeId ?? ownerId);
             if (fromId === toId) invalid("请指定其他接手人");
             await resourceAccess(client, itemScope(item), toId, true);
             const revision = item.revision + 1;
             const { rows } = await client.query<{ id: string }>(
                 `insert into handoffs(workspace_id,item_id,item_revision,from_id,to_id,issuer_id,
-                    agreement_id,candidate_id,accepted_id,progress,blockers,next_step)
-                 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id`,
+                    agreement_id,candidate_id,accepted_id,progress,blockers,next_step,delivered_id,published_id)
+                 values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) returning id`,
                 [
                     workspaceId,
                     id,
@@ -77,6 +80,8 @@ export async function handoff(
                     progress,
                     blockers,
                     next,
+                    item.deliveredId,
+                    item.publishedId,
                 ],
             );
             // Retire even pending drafts: a transfer back must not resurrect

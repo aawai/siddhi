@@ -1,8 +1,6 @@
 import { Hono } from "hono";
 import { approvalRequest } from "../../shared/approvals.ts";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import type { PoolClient } from "pg";
 import {
     hostedPlan,
@@ -16,21 +14,16 @@ import { capabilityFor } from "../execution/identity.ts";
 import { stale } from "../execution/policy.ts";
 import { claimAction, listActions } from "../execution/service.ts";
 import { resolveGitInput } from "../git/service.ts";
-import { getItem } from "../items/store.ts";
+import { getItem, type Item } from "../items/store.ts";
+import { readDelegation, requireMode } from "../delegation/policy.ts";
+import { criteria } from "./criteria.ts";
 import { openChannel } from "../models/channel.ts";
 import { modelGate } from "../models/gate.ts";
 import { enqueueHosted } from "../models/host.ts";
 import { readDirectory } from "../models/settings.ts";
-import { preflightSandbox } from "../sandbox/runtime.ts";
-import {
-    fingerprint,
-    forbidden,
-    invalid,
-    notFound,
-    replay,
-    Rejection,
-} from "../write.ts";
-import { agentOptions, safePath } from "./protocol.ts";
+import { preflight } from "./preflight.ts";
+import { fingerprint, forbidden, invalid, notFound, replay } from "../write.ts";
+import { safePath } from "./protocol.ts";
 import { publishableRef, writable } from "./publish.ts";
 import { launchHosted } from "./run.ts";
 
@@ -60,7 +53,7 @@ async function scope(
 async function options(
     c: RequestContext,
     client: PoolClient,
-    item: { id: string; workspaceId: string },
+    item: Item,
 ): Promise<HostedOptions> {
     const { enabled, generation, models, providers } = await readDirectory(
         client,
@@ -76,6 +69,7 @@ async function options(
     ]);
     return {
         enabled,
+        delegation: await readDelegation(client, item),
         generation,
         executors: (["omp", "codex"] as const).filter((e) => binary(e)),
         writable: rows
@@ -134,6 +128,8 @@ async function validate(
     plan: HostedPlan,
 ) {
     const item = await scope(c, client, actorId, true);
+    if (plan.mode >= 2 && !plan.modeToken) invalid("请重新核对委托上限");
+    await requireMode(client, item, plan.mode, plan.modeToken);
     const { definition } = await capabilityFor(
         client,
         item.workspaceId,
@@ -191,7 +187,7 @@ async function validate(
         )
     )
         invalid("请逐个指定独立的只读文件，不允许工程启动配置或受限路径");
-    return { item, model };
+    return { item, model, checks: await criteria(client, item, plan) };
 }
 
 hostedRoutes.post(endpoint, async (c) => {
@@ -247,34 +243,20 @@ hostedRoutes.post(endpoint, async (c) => {
     const channel = await openChannel(db, item.workspaceId, shutdown);
     let started = false;
     try {
-        const workspace = await mkdtemp(join(tmpdir(), "siddhi-preflight-"));
-        try {
-            await preflightSandbox({
-                ...agentOptions(executable, plan, model),
-                workspace,
-                gatewaySocket: channel.gatewaySocket,
-                signal: shutdown,
-                deadline: new Date(Date.now() + 15000),
-                onLine() {
-                    throw new Error("Unexpected preflight output");
-                },
-            });
-        } catch {
-            throw new Rejection(
-                503,
-                "SANDBOX_UNAVAILABLE",
-                "执行隔离预检未通过，未派发任务",
-            );
-        } finally {
-            await rm(workspace, { recursive: true, force: true });
-        }
+        await preflight(
+            executable,
+            plan,
+            model,
+            channel.gatewaySocket,
+            shutdown,
+        );
         const { action, job } = await modelGate(
             db.pool,
             item.workspaceId,
         ).decide(() =>
             authorized(c, async (client, actor) => {
                 shutdown.throwIfAborted();
-                await validate(c, client, actor.id, plan);
+                const { checks } = await validate(c, client, actor.id, plan);
                 const { action, principal, replayed } = await enqueueHosted(
                     client,
                     actor.id,
@@ -295,12 +277,12 @@ hostedRoutes.post(endpoint, async (c) => {
                     generation,
                     authGeneration,
                 });
-                return { action, job: { principal, lease } };
+                return { action, job: { principal, lease, checks } };
             }),
         );
         if (job) {
             launchHosted({
-                pool: db.pool,
+                db,
                 shutdown,
                 ...job,
                 plan,

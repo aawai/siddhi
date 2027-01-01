@@ -155,7 +155,8 @@ export async function codex(rpc: Rpc, message: string, instructions: string) {
                 call.threadId === threadId &&
                     call.turnId === turn.id &&
                     !calls.has(call.callId) &&
-                    calls.size < 100,
+                    // The protocol enforces 100 files; L4 also registers one plan.
+                    calls.size < 101,
             );
             calls.add(call.callId);
             const complete = await rpc.approve(call.arguments);
@@ -166,7 +167,7 @@ export async function codex(rpc: Rpc, message: string, instructions: string) {
                     contentItems: [
                         {
                             type: "inputText",
-                            text: "File staged successfully. Finish now.",
+                            text: "Saved. Continue any remaining planned writes; otherwise finish now.",
                         },
                     ],
                 },

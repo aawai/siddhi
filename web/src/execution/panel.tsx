@@ -26,6 +26,8 @@ import { Dialog, Form, Notice } from "../ui.tsx";
 import { useIntent } from "../operations.ts";
 import { planningScope, ReadResult, useRead } from "../planning/read.tsx";
 import { when, type Place } from "../resource.tsx";
+import { Shadow } from "./shadow.tsx";
+import { modes } from "../../../shared/hosted.ts";
 import { HostedAction } from "./hosted.tsx";
 import { PlanAction, supports } from "./plan.tsx";
 import "./execution.css";
@@ -371,8 +373,7 @@ function ControlDialog({
                             <Event event={question} itemId={item.id} />
                         )}
                         <p>
-                            工具执行请求只有精确答复「批准」才会放行，其他答复均不放行。普通提问可直接回答。模型、推送和
-                            PR 仍须在「动作审批」中分别决定。
+                            文件写入只有精确答复「批准」才会放行。业务或越权问题的答复只留作记录；如需调整，请重新核对约定再委托。
                         </p>
                         {invalidAnswer && (
                             <Notice>
@@ -413,6 +414,13 @@ function Action({
     const recheck = useIntent();
     const { plan, runs } = action;
     const run = runs[0];
+    const shadow =
+        plan?.shadow && run?.state === "submitted"
+            ? run.events.findLast(
+                  (e) => !e.isolated && "patch" in e.payload && e.payload.patch,
+              )?.payload
+            : undefined;
+    const checkout = plan?.materials.find((m) => m.type === "git");
     const controls: Control["type"][] = [];
     if (run && owner) {
         if (run.state === "waiting" && !run.answered && !action.missing.length)
@@ -423,6 +431,7 @@ function Action({
             controls.push("reconcile");
         if (
             plan &&
+            !plan.model &&
             !action.missing.length &&
             ["failed", "stopped"].includes(run.state) &&
             run.generation <= plan.limits.retries &&
@@ -452,6 +461,12 @@ function Action({
         <section className="exec-action stack">
             <div className="row between wrap">
                 <h3>{plan?.title ?? "受限行动"}</h3>
+                {plan && (
+                    <span className="meta">
+                        L{plan.mode} {modes[plan.mode]}
+                        {plan.shadow ? " · 仅影子对照" : ""}
+                    </span>
+                )}
                 {!run && (
                     <span className="meta">
                         {action.state === "waiting"
@@ -536,12 +551,23 @@ function Action({
                     run.state,
                 ) && (
                     <p className="meta">
-                        {plan.executor} ·
-                        刷新进展查看提问和检查点，逐个确认文件写入。请在「动作审批」中核对本次运行的模型授权（一次批准，最多调用{" "}
-                        {plan.limits.maxCalls} 次）。推送分支和创建 PR
-                        须分别审批。
+                        {plan.executor} · 刷新进展查看提问和检查点。
+                        {plan.mode < 3
+                            ? "逐个确认文件写入。"
+                            : "按规则自检；每次修正需重新审批。"}
+                        请在「动作审批」中核对模型授权，合计最多调用{" "}
+                        {plan.limits.maxCalls} 次。
+                        {plan.hosted.delivery === "pull_request" &&
+                            "推送分支和创建 PR 须分别审批。"}
                     </p>
                 )}
+            {shadow && "patch" in shadow && shadow.patch && checkout && (
+                <Shadow
+                    itemId={item.id}
+                    checkoutId={checkout.id}
+                    patch={shadow.patch}
+                />
+            )}
             {controls.length > 0 && (
                 <div className="row wrap">
                     {controls.map((type) => (
@@ -589,7 +615,7 @@ function History({
     const overview = useRead(
         "/items/" + item.id + "/execution",
         executionOverview,
-        scope + item.revision,
+        scope + item.revision + ":" + checkoutVersion,
         (reason) => {
             if (reason instanceof ApiError && reason.status === 404) onDenied();
         },
@@ -763,7 +789,7 @@ export function ExecutionPanel(props: Props) {
                 if (e.target === e.currentTarget) show(e.currentTarget.open);
             }}
         >
-            <summary>
+            <summary id={"execution-" + props.item.id}>
                 <Waypoints /> 行动与运行
             </summary>
             {open && (

@@ -8,6 +8,21 @@
 .delivery-panel .stack {
     gap: var(--panel-gap);
 }
+.delivery-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+    gap: 0.5rem;
+    padding-block: 0.6rem;
+    border-block: 1px solid var(--border);
+    font-variant-numeric: tabular-nums;
+}
+.delivery-facts strong {
+    color: var(--accent);
+}
+.delivery-panel .delivery-round,
+.delivery-panel .delivery-round > * {
+    min-width: 0;
+}
 .delivery-panel summary {
     color: var(--accent);
     line-height: var(--row-height);

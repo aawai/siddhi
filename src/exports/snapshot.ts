@@ -84,7 +84,7 @@ const tables = {
         from item_comments c left join va a on a.id=c.anchor_id where item_id in (select id from vi) order by c.id`,
     agreements: `select g.id,item_id,version,status,author_id,acceptor_id,created_at,
         (select jsonb_object_agg(key,value) from jsonb_each(snapshot)
-            where key in ('goal','description','scope','exclusions','preserve','endpoint','assigneeId','signerIds','independent')) ||
+            where key in ('goal','description','scope','exclusions','preserve','endpoint','assigneeId','signerIds','independent','verifierId','publishTarget')) ||
         jsonb_build_object('sourceRevision',case when exists(
             select from vi i left join va a on a.id=i.anchor_id where i.id=g.item_id and i.anchor_id is not null and a.id is null
             union all select from item_source_history h left join va a on a.id=h.anchor_id where h.item_id=g.item_id and a.id is null
@@ -92,7 +92,7 @@ const tables = {
             select d.id from jsonb_array_elements_text(snapshot->'decisionIds') with ordinality x(value,n)
             join decisions d on d.id=x.value::uuid join questions q on q.id=d.question_id and q.item_id=g.item_id order by x.n
         )) as snapshot from vg g order by g.id`,
-    conditions: `select agreement_id,id,revision,ordinal,body,required from conditions where agreement_id in (select id from vg) order by agreement_id,ordinal`,
+    conditions: `select agreement_id,id,revision,ordinal,body,required,policy from conditions where agreement_id in (select id from vg) order by agreement_id,ordinal`,
     clauses: `select * from vc order by id`,
     condition_clauses: `select item_id,agreement_id,condition_id,clause_id from condition_clauses
         where agreement_id in (select id from vg) and clause_id in (select id from vc) order by agreement_id,condition_id,clause_id`,
@@ -102,7 +102,9 @@ const tables = {
         where agreement_id in (select id from vg) and clause_id in (select id from vc) order by id`,
     git_revisions: `select id,item_id,actor_id,checkout_id,baseline,commit_sha,digest,files,patch,created_at from git_revisions where item_id in (select id from vi) order by id`,
     git_events: `select id,item_id,revision_id,commit_sha,source,payload,created_at from git_events where item_id in (select id from vi) order by id`,
-    candidates: `select c.id,item_id,agreement_id,version,parent_id,author_id,body,digest,status,created_at,git_revision_id,array(
+    revision_scopes: `select id,item_id,agreement_id,source_id,item_revision,author_id,first_line,last_line,reason,created_at
+        from revision_scopes where agreement_id in (select id from vg) order by item_id,item_revision`,
+    candidates: `select c.id,item_id,agreement_id,version,parent_id,author_id,body,digest,status,created_at,git_revision_id,revision_scope_id,restored_from,array(
         select json_build_object('decisionId',d.id,'change',x.value->>'change','evidence',x.value->>'evidence')
         from jsonb_array_elements(c.implementations) with ordinality x(value,n) join decisions d on d.id=(x.value->>'decisionId')::uuid
         join questions q on q.id=d.question_id and q.item_id=c.item_id order by x.n) as implementations
@@ -111,12 +113,19 @@ const tables = {
     candidate_sources: `select s.item_id,s.candidate_id,s.document_id,s.revision,r.digest,s.url,s.version from candidate_sources s
         left join document_revisions r using(document_id,revision) where item_id in (select id from vi)
         and (s.document_id is null or s.document_id in (select id from vd)) order by candidate_id,ordinal`,
-    evidence: `select id,item_id,item_revision,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body,created_at,${dependencies("e")} from evidence e where agreement_id in (select id from vg) order by id`,
+    evidence: `select id,item_id,item_revision,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body,created_at,delegated_run_id,${dependencies("e")} from evidence e where agreement_id in (select id from vg) order by id`,
     review_rounds: `select id,item_id,item_revision,agreement_id,candidate_id,status,created_at,${dependencies("r")} from review_rounds r where agreement_id in (select id from vg) order by id`,
-    round_evidence: `select round_id,candidate_id,condition_id,evidence_id from round_evidence where round_id in
+    round_evidence: `select round_id,candidate_id,condition_id,evidence_id,exception_id from round_evidence where round_id in
         (select id from review_rounds where agreement_id in (select id from vg)) order by round_id,condition_id`,
+    quality_exceptions: `select id,item_id,agreement_id,candidate_id,condition_id,condition_revision,evidence_id,author_id,
+        reason,follow_up,expires_at,created_at,generation=(select generation from installation) as current_generation from quality_exceptions where agreement_id in (select id from vg) order by id`,
+    publication_approvals: `select p.id,p.item_id,p.candidate_id,p.round_id,p.author_id,p.target,p.digest,p.expires_at,p.created_at,p.withdrawn_at,
+        case when p.status='pending' and (p.expires_at<=clock_timestamp() or p.generation<>t.generation) then 'unknown' else p.status end as status
+        from publication_approvals p cross join installation t where p.item_id in (select id from vi) order by p.id`,
+    publication_receipts: `select id,approval_id,author_id,identifier,evidence,outcome,reconciled,created_at from publication_receipts
+        where approval_id in (select id from publication_approvals where item_id in (select id from vi)) order by id`,
     signatures: `select id,item_id,round_id,signer_id,verdict,reason,created_at from signatures where item_id in (select id from vi) order by id`,
-    handoffs: `select id,item_id,item_revision,from_id,to_id,issuer_id,agreement_id,candidate_id,accepted_id,progress,blockers,next_step,created_at from vh order by id`,
+    handoffs: `select id,item_id,item_revision,from_id,to_id,issuer_id,agreement_id,candidate_id,accepted_id,delivered_id,published_id,progress,blockers,next_step,created_at from vh order by id`,
     attachments: `select * from vf order by id`,
     receipts: `select id,actor_id,command,operation_id,resource_id,result->'revision' as revision,created_at from receipts
         where workspace_id=$1 and actor_id=$2 and resource_id in (

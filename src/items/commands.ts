@@ -3,7 +3,12 @@ import type { ItemCommand } from "../../shared/items.ts";
 import { canCommand } from "../../shared/transitions.ts";
 import { applyOnce, forbidden, invalid, Rejection } from "../write.ts";
 import { abandon, quickResult } from "../delivery/candidates.ts";
-import { invalidateRound, sign, staleSignature } from "../delivery/review.ts";
+import {
+    grantRevision,
+    invalidateRound,
+    sign,
+    staleSignature,
+} from "../delivery/review.ts";
 import { authorizeItem, getItem, type Item } from "./store.ts";
 import {
     activeAgreement,
@@ -13,6 +18,7 @@ import {
     recheckForResume,
 } from "../delivery/agreements.ts";
 import { manualDelivery } from "../delivery/manual.ts";
+import { publication, requireSettled } from "../delivery/publication.ts";
 import { discuss, reselect, staleDecision } from "./discussion.ts";
 
 import { indexItem } from "../search/index.ts";
@@ -23,6 +29,7 @@ export async function executeItem(
     actorId: string,
     command: ItemCommand,
     adoptionRunId?: string,
+    delegatedRunId?: string,
 ) {
     const owner = actorId === item.ownerId;
     if (command.revision !== item.revision) {
@@ -36,6 +43,14 @@ export async function executeItem(
     }
     if (!canCommand(item.status, command.type)) invalid("当前状态不允许此操作");
     if (item.kind === "quick" && !owner) forbidden();
+    if (
+        delegatedRunId &&
+        command.type !== "verify" &&
+        command.type !== "requestReview"
+    )
+        forbidden();
+    if (command.type !== "recordPublish" && command.type !== "approvePublish")
+        await requireSettled(client, item);
     switch (command.type) {
         case "start":
             if (!owner && actorId !== item.assigneeId) forbidden();
@@ -61,6 +76,19 @@ export async function executeItem(
         case "reopen":
             if (!owner) forbidden();
             if (item.kind === "standard") await recheckForResume(client, item);
+            if (command.type === "reopen" && command.correction) {
+                const { sourceId, range, reason } = command.correction;
+                if (sourceId !== item.acceptedId)
+                    invalid("请以最近认可版为修订来源");
+                await grantRevision(
+                    client,
+                    item,
+                    actorId,
+                    sourceId,
+                    range,
+                    reason,
+                );
+            }
             item.status = "working";
             item.roundId = null;
             if (command.type === "reopen") item.candidateId = null;
@@ -74,6 +102,7 @@ export async function executeItem(
             if (item.kind === "quick") {
                 if (
                     command.agreementId ||
+                    command.revisionScopeId ||
                     command.implementations ||
                     command.attachmentIds ||
                     command.gitRevisionId ||
@@ -89,11 +118,25 @@ export async function executeItem(
                 command,
                 adoptionRunId,
             );
+        case "approvePublish":
+        case "recordPublish":
+            if (item.kind !== "standard") invalid("请先展开为标准事项");
+            return publication(client, item, actorId, command);
+        case "restoreCandidate":
+        case "expandRevision":
+        case "approveException":
         case "abandon":
         case "requestReview":
         case "verify":
             if (item.kind !== "standard") invalid("请先展开为标准事项");
-            return manualDelivery(client, item, actorId, command);
+            return manualDelivery(
+                client,
+                item,
+                actorId,
+                command,
+                undefined,
+                delegatedRunId,
+            );
         case "ask":
         case "answer":
         case "decide":
@@ -122,6 +165,7 @@ export async function commandItem(
     input: ItemCommand,
     // Only the server's validated adoption path can provide this origin.
     adoptionRunId?: string,
+    delegatedRunId?: string,
 ) {
     const item = await getItem(client, actorId, id, true);
     const { workspaceId } = item;
@@ -133,7 +177,7 @@ export async function commandItem(
             command: "item." + input.type,
             operationId: input.operationId,
         },
-        { id, ...input, adoptionRunId },
+        { id, ...input, adoptionRunId, delegatedRunId },
         (resource) => authorizeItem(client, actorId, resource, true),
         async () => {
             const extra = await executeItem(
@@ -142,10 +186,11 @@ export async function commandItem(
                 actorId,
                 input,
                 adoptionRunId,
+                delegatedRunId,
             );
             const { rows } = await client.query<{ revision: number }>(
                 `update items set status=$2,kind=$3,assignee_id=$4,agreement_id=$5,candidate_id=$6,
-                round_id=$7,accepted_id=$8,delivered_id=$9,anchor_id=$10,revision=revision+1,updated_at=clock_timestamp()
+                round_id=$7,accepted_id=$8,delivered_id=$9,anchor_id=$10,published_id=$11,revision=revision+1,updated_at=clock_timestamp()
                 where id=$1 returning revision`,
                 [
                     id,
@@ -158,6 +203,7 @@ export async function commandItem(
                     item.acceptedId,
                     item.deliveredId,
                     item.anchorId,
+                    item.publishedId,
                 ],
             );
             if (input.type === "decide") await indexItem(client, id);
@@ -166,6 +212,10 @@ export async function commandItem(
                 revision: rows[0].revision,
                 details: {
                     ...extra,
+                    delegatedRunId,
+                    acceptedId: item.acceptedId,
+                    deliveredId: item.deliveredId,
+                    publishedId: item.publishedId,
                     status: item.status,
                     assigneeId: item.assigneeId,
                     anchorId: item.anchorId,

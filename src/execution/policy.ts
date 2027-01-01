@@ -45,16 +45,37 @@ export function checkDelegation(
             !plan.nodeId ||
             !plan.model ||
             !["omp", "codex"].includes(plan.executor) ||
-            plan.mode !== 1 ||
             plan.control !== "strict" ||
-            plan.shadow ||
             !cap.permissions.includes("model") ||
             tool ||
             cap.metering !== "gateway" ||
             !cap.interruptible ||
             !plan.limits.maxCalls
         )
-            invalid("站内模型须限定隔离身份、一次建议、调用次数和受控出口");
+            invalid("站内模型须限定隔离身份、调用次数和受控出口");
+        if (
+            plan.mode < 1 ||
+            plan.mode > 4 ||
+            (!plan.hosted && (plan.mode !== 1 || plan.shadow))
+        )
+            invalid("只有隔离的代码修订可使用协作或更高委托模式");
+        if (plan.hosted) {
+            if (
+                plan.limits.budgetMicros ||
+                plan.limits.maxParallel !== 1 ||
+                (plan.mode < 3 && plan.limits.retries) ||
+                plan.limits.retries > 2 ||
+                (plan.mode !== 4 && plan.hosted.bindings) ||
+                (plan.mode >= 2 &&
+                    (plan.hosted.delivery !== "patch" || !plan.modeToken)) ||
+                (plan.mode >= 3 &&
+                    plan.paths.allow.some((p) => p.endsWith("/"))) ||
+                (plan.shadow && plan.mode !== 2)
+            )
+                invalid(
+                    "影子仅限 L2；协作只交本地差异，自动修正限 L3 / L4 明确文件和本次额度",
+                );
+        }
         // Standard model APIs do not prove idempotent order lookup. Paid
         // work is attended, one approved request and no automatic retry.
         if (
@@ -65,6 +86,7 @@ export function checkDelegation(
     } else if (
         plan.hosted ||
         plan.mode !== 0 ||
+        plan.modeToken ||
         plan.control !== "manual" ||
         plan.model ||
         plan.shadow ||

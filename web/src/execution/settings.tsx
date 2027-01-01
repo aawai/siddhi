@@ -94,8 +94,9 @@ function CapabilityFields() {
             {hosted ? (
                 <p>
                     {softwareCapability.name} · omp / Codex ·
-                    每次运行只需批准一次免费模型授权，可在委托的次数上限内调用。文件写入需逐个确认，推送分支和创建
-                    PR 须分别审批。
+                    每次运行只需批准一次免费模型授权，可在委托的次数上限内调用。L1
+                    / L2 文件写入逐个确认；L3 / L4
+                    按约定自检，最多修正两次。推送分支和创建 PR 须分别审批。
                 </p>
             ) : (
                 <label>
@@ -128,7 +129,7 @@ function CapabilityFields() {
                         required
                         min={1}
                         max={2147483647}
-                        defaultValue={1}
+                        defaultValue={hosted ? softwareCapability.version : 1}
                     />
                 </label>
             </div>

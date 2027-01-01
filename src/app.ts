@@ -26,6 +26,7 @@ import { exportRoutes } from "./exports/routes.ts";
 import { gitRoutes } from "./git/routes.ts";
 import { executionRoutes } from "./execution/routes.ts";
 import { registerExternal } from "./external/routes.ts";
+import { delegationRoutes } from "./delegation/routes.ts";
 import { hostedRoutes } from "./hosted/routes.ts";
 import { approvalRoutes } from "./approvals/routes.ts";
 import { modelRoutes } from "./models/routes.ts";
@@ -180,6 +181,7 @@ export function createApp(options: AppOptions = {}) {
         app.route("/api/v1", backupRoutes);
         app.route("/api/v1", gitRoutes);
         app.route("/api/v1", executionRoutes);
+        app.route("/api/v1", delegationRoutes);
         app.route("/api/v1", hostedRoutes);
         app.route("/api/v1", approvalRoutes);
         app.route("/api/v1", meteringRoutes);

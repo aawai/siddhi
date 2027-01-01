@@ -5,11 +5,22 @@ import type { Item } from "../items/store.ts";
 import { forbidden, invalid } from "../write.ts";
 import { activeAgreement } from "./agreements.ts";
 import { abandon, addCandidate } from "./candidates.ts";
-import { beginReview } from "./review.ts";
+import { beginReview, currentScope, grantRevision } from "./review.ts";
+import { approveException } from "./exceptions.ts";
+import { restoreCandidate } from "./restore.ts";
 
 type DeliveryCommand = Extract<
     ItemCommand,
-    { type: "submit" | "verify" | "requestReview" | "abandon" }
+    {
+        type:
+            | "submit"
+            | "verify"
+            | "requestReview"
+            | "abandon"
+            | "restoreCandidate"
+            | "expandRevision"
+            | "approveException";
+    }
 >;
 export async function manualDelivery(
     client: PoolClient,
@@ -17,6 +28,7 @@ export async function manualDelivery(
     actorId: string,
     input: DeliveryCommand,
     adoptionRunId?: string,
+    delegatedRunId?: string,
 ) {
     const executor = actorId === item.assigneeId;
     if (input.type === "abandon") {
@@ -36,6 +48,45 @@ export async function manualDelivery(
         false,
         input.type === "verify" ? input.conditionId : undefined,
     );
+    if (
+        delegatedRunId &&
+        (!executor || actorId !== item.ownerId || agreement.snapshot.verifierId)
+    )
+        forbidden();
+    if (input.type === "expandRevision") {
+        const scope = await currentScope(client, item);
+        if (!scope || scope.id !== input.revisionScopeId)
+            invalid("修订授权已变化，请重新核对");
+        if (
+            actorId !== item.ownerId &&
+            actorId !== agreement.acceptorId &&
+            actorId !== scope.author_id
+        )
+            forbidden();
+        if (agreement.snapshot.independent && executor) forbidden();
+        const { range } = input;
+        if (
+            range &&
+            (range.first > scope.first_line ||
+                range.last < scope.last_line ||
+                (range.first === scope.first_line &&
+                    range.last === scope.last_line))
+        )
+            invalid("新范围必须包含并扩大原授权范围");
+        return grantRevision(
+            client,
+            item,
+            actorId,
+            scope.source_id,
+            range,
+            input.reason,
+        );
+    }
+    if (input.type === "restoreCandidate") {
+        if (!executor) forbidden();
+        if (input.agreementId !== agreement.id) invalid("恢复时请指定当前约定");
+        return restoreCandidate(client, item, actorId, input.candidateId);
+    }
     if (input.type === "submit") {
         if (!executor) forbidden();
         if (input.agreementId !== agreement.id) invalid("提交时请指定当前约定");
@@ -55,16 +106,18 @@ export async function manualDelivery(
             input.body,
             implementations,
             input,
-            adoptionRunId,
+            { adoptionRunId, revisionScopeId: input.revisionScopeId },
         );
     }
     if (input.candidateId !== item.candidateId)
         invalid("候选已更换，请重新核对");
     const candidate = await client.query(
-        "select from candidates where id=$1 and agreement_id=$2 and status='submitted'",
+        "select author_id from candidates where id=$1 and agreement_id=$2 and status='submitted'",
         [item.candidateId, agreement.id],
     );
     if (!candidate.rowCount) invalid("此版本已结束，请提交新候选后再验证");
+    if (input.type === "approveException")
+        return approveException(client, item, actorId, input);
     if (input.type === "requestReview") {
         if (!executor && actorId !== item.ownerId) forbidden();
         return beginReview(
@@ -73,7 +126,11 @@ export async function manualDelivery(
             JSON.stringify(await requireDependencies(client, item, actorId)),
         );
     }
-    if (
+    const { verifierId } = agreement.snapshot;
+    if (verifierId) {
+        if (actorId !== verifierId || candidate.rows[0].author_id === actorId)
+            forbidden();
+    } else if (
         !executor &&
         actorId !== agreement.acceptorId &&
         !agreement.snapshot.signerIds?.includes(actorId)
@@ -83,8 +140,9 @@ export async function manualDelivery(
         await requireDependencies(client, item, actorId),
     );
     const result = await client.query(
-        `insert into evidence(workspace_id,item_id,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body,item_revision,dependency_snapshot)
-      select $1,$2,agreement_id,$4,id,revision,$7,$8,$9,$10,$11 from conditions where agreement_id=$3 and id=$5 and revision=$6`,
+        `insert into evidence(workspace_id,item_id,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body,item_revision,dependency_snapshot,delegated_run_id)
+      select $1,$2,agreement_id,$4,id,revision,$7,$8,$9,$10,$11,$12 from conditions where agreement_id=$3 and id=$5 and revision=$6
+      and ($12::uuid is null or policy ? 'match')`,
         [
             item.workspaceId,
             item.id,
@@ -97,6 +155,7 @@ export async function manualDelivery(
             input.body,
             item.revision + 1,
             snapshot,
+            delegatedRunId ?? null,
         ],
     );
     if (!result.rowCount) invalid("请重新核对条件及修订");

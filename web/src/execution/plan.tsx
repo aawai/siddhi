@@ -275,6 +275,7 @@ function MaterialFields({
     const deps = actions.filter(
         (a) =>
             a.plan &&
+            !a.plan.shadow &&
             !a.missing.length &&
             !["failed", "stopped", "review"].includes(a.state),
     );

@@ -20,16 +20,33 @@ function References({
     record,
 }: {
     item: ItemDetail;
-    record: Pick<HandoffRecord, "agreementId" | "candidateId" | "acceptedId">;
+    record: Pick<
+        HandoffRecord,
+        | "agreementId"
+        | "candidateId"
+        | "acceptedId"
+        | "deliveredId"
+        | "publishedId"
+    >;
 }) {
     const agreement = item.agreements.find((a) => a.id === record.agreementId);
     const candidate = item.candidates.find((c) => c.id === record.candidateId);
     const accepted = item.candidates.find((c) => c.id === record.acceptedId);
+    const delivered = item.candidates.find((c) => c.id === record.deliveredId);
+    const published = item.candidates.find((c) => c.id === record.publishedId);
     return (
         <p className="meta">
             {agreement ? `约定 A${agreement.version}` : "无固定约定"} ·{" "}
             {candidate ? `候选 V${candidate.version}` : "无当前候选"} ·{" "}
-            {accepted ? `已认可 V${accepted.version}` : "尚无认可版"}
+            {accepted ? `已认可 V${accepted.version}` : "尚无认可版"} ·{" "}
+            {delivered
+                ? `实际交付 V${delivered.version}`
+                : accepted &&
+                    item.agreements.find((a) => a.id === accepted.agreementId)
+                        ?.snapshot.endpoint !== "publish"
+                  ? "交付版未记录"
+                  : "尚无交付版"}{" "}
+            · {published ? `已发布 V${published.version}` : "尚无发布版"}
         </p>
     );
 }

@@ -7,6 +7,8 @@ import {
 import type { ActionPlan, Capability } from "../../shared/execution.ts";
 import { id } from "../../shared/identity.ts";
 import { approvalBounds, type ApprovalBounds } from "../../shared/metering.ts";
+import { modelChecks } from "../../shared/hosted.ts";
+import { criteria } from "../hosted/criteria.ts";
 import { activeLease } from "../execution/live.ts";
 import { stale } from "../execution/policy.ts";
 import {
@@ -53,9 +55,14 @@ async function checkScope(
     bounds: ApprovalBounds,
 ) {
     const { action, target, version, maxMicros } = bounds;
-    if (plan.shadow || maxMicros > plan.limits.budgetMicros)
+    if (
+        (plan.shadow && (action !== "model" || !plan.hosted || maxMicros)) ||
+        maxMicros > plan.limits.budgetMicros
+    )
         invalid("动作超过行动授权或费用上限");
     if (action === "push" || action === "pull_request") {
+        if (plan.hosted?.delivery === "patch")
+            invalid("本行动仅可交付补丁，不允许远程发布");
         const source = plan.materials.find((m) => m.type === "git");
         if (!source || !capability.permissions.includes("git") || maxMicros)
             invalid("此行动没有免费 Git 操作授权");
@@ -118,10 +125,22 @@ async function describe(
         );
         return [
             summary,
+            `L${plan.mode} · ${plan.shadow ? "仅影子对照，不入正式版本" : plan.mode === 4 ? "通过约定规则后自动送验，仍需人工签署" : "只交候选，人工采纳"} · 最多修正 ${plan.limits.retries} 次`,
+            plan.mode >= 3
+                ? "限列出的确切文件，不逐份确认写入；仅在自检不通过时另开尝试，须重新审批且共享行动的时间和调用上限。"
+                : "写入每份文件前另行询问。",
             `一次授权本次运行内的免费调用，每次最多 ${plan.hosted.maxOutputTokens} 个输出 Token。`,
             `行动：${plan.title} · ${plan.executor} · 运行 ${bounds.runId}`,
             `基线：${checkout.repository} · ${checkout.baseline}`,
             `可改：${JSON.stringify(plan.paths.allow)} · 禁止：${JSON.stringify(plan.paths.deny)} · 只读：${JSON.stringify(plan.hosted.readOnly)}`,
+            ...(plan.mode >= 3
+                ? [
+                      "发送的文字规则：" +
+                          JSON.stringify(
+                              modelChecks(await criteria(client, item, plan)),
+                          ),
+                  ]
+                : []),
             `任务：${plan.task}`,
             `停止条件：${plan.stop}`,
         ].join("\n");

@@ -1,8 +1,17 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { Pool, PoolClient } from "pg";
+import type { PoolClient } from "pg";
+import type { DatabaseTarget } from "../database/target.ts";
+import { modelGate } from "../models/gate.ts";
+import { correct, sendForReview } from "./advance.ts";
+import { evaluateCandidate } from "./criteria.ts";
+import { preflight } from "./preflight.ts";
 import type { ApprovalRequest } from "../../shared/approvals.ts";
 import { runEvent, type Lease, type RunEvent } from "../../shared/execution.ts";
-import type { HostedOptions, HostedPlan } from "../../shared/hosted.ts";
+import type {
+    FileCheck,
+    HostedOptions,
+    HostedPlan,
+} from "../../shared/hosted.ts";
 import type { ApprovalBounds } from "../../shared/metering.ts";
 import { requestApproval } from "../approvals/service.ts";
 import { activeLease } from "../execution/live.ts";
@@ -16,13 +25,15 @@ import { active, load, record } from "../execution/store.ts";
 import { storeRunPatch, withRunWorkspace } from "../git/run-patch.ts";
 import { resolveGitInput, validateGitRevision } from "../git/service.ts";
 import { getItem } from "../items/store.ts";
-import type { openChannel } from "../models/channel.ts";
-import { fingerprint, invalid, Rejection } from "../write.ts";
+import { openChannel } from "../models/channel.ts";
+import { fingerprint, invalid, Rejection, sha256 } from "../write.ts";
 import { agentOptions, execute } from "./protocol.ts";
 import { publish } from "./publish.ts";
 
 type Job = {
-    pool: Pool;
+    db: DatabaseTarget;
+    checks: FileCheck[];
+    correction?: string;
     shutdown: AbortSignal;
     principal: ExecutionPrincipal;
     lease: Lease;
@@ -41,18 +52,16 @@ export async function drainHosted(signal: AbortSignal) {
 export function launchHosted(job: Job) {
     const jobs = running.get(job.shutdown) ?? new Set<Promise<void>>();
     running.set(job.shutdown, jobs);
-    const task = work(job)
-        .finally(job.channel.close)
-        .catch(() => {
-            // No client lines, tool output, paths or provider errors in diagnostics.
-            // A missing stop receipt stays unconfirmed and expires into review.
-            console.error(
-                JSON.stringify({
-                    code: "HOSTED_RECEIPT_UNCONFIRMED",
-                    runId: job.lease.runId,
-                }),
-            );
-        });
+    const task = attempts(job).catch(() => {
+        // No client lines, tool output, paths or provider errors in diagnostics.
+        // A missing stop receipt stays unconfirmed and expires into review.
+        console.error(
+            JSON.stringify({
+                code: "HOSTED_RECEIPT_UNCONFIRMED",
+                runId: job.lease.runId,
+            }),
+        );
+    });
     jobs.add(task);
     void task.finally(() => jobs.delete(task));
 }
@@ -70,7 +79,11 @@ async function terminate(
     body: string,
     dispatched: boolean,
 ) {
-    const { pool, lease, principal } = job;
+    const {
+        db: { pool },
+        lease,
+        principal,
+    } = job;
     // The host already verified this patch before discarding the workspace.
     // A revoked node cannot acknowledge exit; that must not roll back the handoff.
     if (patch)
@@ -142,8 +155,44 @@ async function terminate(
         });
     });
 }
-async function work(job: Job) {
-    const { pool, plan, principal, channel, lease } = job;
+// A new socket, virtual key and approval belong to exactly one lease.
+async function attempts(job: Job) {
+    for (;;) {
+        const next = await work(job).finally(job.channel.close);
+        if (!next) return;
+        job = next;
+    }
+}
+async function correction(
+    job: Job,
+    reason: string,
+    signal: AbortSignal,
+): Promise<Job> {
+    const { db, principal, lease, plan, model, executable, shutdown } = job;
+    const channel = await openChannel(db, principal.workspaceId, shutdown);
+    try {
+        await preflight(executable, plan, model, channel.gatewaySocket, signal);
+        const next = await modelGate(db.pool, principal.workspaceId).decide(
+            () =>
+                executionTransaction(db.pool, async (client) => {
+                    signal.throwIfAborted();
+                    return correct(client, principal, lease, reason);
+                }),
+        );
+        return { ...job, lease: next, channel, correction: reason };
+    } catch (e) {
+        await channel.close();
+        throw e;
+    }
+}
+async function work(job: Job): Promise<Job | undefined> {
+    const {
+        db: { pool },
+        plan,
+        principal,
+        channel,
+        lease,
+    } = job;
     const tx = <T>(fn: (client: PoolClient) => Promise<T>) =>
         executionTransaction(pool, fn);
     const stop = new AbortController();
@@ -225,7 +274,11 @@ async function work(job: Job) {
             });
             return { id, bounds };
         }
-        async function confirm(body: string, cancel: AbortSignal) {
+        async function askOwner(
+            body: string,
+            cancel: AbortSignal,
+            write: boolean,
+        ) {
             const ask = await send({ type: "ask", body });
             const answer = await wait(async (client) => {
                 const { rows } = await client.query<{ reason: string }>(
@@ -235,13 +288,16 @@ async function work(job: Job) {
                 return rows[0]?.reason;
             }, cancel);
             cancel.throwIfAborted();
+            if (!write) return;
             if (answer !== "批准") invalid("负责人拒绝了文件写入");
             await send({ type: "continue" });
         }
         phase = "审批模型";
         await send({
             type: "progress",
-            progress: "隔离预检已通过",
+            progress: job.correction
+                ? "修正尝试 · " + job.correction
+                : "隔离预检已通过",
             blockers: "等待负责人审批模型调用",
             next: "仅使用已授权的基线材料",
         });
@@ -265,7 +321,10 @@ async function work(job: Job) {
             type: "progress",
             progress: "已批准受控模型调用",
             blockers: "",
-            next: "执行代码修订，逐份确认文件写入",
+            next:
+                plan.mode >= 3
+                    ? "在确切文件范围内执行，按确认的文字规则自检"
+                    : "执行代码修订，逐份确认文件写入",
         });
         let failure: unknown;
         const data = await withRunWorkspace(
@@ -284,7 +343,19 @@ async function work(job: Job) {
                             deadline,
                         },
                         plan,
-                        confirm,
+                        {
+                            checks: job.checks,
+                            correction: job.correction,
+                            ask: askOwner,
+                            async announce(progress, next) {
+                                await send({
+                                    type: "progress",
+                                    progress,
+                                    blockers: "",
+                                    next,
+                                });
+                            },
+                        },
                     );
                 } catch (error) {
                     // Only the Git verifier can extract an interrupted workspace;
@@ -299,6 +370,26 @@ async function work(job: Job) {
         if (failure) throw failure;
         signal.throwIfAborted();
         phase = "核对候选补丁";
+        if (plan.shadow) {
+            const digest = sha256(data.patch);
+            await send({
+                type: "progress",
+                progress: "影子差异 · SHA-256 " + digest,
+                blockers: "",
+                next: "仅供对照，不写入 Git 版本或正式候选",
+                patch: data.patch,
+            });
+            checkpoint = undefined;
+            clearInterval(timer);
+            await renewing;
+            await send({
+                type: "submit",
+                body: "影子检查点仅供对照，差异摘要：" + digest,
+                attachmentIds: [],
+                implementations: [],
+            });
+            return;
+        }
         const receipt = await storeRunPatch(
             pool,
             principal,
@@ -335,6 +426,60 @@ async function work(job: Job) {
             next: wantsPR ? "分别核对推送和拉取请求授权" : "交付本地补丁",
         });
         checkpoint = undefined;
+        if (job.checks.length) {
+            phase = "核对约定规则";
+            const results = await evaluateCandidate(
+                checkout,
+                revision,
+                job.checks,
+            );
+            const failures: string[] = [];
+            for (const [index, result] of results.entries()) {
+                const failed = result.failed.length > 0;
+                if (failed)
+                    failures.push(
+                        "#" +
+                            (index + 1) +
+                            " " +
+                            JSON.stringify(result.path) +
+                            ": " +
+                            result.failed.join("、"),
+                    );
+                await send({
+                    type: "progress",
+                    progress: result.proof,
+                    blockers: failed ? "规则未通过" : "",
+                    next: "逐项核对，不自动签署",
+                });
+            }
+            if (failures.length) {
+                const reason = ("自检未通过：" + failures.join("；")).slice(
+                    0,
+                    8000,
+                );
+                phase = "重新核对修正授权";
+                clearInterval(timer);
+                await renewing;
+                if (lease.generation <= plan.limits.retries)
+                    return await correction(job, reason, signal);
+                await send({
+                    type: "fail",
+                    body: reason + "。已达到修正上限，保留差异供负责人核对。",
+                    effects: "none",
+                });
+                return;
+            }
+            if (plan.mode === 4) {
+                phase = "送交人工验收";
+                clearInterval(timer);
+                await renewing;
+                signal.throwIfAborted();
+                await tx((client) =>
+                    sendForReview(client, principal, lease, revision, results),
+                );
+                return;
+            }
+        }
         const body =
             "已核对 Git 基线与变更范围。候选提交：" +
             revision.commit +

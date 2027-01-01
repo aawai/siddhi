@@ -3,6 +3,13 @@ import { canCommand } from "../../../shared/transitions.ts";
 import { when } from "../resource.tsx";
 import { Form } from "../ui.tsx";
 import { ClausePicker } from "../clauses/panel.tsx";
+import {
+    DeliveryTerms,
+    RuleEditor,
+    endpointLabel,
+    readRule,
+    ruleLabel,
+} from "./verification.tsx";
 import { MemberSelect } from "../member-select.tsx";
 import { basisMatches, sourceCurrent, type StandardProps } from "./standard.ts";
 
@@ -27,6 +34,8 @@ export function agreementSummary(
     const { snapshot, version, status, conditions, acceptorId } = agreement;
     return [
         `约定 A${version} · ${statuses[status]} · 执行人 ${person(snapshot.assigneeId)} · 验收人 ${person(acceptorId)}`,
+        snapshot.verifierId && `独立验证人：${person(snapshot.verifierId)}`,
+        `交付终点：${endpointLabel(snapshot)}`,
         snapshot.independent && "独立审核",
         snapshot.signerIds?.length
             ? "会签人：" + snapshot.signerIds.map(person).join("、")
@@ -38,7 +47,7 @@ export function agreementSummary(
         ),
         ...conditions.map(
             (c, i) =>
-                `AC${i + 1} · 修订 ${c.revision} · ${c.required ? "必需" : "可选"}：${c.body}`,
+                `AC${i + 1} · 修订 ${c.revision} · ${c.required ? "必需" : "可选"}：${c.body} · ${ruleLabel(c, person)}`,
         ),
     ];
 }
@@ -48,6 +57,12 @@ function changes(before: Agreement, after: Agreement) {
     const changed: string[] = [];
     if (left.assigneeId !== right.assigneeId) changed.push("执行人");
     if (before.acceptorId !== after.acceptorId) changed.push("验收人");
+    if (left.verifierId !== right.verifierId) changed.push("独立验证人");
+    if (
+        left.endpoint !== right.endpoint ||
+        left.publishTarget !== right.publishTarget
+    )
+        changed.push("交付终点");
     if (!!left.independent !== !!right.independent) changed.push("独立审核");
     if (
         (left.signerIds?.length ?? 0) !== (right.signerIds?.length ?? 0) ||
@@ -102,10 +117,12 @@ function Snapshot({
                     执行人：{person(s.assigneeId)}　验收人：
                     {person(agreement.acceptorId)}
                 </p>
+                {s.verifierId && <p>独立验证人：{person(s.verifierId)}</p>}
+                <p className="prose-text">交付终点：{endpointLabel(s)}</p>
                 {!!s.signerIds?.length && (
                     <p>
                         会签人：{s.signerIds.map(person).join("、")}
-                        （含验收人在内全部通过才交付）
+                        （含验收人在内全部通过才认可）
                     </p>
                 )}
                 {s.independent && (
@@ -146,6 +163,9 @@ function Snapshot({
                                 " · 关联条款 " + c.clauseIds.length + " 条"}
                         </span>
                         　{c.body}
+                        <span className="meta rule-label">
+                            {ruleLabel(c, person)}
+                        </span>
                     </p>
                 ))}
             </div>
@@ -162,7 +182,6 @@ function Snapshot({
                 </p>
                 <p className="prose-text">目标：{s.goal}</p>
                 {s.description && <p className="prose-text">{s.description}</p>}
-                <p>交付终点：候选稿</p>
                 {item.questions.map((q, i) => {
                     const index = q.decisions.findIndex((d) =>
                         decisionIds.has(d.id),
@@ -222,12 +241,16 @@ function Draft({
                     sourceRevision: item.source?.revision ?? null,
                     assigneeId: String(data.get("执行人")),
                     acceptorId: String(data.get("验收人")),
+                    verifierId: data.get("verifierId")?.toString(),
+                    endpoint: data.get("endpoint") as "candidate" | "publish",
+                    publishTarget: data.get("publishTarget")?.toString(),
                     independent: data.has("independent"),
                     signerIds: data.getAll("会签人").map(String),
                     scope: String(data.get("scope")),
                     exclusions: String(data.get("exclusions")),
                     preserve: String(data.get("preserve")),
                     conditions: rows.map(({ key, condition, clauseIds }) => ({
+                        ...readRule(data, key),
                         clauseIds: clauseIds ?? condition?.clauseIds ?? [],
                         ...(condition &&
                         active?.conditions.some((c) => c.id === condition.id)
@@ -274,7 +297,7 @@ function Draft({
                         独立审核（执行人不得自批）
                     </label>
                     <p className="meta">
-                        验收人已计入签署名单。所有人通过才交付，任一人退回即结束本轮。成员失去权限后，需由负责人重拟约定。
+                        验收人已计入签署名单。所有人通过才认可，任一人退回即结束本轮。成员失去权限后，需由负责人重拟约定。
                     </p>
                     {signers.map(({ id, key }, i) => (
                         <div key={key} className="row wrap">
@@ -314,6 +337,7 @@ function Draft({
                     </button>
                 </div>
             </details>
+            <DeliveryTerms base={base} members={members} />
             {fields.map((field) => (
                 <label key={field}>
                     {labels[field]}
@@ -332,14 +356,6 @@ function Draft({
                 <div key={key}>
                     <div className="row wrap between">
                         <label htmlFor={`condition-${key}`}>AC{i + 1}</label>
-                        <label className="check">
-                            <input
-                                type="checkbox"
-                                name={`required-${key}`}
-                                defaultChecked={condition?.required ?? true}
-                            />
-                            必需
-                        </label>
                         {rows.length > 1 && (
                             <button
                                 type="button"
@@ -361,6 +377,12 @@ function Draft({
                         rows={2}
                         maxLength={100000}
                         defaultValue={condition?.body}
+                    />
+                    <RuleEditor
+                        row={key}
+                        index={i + 1}
+                        condition={condition}
+                        members={members}
                     />
                     <ClausePicker
                         item={item}
@@ -426,7 +448,7 @@ export function AgreementEditor({
             })
           ? "请负责人先对阻塞问题作出决定，并重新确认基于旧原文的决定。"
           : null;
-    const current = base && basisMatches(item, base.snapshot);
+    const current = base && !base.revoked && basisMatches(item, base.snapshot);
     const previous = item.agreements.filter(
         (a) => a !== active && a !== proposal,
     );
@@ -463,6 +485,11 @@ export function AgreementEditor({
                         />
                     ))}
                 </details>
+            )}
+            {open && proposal?.revoked && (
+                <p className="notice">
+                    候选约定的成员权限已变化，请负责人重拟约定。
+                </p>
             )}
             {open && blocked && <p className="meta">{blocked}</p>}
             {open &&

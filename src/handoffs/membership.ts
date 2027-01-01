@@ -48,10 +48,25 @@ async function moveProject(
     if (!rowCount) invalid("项目正在变更，请刷新后重试");
     await projectAccess(client, projectId, actorId, true);
     await projectAccess(client, projectId, toId, true);
+    // Only the item owner can read a private item. Transferring the project
+    // before reconciliation would leave no authorized receipt recorder.
+    const unsettled = await client.query(
+        `select from publication_approvals p join items i on i.id=p.item_id
+        where i.project_id=$1 and i.private and p.status in ('pending','unknown') limit 1`,
+        [projectId],
+    );
+    if (unsettled.rowCount)
+        invalid("请先核对项目内私有事项的发布回执，再移交项目");
     await client.query("update projects set owner_id=$1 where id=$2", [
         toId,
         projectId,
     ]);
+    await client.query(
+        `update publication_approvals p set status='unknown',withdrawn_at=clock_timestamp() from items i
+         where i.id=p.item_id and i.project_id=$1 and p.author_id=$2
+           and p.status in ('pending','unknown') and p.withdrawn_at is null`,
+        [projectId, actorId],
+    );
     await client.query(
         "update invitations set revoked_at=clock_timestamp() where project_id=$1 and issuer_id=$2 and used_by is null and revoked_at is null",
         [projectId, actorId],

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
 import {
     agreementSnapshot,
@@ -30,12 +31,17 @@ async function checkParticipants(
     acceptorId: string,
     signerIds: string[] = [],
     independent = false,
+    verifierId?: string,
+    riskOwners: string[] = [],
 ) {
     const scope = itemScope(item);
     const signers = new Set([acceptorId, ...signerIds]);
     if (independent && signers.has(assigneeId))
         invalid("独立审核时，执行人不能同时担任验收人或会签人");
     signers.add(assigneeId);
+    if (verifierId === assigneeId) invalid("独立验证人不能同时提交候选");
+    if (verifierId) signers.add(verifierId);
+    for (const id of riskOwners) signers.add(id);
     signers.delete(actorId);
     for (const id of signers) await resourceAccess(client, scope, id, true);
 }
@@ -56,6 +62,13 @@ async function validSnapshot(
         basis.decisionIds.some((id, i) => id !== snapshot.decisionIds[i])
     )
         return false;
+    const {
+        rows: [policy],
+    } = await client.query<{ owners: string[] }>(
+        `select array(select distinct policy->>'riskOwnerId' from conditions
+            where agreement_id=$1 and policy ? 'riskOwnerId') owners`,
+        [agreement.id],
+    );
     await checkParticipants(
         client,
         item,
@@ -64,7 +77,21 @@ async function validSnapshot(
         agreement.acceptorId,
         snapshot.signerIds,
         snapshot.independent,
+        snapshot.verifierId,
+        policy.owners,
     );
+    // A withdrawal may have committed while participant locks were pending.
+    if (
+        snapshot.verifierId ||
+        snapshot.endpoint === "publish" ||
+        policy.owners.length
+    ) {
+        const revoked = await client.query(
+            "select from delivery_revocations where agreement_id=$1",
+            [agreement.id],
+        );
+        if (revoked.rowCount) return false;
+    }
     return conditionId
         ? conditionClausesCurrent(
               client,
@@ -142,28 +169,33 @@ async function nextConditions(
         revision: number;
         required: boolean;
         clauseIds: string[];
+        policy: object;
     }>(
-        'select id,revision,body,required,array(select clause_id from condition_clauses where agreement_id=$1 and condition_id=c.id) as "clauseIds" from conditions c where agreement_id=$1',
+        'select id,revision,body,required,policy,array(select clause_id from condition_clauses where agreement_id=$1 and condition_id=c.id) as "clauseIds" from conditions c where agreement_id=$1',
         [item.agreementId],
     );
     const available = new Map(rows.map((c) => [c.id, c]));
-    return conditions.map(({ id, body, required, clauseIds = [] }) => {
-        if (!id) return { body, required, revision: 1 };
-        const previous = available.get(id);
-        if (!previous) invalid("条件编号必须来自当前约定，且不能重复");
-        available.delete(id);
-        const changed =
-            previous.body !== body ||
-            previous.required !== required ||
-            previous.clauseIds.length !== clauseIds.length ||
-            previous.clauseIds.some((id) => !clauseIds.includes(id));
-        return {
-            id,
-            body,
-            required,
-            revision: previous.revision + Number(changed),
-        };
-    });
+    return conditions.map(
+        ({ id, body, required, clauseIds = [], ...policy }) => {
+            if (!id) return { body, required, policy, revision: 1 };
+            const previous = available.get(id);
+            if (!previous) invalid("条件编号必须来自当前约定，且不能重复");
+            available.delete(id);
+            const changed =
+                previous.body !== body ||
+                !isDeepStrictEqual(previous.policy, policy) ||
+                previous.required !== required ||
+                previous.clauseIds.length !== clauseIds.length ||
+                previous.clauseIds.some((id) => !clauseIds.includes(id));
+            return {
+                id,
+                body,
+                required,
+                revision: previous.revision + Number(changed),
+                policy,
+            };
+        },
+    );
 }
 export async function propose(
     client: PoolClient,
@@ -179,6 +211,9 @@ export async function propose(
             revision: item.revision,
         });
     const { signerIds = [], independent = false } = proposal;
+    const { verifierId, publishTarget, endpoint = "candidate" } = proposal;
+    if ((endpoint === "publish") !== !!publishTarget)
+        invalid("发布终点必须且仅可在约定要求发布时指定");
     if (new Set(signerIds).size !== signerIds.length) invalid("会签人不能重复");
     const additional = signerIds.filter((id) => id !== acceptorId);
     await checkParticipants(
@@ -189,6 +224,10 @@ export async function propose(
         acceptorId,
         additional,
         independent,
+        verifierId,
+        proposal.conditions.flatMap((c) =>
+            c.riskOwnerId ? [c.riskOwnerId] : [],
+        ),
     );
     const conditions = await nextConditions(client, item, proposal.conditions);
     const snapshot: AgreementSnapshot = {
@@ -201,7 +240,9 @@ export async function propose(
         exclusions,
         preserve,
         assigneeId,
-        endpoint: "candidate",
+        endpoint,
+        verifierId,
+        publishTarget,
     };
     await invalidateRound(client, item);
     // Re-drafting creates another immutable version. The active agreement
@@ -216,8 +257,8 @@ export async function propose(
         [workspaceId, id, snapshot, ownerId, acceptorId],
     );
     await client.query(
-        `insert into conditions(agreement_id,id,revision,ordinal,body,required)
-        select $1,coalesce((c->>'id')::uuid,uuidv7()),(c->>'revision')::int,ordinality-1,c->>'body',(c->>'required')::boolean
+        `insert into conditions(agreement_id,id,revision,ordinal,body,required,policy)
+        select $1,coalesce((c->>'id')::uuid,uuidv7()),(c->>'revision')::int,ordinality-1,c->>'body',(c->>'required')::boolean,c->'policy'
         from jsonb_array_elements($2::jsonb) with ordinality input(c,ordinality)`,
         [rows[0].id, JSON.stringify(conditions)],
     );

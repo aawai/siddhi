@@ -448,7 +448,11 @@ export function inspectHostedPatch(
 export async function withCandidate<T>(
     checkout: GitCheckout,
     revision: GitRevision,
-    run: (cwd: string, sha: string) => Promise<T>,
+    run: (
+        cwd: string,
+        sha: string,
+        readChanged: (path: string) => Promise<string>,
+    ) => Promise<T>,
 ): Promise<T> {
     const { repository, ref, baseline, paths } = checkout;
     if (revision.checkoutId !== checkout.id || revision.baseline !== baseline)
@@ -474,7 +478,11 @@ export async function withCandidate<T>(
                 "候选提交与冻结记录不一致",
             );
         await git("update-ref", "HEAD", commit);
-        return run(cwd, commit);
+        return run(cwd, commit, async (path) => {
+            if (!rebuilt.files.some((f) => f.path === path && f.status !== "D"))
+                invalid("只能读取本候选实际修改的文件");
+            return git("cat-file", "blob", commit + ":" + path);
+        });
     });
 }
 async function fetchBaseline(git: Git, { repository, baseline }: GitCheckout) {

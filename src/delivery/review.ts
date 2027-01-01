@@ -5,6 +5,57 @@ import type { ItemCommand } from "../../shared/items.ts";
 import type { Item } from "../items/store.ts";
 import { forbidden, invalid, Rejection } from "../write.ts";
 
+type Range = NonNullable<Extract<ItemCommand, { type: "return" }>["range"]>;
+
+// The item lock serializes changes. Abandoning a draft, cancelling the item
+// or invalidating a round must not release the most recent restriction.
+export async function currentScope(client: PoolClient, item: Item) {
+    const { rows } = await client.query<{
+        id: string;
+        source_id: string;
+        first_line: number;
+        last_line: number;
+        author_id: string;
+    }>(
+        `select s.id,s.source_id,s.first_line,s.last_line,s.author_id from (
+            select * from revision_scopes where item_id=$1 and agreement_id=$2 order by item_revision desc limit 1
+        ) s where s.first_line is not null and not exists (
+            select from candidates source join candidates accepted on accepted.item_id=source.item_id and accepted.version>source.version
+            where source.id=s.source_id and accepted.id=$3
+        )`,
+        [item.id, item.agreementId, item.acceptedId],
+    );
+    return rows[0];
+}
+
+export async function grantRevision(
+    client: PoolClient,
+    item: Item,
+    actorId: string,
+    sourceId: string,
+    range: Range | null,
+    reason: string,
+) {
+    if (item.kind !== "standard") invalid("局部修订只适用于标准事项");
+    const result = await client.query(
+        `insert into revision_scopes(workspace_id,item_id,agreement_id,source_id,item_revision,author_id,first_line,last_line,reason)
+         select workspace_id,item_id,agreement_id,id,$4,$5,$6,$7,$8 from candidates
+         where item_id=$1 and agreement_id=$2 and id=$3
+         and ($7::integer is null or $7<=cardinality(regexp_split_to_array(body,E'\\r\\n?|\\n')))`,
+        [
+            item.id,
+            item.agreementId,
+            sourceId,
+            item.revision + 1,
+            actorId,
+            range?.first ?? null,
+            range?.last ?? null,
+            reason,
+        ],
+    );
+    if (!result.rowCount) invalid("请核对修订来源和正文行号");
+}
+
 export function staleSignature(item: Item): never {
     throw new Rejection(409, "SIGNATURE_STALE", "验收依据已变化，请重新核对", {
         revision: item.revision,
@@ -52,11 +103,19 @@ async function proof(client: PoolClient, item: Item, snapshot: string) {
         required: boolean;
         verdict: "pass" | "fail" | "review" | null;
         frozenId: string | null;
+        exceptionId: string | null;
+        frozenException: string | null;
+        verified: boolean;
         matching: boolean | null;
     }>(
         `select c.id as "conditionId",c.revision as "conditionRevision",c.required,
-            e.id,e.verdict,e.dependency_snapshot=$4::jsonb as matching,re.evidence_id as "frozenId" from conditions c
-         left join lateral (select id,verdict,item_revision,dependency_snapshot from evidence where candidate_id=$1 and condition_id=c.id
+            e.id,e.verdict,e.dependency_snapshot=$4::jsonb as matching,re.evidence_id as "frozenId",
+            re.exception_id as "frozenException", x.id as "exceptionId",
+            (a.snapshot->>'verifierId' is null or
+              (e.author_id=(a.snapshot->>'verifierId')::uuid and e.author_id<>v.author_id)) as verified
+         from conditions c join agreements a on a.id=c.agreement_id
+         join candidates v on v.id=$1 and v.agreement_id=a.id
+         left join lateral (select id,author_id,verdict,item_revision,dependency_snapshot from evidence where candidate_id=$1 and condition_id=c.id
              and condition_revision=c.revision
              order by item_revision desc,id desc limit 1) e
              -- A legacy singleton is unambiguous. Multiple pre-upgrade records
@@ -66,6 +125,11 @@ async function proof(client: PoolClient, item: Item, snapshot: string) {
                    and p.condition_revision=c.revision and p.id<>e.id
              )
          left join round_evidence re on re.round_id=$2 and re.condition_id=c.id
+         left join quality_exceptions x on c.required and e.verdict='fail' and x.evidence_id=e.id
+             and x.candidate_id=$1 and x.agreement_id=c.agreement_id and x.condition_id=c.id
+             and x.condition_revision=c.revision and c.policy->>'category'='quality' and not (c.policy ? 'match')
+             and c.policy->>'riskOwnerId'=x.author_id::text and x.expires_at>clock_timestamp()
+             and x.generation=(select generation from installation)
          where c.agreement_id=$3 order by c.ordinal`,
         [item.candidateId, item.roundId, item.agreementId, snapshot],
     );
@@ -75,10 +139,52 @@ async function proof(client: PoolClient, item: Item, snapshot: string) {
             rows.some((c) => c.required) &&
             rows.every(
                 (c) =>
-                    (!c.id || c.matching) &&
-                    (!c.required || c.verdict === "pass"),
+                    (!c.id || (c.matching && c.verified)) &&
+                    (!c.required || c.verdict === "pass" || !!c.exceptionId),
             ),
     };
+}
+// A signed round is historical evidence, not a release permit. Recheck its
+// exact proof under the item lock on both approval and receipt.
+export async function requireSignedProof(
+    client: PoolClient,
+    item: Item,
+    actorId: string,
+    signers: string[],
+    digest: string,
+) {
+    const { rows } = await client.query<{ frozen: unknown }>(
+        `select r.dependency_snapshot frozen from review_rounds r
+         join candidates c on c.id=r.candidate_id and c.agreement_id=r.agreement_id
+         where r.item_id=$1 and r.id=$2 and r.candidate_id=$3 and r.agreement_id=$4
+            and c.digest=$5 and c.status='accepted' and r.status='signed'
+            and not exists(select from unnest($6::uuid[]) signer(id) where not exists(
+                select from signatures s where s.round_id=r.id and s.signer_id=signer.id and s.verdict='accepted'))`,
+        [
+            item.id,
+            item.roundId,
+            item.candidateId,
+            item.agreementId,
+            digest,
+            signers,
+        ],
+    );
+    if (!rows[0] || item.candidateId !== item.acceptedId) staleSignature(item);
+    await requireRevision(client, item);
+    const current = await requireDependencies(client, item, actorId, signers);
+    if (!isDeepStrictEqual(current, rows[0].frozen)) staleSignature(item);
+    const { checks, passed } = await proof(
+        client,
+        item,
+        JSON.stringify(current),
+    );
+    if (
+        !passed ||
+        checks.some(
+            (c) => c.id !== c.frozenId || c.exceptionId !== c.frozenException,
+        )
+    )
+        staleSignature(item);
 }
 export async function beginReview(
     client: PoolClient,
@@ -102,9 +208,10 @@ export async function beginReview(
     );
     item.roundId = rows[0].id;
     await client.query(
-        `insert into round_evidence(round_id,candidate_id,condition_id,evidence_id)
-        select $1,candidate_id,condition_id,id from evidence where id=any($2::uuid[])`,
-        [item.roundId, checks.flatMap((e) => (e.id ? [e.id] : []))],
+        `insert into round_evidence(round_id,candidate_id,condition_id,evidence_id,exception_id)
+        select $1,$2,c."conditionId",c.id,c."exceptionId" from jsonb_to_recordset($3::jsonb)
+            c("conditionId" uuid,id uuid,"exceptionId" uuid) where c.id is not null`,
+        [item.roundId, item.candidateId, JSON.stringify(checks)],
     );
     await client.query("update candidates set status='review' where id=$1", [
         item.candidateId,
@@ -126,13 +233,14 @@ export async function sign(
         staleSignature(item);
     const { rows } = await client.query<{
         acceptor_id: string;
+        endpoint: string;
         additional: string[] | null;
         independent: boolean | null;
         author_id: string;
         signed: string[];
         dependency_snapshot: unknown;
     }>(
-        `select r.dependency_snapshot,a.acceptor_id,a.snapshot->'signerIds' as additional,
+        `select r.dependency_snapshot,a.acceptor_id,a.snapshot->>'endpoint' as endpoint,a.snapshot->'signerIds' as additional,
          (a.snapshot->>'independent')::boolean as independent,c.author_id,
          array(select signer_id from signatures where round_id=r.id and verdict='accepted') as signed
          from agreements a join candidates c on c.agreement_id=a.id
@@ -176,17 +284,47 @@ export async function sign(
     if (accept && !passed) staleSignature(item);
     let index = 0;
     for (const check of checks) {
-        if (accept && check.id !== check.frozenId) staleSignature(item);
+        if (
+            accept &&
+            (check.id !== check.frozenId ||
+                check.exceptionId !== check.frozenException)
+        )
+            staleSignature(item);
         if (!check.frozenId) continue;
         const expected = baseline.evidence[index++];
         if (
             expected?.id !== check.frozenId ||
+            (expected.exceptionId ?? null) !== check.frozenException ||
             expected.conditionId !== check.conditionId ||
             expected.conditionRevision !== check.conditionRevision
         )
             staleSignature(item);
     }
     if (!index || index !== baseline.evidence.length) staleSignature(item);
+    if (!accept) {
+        const prior =
+            item.kind === "standard"
+                ? await currentScope(client, item)
+                : undefined;
+        const range =
+            command.range ??
+            (prior && { first: prior.first_line, last: prior.last_line });
+        if (range) {
+            if (
+                prior &&
+                (range.first < prior.first_line || range.last > prior.last_line)
+            )
+                invalid("请先按原范围退回，再明确扩大授权");
+            await grantRevision(
+                client,
+                item,
+                actorId,
+                baseline.candidateId,
+                range,
+                command.reason,
+            );
+        }
+    }
     const verdict = accept ? "accepted" : "returned";
     await client.query(
         `insert into signatures(workspace_id,item_id,round_id,signer_id,verdict,reason)
@@ -210,9 +348,12 @@ export async function sign(
         verdict,
     ]);
     if (accept) {
-        item.status = "done";
         item.acceptedId = item.candidateId;
-        item.deliveredId = item.candidateId;
+        if (rows[0].endpoint === "publish") item.status = "working";
+        else {
+            item.status = "done";
+            item.deliveredId = item.candidateId;
+        }
     } else {
         item.status = "working";
         item.roundId = null;
