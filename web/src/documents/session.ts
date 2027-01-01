@@ -225,6 +225,13 @@ export function useDocumentSession(
         setRequiresEdit(false);
         latest.current = { ...latest.current, ...change };
         setDraft(latest.current);
+        setDirty(true);
+        if (composition.current) deferredInput.current = true;
+        else persistInput();
+    }
+    function persistInput() {
+        // The IME may briefly replace a selection with the saved text. Only
+        // compare settled input; leave the last durable branch intact meanwhile.
         if (
             base &&
             !manual &&
@@ -235,16 +242,11 @@ export function useDocumentSession(
             !conflictBasis.current &&
             matchesHead(latest.current, base)
         ) {
-            deferredInput.current = false;
             setDirty(false);
             void journal.clear();
+            if (!initial && created.current) void openCreated(base.id);
             return;
         }
-        setDirty(true);
-        if (composition.current) deferredInput.current = true;
-        else persistInput();
-    }
-    function persistInput() {
         const operation = pending.current;
         void journal.persist(
             latest.current,
@@ -426,7 +428,10 @@ export function useDocumentSession(
         // Until we leave /write, a reload must recover this exact create,
         // even while a later revision save is in flight.
         if (attempt.command === "document.create") {
-            if (edits.current !== attempt.edits && journal.vault.current) {
+            if (
+                (composition.current || edits.current !== attempt.edits) &&
+                journal.vault.current
+            ) {
                 const scope = {
                     ...journal.vault.current.scope,
                     documentId: saved.id,
@@ -440,7 +445,13 @@ export function useDocumentSession(
         }
         finish(attempt);
         setBase(remote);
-        if (edits.current !== attempt.edits) {
+        if (
+            composition.current ||
+            (edits.current !== attempt.edits &&
+                (remote.revision !== saved.revision ||
+                    !matchesHead(latest.current, remote)))
+        ) {
+            if (composition.current) deferredInput.current = true;
             const version = remote.versions.find(
                 (v) => v.revision === saved.revision,
             );
@@ -586,7 +597,13 @@ export function useDocumentSession(
                 ) {
                     pending.current = null;
                     setPhase("idle");
-                    void journal.persist(latest.current, basis(base));
+                    if (composition.current) {
+                        deferredInput.current = true;
+                        void journal.persist(draft, basis(base));
+                    } else if (base && matchesHead(latest.current, base)) {
+                        setDirty(false);
+                        void journal.clear();
+                    } else void journal.persist(latest.current, basis(base));
                     return;
                 }
                 const fallback =

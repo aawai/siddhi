@@ -248,6 +248,58 @@ test("S06: discarding later edits after recovering a create opens the exact docu
     await expectDocuments([first.id]);
 });
 
+for (const resume of [false, true]) {
+    test(
+        "S06 保存时改回已提交版本不产生新修订或同内容草稿 · " +
+            (resume ? "丢响应后重开" : "收到响应"),
+        async ({ page, context }) => {
+            const { route, writes } = await start(
+                page,
+                resume ? "同稿查单" : "同稿回执",
+            );
+            const created = await route.fetch();
+            const first = receipt.parse(await created.json());
+            await route.fulfill({ response: created });
+            await saved(page, first.id, 1, original);
+            const path = documents + "/" + first.id;
+            const submitted = { ...original, title: "第二次校订" };
+            await title(page).fill(submitted.title);
+            const pending = await holdSave(page, path);
+            const response = await pending.fetch();
+            await expect(response).toBeOK();
+            await title(page).fill("暂时改写");
+            await title(page).fill(submitted.title);
+            await expect(page.getByText(/已加密保留本机草稿/)).toBeVisible();
+            let active = page;
+            if (resume) {
+                await page.route(
+                    /\/receipts\/document\.save\/[^/]+\/check\?/,
+                    (r) => r.abort(),
+                    { times: 1 },
+                );
+                await pending.abort();
+                await expect(
+                    page.getByRole("button", { name: "继续核对" }),
+                ).toBeEnabled();
+                const url = page.url();
+                await page.close();
+                active = await context.newPage();
+                const checked = active.waitForResponse(
+                    /\/receipts\/document\.save\/[^/]+\/check\?/,
+                );
+                await active.goto(url);
+                expect((await checked).request().postData()).toBe("null");
+            } else await pending.fulfill({ response });
+            await saved(active, first.id, 2, submitted);
+            await expect(
+                active.getByRole("region", { name: "本机草稿" }),
+            ).toHaveCount(0);
+            await readRevision(active, first.id, 2, submitted);
+            expect(writes).toHaveLength(2);
+        },
+    );
+}
+
 test("S06: reloading with later unsaved edits recovers the confirmed create", async ({
     page,
 }) => {

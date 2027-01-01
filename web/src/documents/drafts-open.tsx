@@ -138,7 +138,10 @@ async function recover(
             AbortSignal.any([signal, AbortSignal.timeout(15000)]),
         );
         signal.throwIfAborted();
-        if (item?.pending?.later) {
+        if (
+            item?.pending?.later &&
+            (head.revision !== revision || !matchesHead(item.draft, head))
+        ) {
             const destination = { ...scope, documentId };
             const key = scope.documentId
                 ? vault.key

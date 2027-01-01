@@ -145,6 +145,30 @@ test("S06 首次明确共享，重开草稿仅到编辑器，组合输入与源�
     expect((await latest(reopened)).title).toBe("最后修改");
 });
 
+test("S06 组字的中间值等于原文，窗口中断仍能恢复组字前草稿", async ({
+    page,
+    context,
+}) => {
+    await ownerLogin(page);
+    const path = await create(page);
+    await title(page).fill("组字前已写入的标题");
+    await expect(page.getByText(/已加密保留本机草稿/)).toBeVisible();
+    await title(page).dispatchEvent("compositionstart");
+    await title(page).fill("操作规范");
+    await expect(
+        page.getByText("有未保存的编辑", { exact: true }),
+    ).toBeVisible();
+    await closeDraft(page);
+    const reopened = await context.newPage();
+    await reopened.goto(path);
+    await expect(drafts(reopened)).toContainText("组字前已写入的标题");
+    await drafts(reopened)
+        .getByRole("button", { name: "恢复到编辑器" })
+        .click();
+    await expect(title(reopened)).toHaveValue("组字前已写入的标题");
+    expect((await latest(reopened)).revision).toBe(1);
+});
+
 test("S06 离线自动保存失败，重开只查单，远端变化后显式重比再恢复", async ({
     page,
     context,
