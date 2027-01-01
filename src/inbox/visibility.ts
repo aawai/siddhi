@@ -13,17 +13,24 @@ export const visibleDocument = `d.workspace_id=$1 and (not d.private or d.author
 
 // Project grants, visits and read marks can change without advancing the
 // visible event cursor. Bind them to the same repeatable-read snapshot.
+// Compute accessible source documents independently of the event row. A
+// correlated EXISTS here scans the whole item list once per historic save.
+const visibility = `with visible_items as materialized (
+    select i.id,i.owner_id,i.anchor_id,i.status,i.project_id from items i where ${visibleItem}
+), changed_sources as (
+    select d.id from visible_items i join anchors src on src.id=i.anchor_id
+    join documents d on d.id=src.document_id and d.revision<>src.revision
+    where i.owner_id=$2 and i.status in ('pending','working','review')
+    and i.project_id is not distinct from d.project_id and ${visibleDocument}
+), visited_documents as (
+    select d.id from recent_visits v join documents d on d.id=v.document_id
+    where v.user_id=$2 and v.workspace_id=$1 and ${visibleDocument}
+)`;
 const relevant = `a.workspace_id=$1 and (
     ((a.command like 'item.%' or (a.command='personal.follow' and a.actor_id=$2))
-       and exists(select from items i where i.id=a.resource_id and ${visibleItem}))
-    or (a.command like 'document.%' and exists(select from documents d
-       where d.id=a.resource_id and ${visibleDocument} and (
-           exists(select from recent_visits v where v.user_id=$2 and v.document_id=d.id)
-           or (a.command='document.save' and exists(
-               select from items i join anchors src on src.id=i.anchor_id
-               where i.owner_id=$2 and ${visibleItem} and i.status in ('pending','working','review')
-                 and i.project_id is not distinct from d.project_id and src.document_id=d.id
-                 and src.revision<>d.revision))))))`;
+        and a.resource_id in (select id from visible_items))
+    or (a.command like 'document.%' and a.resource_id in (select id from visited_documents))
+    or (a.command='document.save' and a.resource_id in (select id from changed_sources)))`;
 
 async function watermark(
     client: PoolClient,
@@ -40,12 +47,12 @@ async function watermark(
         reads: string;
         visited: string | null;
     }>(
-        `select coalesce((select e.seq from inbox_events e join outbox o on o.id=e.outbox_id
+        `${visibility} select coalesce((select e.seq from inbox_events e join outbox o on o.id=e.outbox_id
             join installation using (generation) join audit a on a.id=o.audit_id
             where ${relevant} order by e.seq desc limit 1),0) as cursor,
         array(select p.id from projects p where p.workspace_id=$1 and p.archived_at is null
              and (not p.private or exists(select from project_members pm where pm.project_id=p.id and pm.user_id=$2)) order by p.id) grants,
-        (select bit_xor(hashtextextended(i.id::text,0)) from items i where ${visibleItem}) visible,
+        (select bit_xor(hashtextextended(id::text,0)) from visible_items) visible,
         (select count(*) from inbox_reads where user_id=$2) reads,
         (select max(visited_at)::text from recent_visits where workspace_id=$1 and user_id=$2) visited`,
         params,
@@ -53,7 +60,7 @@ async function watermark(
     const delivery = owner
         ? (
               await client.query<{ pending: number; lagMs: number }>(
-                  `select count(*)::int pending,
+                  `${visibility} select count(*)::int pending,
         greatest(0, floor(extract(epoch from clock_timestamp()-min(o.created_at))*1000))::float8 as "lagMs"
         from outbox o join installation using (generation) join audit a on a.id=o.audit_id
         where o.dispatched_at is null and ${relevant}`,
