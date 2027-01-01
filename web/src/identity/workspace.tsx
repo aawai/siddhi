@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
+    ListChecks,
     ChevronDown,
     Copy,
     Folder,
@@ -23,6 +24,13 @@ import {
 } from "../../../shared/identity.ts";
 import { message } from "../api.ts";
 import { Brand, Dialog, Form, Notice } from "../ui.tsx";
+import { Appearance, ThemeSwitch } from "../appearance.tsx";
+import { SearchPanel } from "../search/panel.tsx";
+import { InboxPanel } from "../inbox/panel.tsx";
+import { TeamMembership } from "../handoffs/panel.tsx";
+import { ProjectArchive } from "../planning/panel.tsx";
+import { StoragePanel } from "../attachments/panel.tsx";
+import { BackupPanel } from "../backups/panel.tsx";
 import { useLogin } from "./session.tsx";
 
 type Project = Workspace["projects"][number];
@@ -239,6 +247,7 @@ export function SpaceShell({
                     </Link>
                 </div>
                 <div className="row account">
+                    <ThemeSwitch />
                     <span className="avatar" aria-hidden="true">
                         {Array.from(session.user.handle)[0]}
                     </span>
@@ -264,7 +273,14 @@ export function SpaceShell({
                     className="rail"
                     data-open={expanded}
                     onKeyDown={(e) => {
-                        if (e.key === "Escape" && expanded) {
+                        if (
+                            e.key === "Escape" &&
+                            expanded &&
+                            !(
+                                e.target instanceof Element &&
+                                e.target.closest("dialog")
+                            )
+                        ) {
                             e.preventDefault();
                             setExpanded(false);
                             trigger.current?.focus();
@@ -293,7 +309,7 @@ export function SpaceShell({
                     </div>
                     <Link
                         className={
-                            !project && !settings
+                            !project && !settings && !route.endsWith("/review")
                                 ? "rail-link selected"
                                 : "rail-link"
                         }
@@ -303,6 +319,41 @@ export function SpaceShell({
                         <House />
                         工作台
                     </Link>
+                    <SearchPanel
+                        key={"search:" + workspace.id}
+                        workspace={workspace}
+                    />
+                    <InboxPanel
+                        key={"inbox:" + workspace.id}
+                        workspace={workspace}
+                    />
+                    {project ? (
+                        <Link
+                            className={
+                                route.endsWith("/review")
+                                    ? "rail-link selected"
+                                    : "rail-link"
+                            }
+                            to="/projects/$projectId/review"
+                            params={{ projectId: project.id }}
+                        >
+                            <ListChecks />
+                            连续复核
+                        </Link>
+                    ) : (
+                        <Link
+                            className={
+                                route.endsWith("/review")
+                                    ? "rail-link selected"
+                                    : "rail-link"
+                            }
+                            to="/spaces/$spaceId/review"
+                            params={{ spaceId: workspace.id }}
+                        >
+                            <ListChecks />
+                            连续复核
+                        </Link>
+                    )}
                     <Link
                         className={
                             settings ? "rail-link selected" : "rail-link"
@@ -333,7 +384,8 @@ export function SpaceShell({
                                 <Link
                                     key={p.id}
                                     className={
-                                        project?.id === p.id
+                                        project?.id === p.id &&
+                                        !route.endsWith("/review")
                                             ? "rail-link selected"
                                             : "rail-link"
                                     }
@@ -465,6 +517,7 @@ export function SpaceSettings({ workspace }: { workspace: Workspace }) {
         <SpaceShell workspace={workspace} settings>
             <h1>空间设置</h1>
             <p className="muted">{workspace.name}</p>
+            <Appearance />
             <section className="section">
                 <h2>成员</h2>
                 {workspace.members.map((member) => (
@@ -509,6 +562,10 @@ export function SpaceSettings({ workspace }: { workspace: Workspace }) {
                     <p className="muted">还没有可访问的项目。</p>
                 )}
             </section>
+            <TeamMembership workspace={workspace} />
+            <ProjectArchive workspace={workspace} />
+            <StoragePanel workspace={workspace} />
+            {session.localOwner && <BackupPanel />}
             {target && (
                 <Dialog title="停用账号" onClose={() => setTarget(undefined)}>
                     <Form

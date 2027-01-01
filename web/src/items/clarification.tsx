@@ -86,7 +86,7 @@ function Thread({
         );
     }
     return (
-        <section className="stack">
+        <section id={"question-" + q.id} className="stack">
             <div>
                 <h3>
                     {status} · {person(q.respondentId)}

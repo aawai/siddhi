@@ -2,7 +2,8 @@ import { Hono } from "hono";
 import { createDocument, saveDocument } from "../../shared/documents.ts";
 import { id as uuid } from "../../shared/identity.ts";
 import { documentCommand } from "../../shared/reconciliation.ts";
-import { authorized, input, pathId, type RequestContext } from "../api.ts";
+import { authorized, input, pathId, requireExpectedSession } from "../api.ts";
+import { draftKey } from "./draft-key.ts";
 import { checkDocument } from "./reconciliation.ts";
 import type { Environment } from "../app.ts";
 import { notFound, Rejection } from "../write.ts";
@@ -13,27 +14,14 @@ const create = createDocument.refine(validBody);
 const save = saveDocument.refine(validBody);
 export const documentRoutes = new Hono<Environment>();
 
-function requireExpectedSession(c: RequestContext) {
-    if (
-        !c.req.header("X-Expected-User-Id") ||
-        !c.req.header("X-Expected-Epoch")
-    )
-        throw new Rejection(
-            400,
-            "EXPECTED_SESSION_REQUIRED",
-            "请刷新页面后核对身份和安装代次",
-        );
-}
-function retryToken(c: RequestContext) {
-    const token = c.req.header("X-Document-Retry");
-    if (token !== undefined) requireExpectedSession(c);
-    return token;
-}
+documentRoutes.get("/workspaces/:id/draft-key", async (c) => {
+    requireExpectedSession(c);
+    return draftKey(c);
+});
 
 documentRoutes.post(
     "/workspaces/:id/receipts/:command/:operationId/check",
     async (c) => {
-        requireExpectedSession(c);
         const workspaceId = pathId(c),
             operationId = pathId(c, "operationId");
         const parsed = documentCommand.safeParse(c.req.param("command"));
@@ -85,7 +73,12 @@ documentRoutes.post("/documents", async (c) => {
     const data = await input(c, create);
     return c.json(
         await authorized(c, (client, actor) =>
-            store.create(client, actor.id, data, retryToken(c)),
+            store.create(
+                client,
+                actor.id,
+                data,
+                c.req.header("X-Document-Retry"),
+            ),
         ),
     );
 });
@@ -95,7 +88,13 @@ documentRoutes.post("/documents/:id", async (c) => {
     const data = await input(c, save);
     return c.json(
         await authorized(c, (client, actor) =>
-            store.save(client, actor.id, id, data, retryToken(c)),
+            store.save(
+                client,
+                actor.id,
+                id,
+                data,
+                c.req.header("X-Document-Retry"),
+            ),
         ),
     );
 });

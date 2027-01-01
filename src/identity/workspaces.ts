@@ -1,6 +1,10 @@
 import { randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { Workspace } from "../../shared/identity.ts";
+import {
+    lockMembershipChange,
+    requireTransferred,
+} from "../handoffs/departure.ts";
 import { audit, forbidden, invalid, notFound, sha256 } from "../write.ts";
 import { projectAccess, workspaceAccess, type Principal } from "./access.ts";
 
@@ -187,6 +191,7 @@ export async function disableAccount(
     workspaceId: string,
     userId: string,
 ): Promise<void> {
+    await lockMembershipChange(client);
     const space = await requireOwner(client, actor, workspaceId);
     if (!actor.localOwner || space.personal || userId === actor.id) forbidden();
     // Lock the account before its sessions and invitations, in the same order
@@ -199,6 +204,7 @@ export async function disableAccount(
         [userId, workspaceId],
     );
     if (!result.rowCount) notFound();
+    await requireTransferred(client, userId, null);
     await client.query("delete from sessions where user_id=$1", [userId]);
     await client.query(
         `update invitations set revoked_at=clock_timestamp()

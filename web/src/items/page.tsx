@@ -30,11 +30,30 @@ import { Clarification } from "./clarification.tsx";
 import { AgreementEditor, agreementSummary } from "./agreement.tsx";
 import { candidateSummary } from "../delivery/version.tsx";
 import { Delivery } from "../delivery/panel.tsx";
+import { ItemPlanning } from "../planning/panel.tsx";
+import { HandoffPanel } from "../handoffs/panel.tsx";
+import { AttachmentPanel } from "../attachments/panel.tsx";
+import { Provenance } from "../imports/panel.tsx";
+import { GraphPanel, CommentPanel } from "../graph/panel.tsx";
+import { ImpactPanel } from "../clauses/panel.tsx";
 import { Compare } from "../compare.tsx";
 import type { StandardProps } from "./standard.ts";
 import "./standard.css";
 
-const actions: Record<ItemCommand["type"] | "create", string> = {
+const actions = {
+    plan: "更新计划",
+    handoff: "交接工作",
+    transferOwner: "移交事项",
+    transferAnswer: "改派答复人",
+    edge: "关联事项",
+    unlink: "解除关联",
+    decompose: "分解并指派",
+    alternative: "提出方案",
+    choose: "选定方案",
+    comment: "发表评论",
+    conflict: "标记答复矛盾",
+    maintain: "维持原决定",
+    review: "复核问题",
     create: "创建事项",
     expand: "展开为标准事项",
     start: "开始处理",
@@ -55,7 +74,8 @@ const actions: Record<ItemCommand["type"] | "create", string> = {
     cancel: "取消事项",
     restore: "恢复处理",
     reopen: "重开纠错",
-};
+} satisfies Record<ItemCommand["type"] | "create", string> &
+    Record<string, string>;
 const locations = {
     none: "",
     current: "原文",
@@ -289,7 +309,11 @@ function QuickDelivery({
     return (
         <section className="section stack">
             {latest && (
-                <div className="result">
+                <div
+                    id={"candidate-" + latest.id}
+                    className="result"
+                    tabIndex={-1}
+                >
                     <h2>
                         {item.status === "done" ? "已确认结果" : "处理结果"} · V
                         {latest.version}
@@ -364,7 +388,12 @@ function QuickDelivery({
                 <details>
                     <summary>查看之前的结果</summary>
                     {item.candidates.slice(0, -1).map((v) => (
-                        <div key={v.id} className="result">
+                        <div
+                            key={v.id}
+                            id={"candidate-" + v.id}
+                            className="result"
+                            tabIndex={-1}
+                        >
                             <p className="prose-text">
                                 V{v.version} · {v.body}
                             </p>
@@ -453,13 +482,18 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
     const [writing, setWriting] = useState(false);
     const check = useRef(0);
     const forms = useRef<HTMLDivElement>(null);
+    const edited = () =>
+        hasDraft(forms.current) ||
+        !!forms.current
+            ?.closest("article")
+            ?.querySelector("[data-plan-editor]");
     useBlocker({
         disabled: revoked,
         shouldBlockFn: ({ current, next }) =>
             current.pathname !== next.pathname &&
-            hasDraft(forms.current) &&
+            edited() &&
             !window.confirm("事项中有未提交的内容，确定放弃并离开？"),
-        enableBeforeUnload: () => hasDraft(forms.current),
+        enableBeforeUnload: edited,
     });
     const post = useOperation(item.workspaceId);
     const owner = session.user.id === item.ownerId;
@@ -474,6 +508,51 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
             throw e;
         }
     }
+    async function onChanged() {
+        const next = await load();
+        check.current++;
+        // A planning mutation must not silently rebase a decision editor that
+        // was opened against different text, or discard an unrelated draft.
+        if (
+            sourceChanged(item, next) ||
+            next.revision > item.revision + 1 ||
+            hasDraft(forms.current)
+        ) {
+            setConflict(next);
+            return;
+        }
+        setItem((current) =>
+            current.revision > next.revision ? current : next,
+        );
+        setConflict(undefined);
+        setRefreshError("");
+    }
+    const team = { item, place, onChanged };
+    const hash = useRouterState({ select: (s) => s.location.hash });
+    useLayoutEffect(() => {
+        if (!/^(question|decision|candidate|comment)-[a-f0-9-]{36}$/.test(hash))
+            return;
+        const focus = () => {
+            const node = document.getElementById(hash);
+            if (!node) return false;
+            for (
+                let parent = node.parentElement;
+                parent;
+                parent = parent.parentElement
+            )
+                if (parent instanceof HTMLDetailsElement) parent.open = true;
+            node.tabIndex = -1;
+            node.focus({ preventScroll: true });
+            node.scrollIntoView({ block: "center" });
+            return true;
+        };
+        if (focus()) return;
+        const observer = new MutationObserver(() => {
+            if (focus()) observer.disconnect();
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        return () => observer.disconnect();
+    }, [hash]);
     async function checkUpdates() {
         const request = ++check.current;
         try {
@@ -557,9 +636,11 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
             </div>
             {refreshError && <Notice>{refreshError}</Notice>}
             <h1>{item.title}</h1>
+            <ItemPlanning {...team} />
             {item.description && (
                 <p className="prose-text muted">{item.description}</p>
             )}
+            <Provenance itemId={item.id} />
             {conflict && (
                 <div className="conflict stack" role="alert">
                     <h2>验收或操作依据已有变化</h2>
@@ -643,6 +724,22 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                     />
                 )}
             </div>
+            <GraphPanel {...team} />
+            {standard && <ImpactPanel {...team} />}
+            <CommentPanel {...team} />
+            <AttachmentPanel
+                itemId={item.id}
+                accessError={(reason, host) => {
+                    if (
+                        host &&
+                        reason instanceof ApiError &&
+                        [401, 403, 404].includes(reason.status)
+                    )
+                        setRevoked(true);
+                    else if (!host) void checkUpdates();
+                }}
+            />
+            <HandoffPanel {...team} />
             <details className="section activity">
                 <summary>
                     <History />
@@ -652,11 +749,9 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                     <div className="line" key={h.id}>
                         <span>
                             {person(h.actorId)} ·{" "}
-                            {
-                                actions[
-                                    h.command.slice(5) as keyof typeof actions
-                                ]
-                            }
+                            {actions[
+                                h.command.slice(5) as keyof typeof actions
+                            ] ?? "更新事项"}
                         </span>
                         <time className="meta" dateTime={h.createdAt}>
                             {when(h.createdAt)}

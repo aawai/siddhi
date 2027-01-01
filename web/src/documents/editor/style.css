@@ -216,6 +216,54 @@
 .document-editor .ProseMirror pre code {
     padding: 0;
 }
+.document-tools select.table-actions {
+    width: auto;
+    max-width: 8rem;
+    min-height: 1.9rem;
+    font-size: var(--small);
+    padding-block: 0.15rem;
+}
+.document-editor .ProseMirror img {
+    display: inline-block;
+    max-width: 100%;
+    height: auto;
+    vertical-align: middle;
+    border-radius: var(--radius);
+}
+.document-editor .table-scroll {
+    overflow-x: auto;
+    max-width: 100%;
+}
+.document-editor .ProseMirror table {
+    width: 100%;
+    border-collapse: collapse;
+}
+.document-editor .ProseMirror :is(th, td) {
+    min-width: 6rem;
+    border: 1px solid var(--border);
+    padding: 0.4rem 0.65rem;
+    vertical-align: top;
+    text-align: start;
+    scroll-margin-top: 7rem;
+}
+.document-editor .ProseMirror th {
+    background: var(--surface);
+    font-weight: 600;
+}
+.document-editor .ProseMirror :is(th, td):focus-within {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+}
+.document-editor .ProseMirror .selectedCell {
+    background: var(--tint);
+}
+.document-editor .ProseMirror pre[data-language]::before {
+    display: block;
+    content: attr(data-language);
+    color: var(--muted);
+    font-size: var(--small);
+    margin-bottom: 0.2rem;
+}
 .document-editor .ProseMirror-selectednode {
     outline: 2px solid var(--focus);
 }

@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { requireDependencies } from "../graph/edges.ts";
 import type { ItemCommand } from "../../shared/items.ts";
 import type { Item } from "../items/store.ts";
 import { forbidden, invalid, Rejection } from "../write.ts";
@@ -28,7 +30,7 @@ export async function requireRevision(client: PoolClient, item: Item) {
     const returned = await client.query(
         `select from candidates c join candidates prior on prior.agreement_id=c.agreement_id
           where c.id=$1 and prior.version<c.version and prior.status='returned'
-            and prior.body=c.body and prior.implementations @> c.implementations limit 1`,
+            and prior.body=c.body and prior.digest=c.digest and prior.implementations @> c.implementations limit 1`,
         [item.candidateId],
     );
     if (returned.rowCount)
@@ -42,7 +44,7 @@ export async function requireRevision(client: PoolClient, item: Item) {
 }
 // All delivery writes hold the parent item lock through the audit and receipt.
 // Read the last verdict per condition, never a previous pass superseded by a fail.
-async function proof(client: PoolClient, item: Item) {
+async function proof(client: PoolClient, item: Item, snapshot: string) {
     const { rows } = await client.query<{
         id: string | null;
         conditionId: string;
@@ -50,11 +52,13 @@ async function proof(client: PoolClient, item: Item) {
         required: boolean;
         verdict: "pass" | "fail" | "review" | null;
         frozenId: string | null;
+        matching: boolean | null;
     }>(
         `select c.id as "conditionId",c.revision as "conditionRevision",c.required,
-            e.id,e.verdict,re.evidence_id as "frozenId" from conditions c
-         left join lateral (select id,verdict,item_revision from evidence where candidate_id=$1 and condition_id=c.id
-             and condition_revision=c.revision order by item_revision desc,id desc limit 1) e
+            e.id,e.verdict,e.dependency_snapshot=$4::jsonb as matching,re.evidence_id as "frozenId" from conditions c
+         left join lateral (select id,verdict,item_revision,dependency_snapshot from evidence where candidate_id=$1 and condition_id=c.id
+             and condition_revision=c.revision
+             order by item_revision desc,id desc limit 1) e
              -- A legacy singleton is unambiguous. Multiple pre-upgrade records
              -- have no reliable last verdict until someone verifies again.
              on e.item_revision > 0 or not exists (
@@ -63,22 +67,38 @@ async function proof(client: PoolClient, item: Item) {
              )
          left join round_evidence re on re.round_id=$2 and re.condition_id=c.id
          where c.agreement_id=$3 order by c.ordinal`,
-        [item.candidateId, item.roundId, item.agreementId],
+        [item.candidateId, item.roundId, item.agreementId, snapshot],
     );
     return {
         checks: rows,
         passed:
             rows.some((c) => c.required) &&
-            rows.every((c) => !c.required || c.verdict === "pass"),
+            rows.every(
+                (c) =>
+                    (!c.id || c.matching) &&
+                    (!c.required || c.verdict === "pass"),
+            ),
     };
 }
-export async function beginReview(client: PoolClient, item: Item) {
+export async function beginReview(
+    client: PoolClient,
+    item: Item,
+    snapshot: string,
+) {
     await requireRevision(client, item);
-    const { checks, passed } = await proof(client, item);
+    const { checks, passed } = await proof(client, item, snapshot);
+    if (checks.some((c) => c.id && !c.matching))
+        invalid("依赖版本已变化，请重新核对相关条件并提交验证证据");
     if (!passed) invalid("请逐条核对，必需条件都通过后再送验");
     const { rows } = await client.query<{ id: string }>(
-        `insert into review_rounds(item_id,agreement_id,candidate_id,status,item_revision) values($1,$2,$3,'pending',$4) returning id`,
-        [item.id, item.agreementId, item.candidateId, item.revision + 1],
+        `insert into review_rounds(item_id,agreement_id,candidate_id,status,item_revision,dependency_snapshot) values($1,$2,$3,'pending',$4,$5) returning id`,
+        [
+            item.id,
+            item.agreementId,
+            item.candidateId,
+            item.revision + 1,
+            snapshot,
+        ],
     );
     item.roundId = rows[0].id;
     await client.query(
@@ -104,18 +124,53 @@ export async function sign(
         baseline.roundId !== item.roundId
     )
         staleSignature(item);
-    const { rows } = await client.query<{ acceptor_id: string }>(
-        `select a.acceptor_id from agreements a join candidates c on c.agreement_id=a.id
+    const { rows } = await client.query<{
+        acceptor_id: string;
+        additional: string[] | null;
+        independent: boolean | null;
+        author_id: string;
+        signed: string[];
+        dependency_snapshot: unknown;
+    }>(
+        `select r.dependency_snapshot,a.acceptor_id,a.snapshot->'signerIds' as additional,
+         (a.snapshot->>'independent')::boolean as independent,c.author_id,
+         array(select signer_id from signatures where round_id=r.id and verdict='accepted') as signed
+         from agreements a join candidates c on c.agreement_id=a.id
         join review_rounds r on r.candidate_id=c.id and r.agreement_id=a.id
         where a.item_id=$1 and a.id=$2 and c.id=$3 and r.id=$4
           and a.status='active' and c.status='review' and r.status='pending'`,
         [item.id, item.agreementId, item.candidateId, item.roundId],
     );
     if (!rows[0]) staleSignature(item);
-    if (rows[0].acceptor_id !== actorId) forbidden();
+    const { acceptor_id, additional, independent, author_id, signed } = rows[0];
+    const remaining = new Set([acceptor_id, ...(additional ?? [])]);
+    if (!remaining.has(actorId) || (independent && author_id === actorId))
+        forbidden();
+    for (const id of signed) remaining.delete(id);
+    if (!remaining.delete(actorId)) invalid("你已签署本轮验收，不能重复签署");
     const accept = command.type === "accept";
-    if (accept) await requireRevision(client, item);
-    const { checks, passed } = await proof(client, item);
+    const frozen = rows[0].dependency_snapshot;
+    if (accept) {
+        await requireRevision(client, item);
+        const current = await requireDependencies(
+            client,
+            item,
+            actorId,
+            signed,
+        );
+        if (!isDeepStrictEqual(current, frozen))
+            throw new Rejection(
+                409,
+                "SIGNATURE_STALE",
+                "依赖版本已更换，请重新提交并核对后再送验",
+                { revision: item.revision },
+            );
+    }
+    const { checks, passed } = await proof(
+        client,
+        item,
+        JSON.stringify(frozen),
+    );
     // A return records a reason against the exact frozen round. It must
     // remain possible even when a legacy verdict cannot support acceptance.
     if (accept && !passed) staleSignature(item);
@@ -145,6 +200,7 @@ export async function sign(
             accept ? "" : command.reason,
         ],
     );
+    if (accept && remaining.size) return;
     await client.query("update review_rounds set status=$2 where id=$1", [
         item.roundId,
         accept ? "signed" : "returned",

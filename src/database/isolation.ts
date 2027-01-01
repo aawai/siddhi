@@ -1,5 +1,6 @@
 import { migrationsPending, migrateLocked } from "./history.ts";
 import { restoreBackup } from "./archive.ts";
+import { verifyReferences, restoreObjects } from "./objects.ts";
 import { freezeAccess } from "./recovery-access.ts";
 import { launchCluster } from "./cluster.ts";
 import { initialise, connect, verifyIdentity, type Keys } from "./pool.ts";
@@ -39,6 +40,7 @@ export async function prepareRestore(
                 // The live data stays untouched if this historical schema cannot upgrade.
                 await migrationsPending(pool);
                 await migrateLocked(pool);
+                await verifyReferences(pool, manifest);
                 const missingOwner =
                     await pool.query(`select where exists(select from accounts) and not exists (
                     select from accounts a join workspaces w on w.personal_owner=a.id
@@ -81,6 +83,7 @@ export async function prepareRestore(
         } finally {
             await cluster.stop();
         }
+        if (switching) await restoreObjects(db.root, plan.manifest);
         preserve = switching;
         return plan;
     } finally {

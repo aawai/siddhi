@@ -1,0 +1,236 @@
+{
+    "schemaVersion": 1,
+    "generatedAt": "2026-01-02T00:00:00.000Z",
+    "title": "归档审核",
+    "sources": ["review/archive.md"],
+    "filter": null,
+    "summary": {
+        "total": 4,
+        "byStatus": { "open": 1, "clarified": 2, "stale": 1 },
+        "pending": 2,
+        "awaitingReply": 0,
+        "applied": 1,
+        "unappliedClarified": 1,
+        "groups": [
+            {
+                "key": "review/archive.md#归档",
+                "title": "归档",
+                "source": "review/archive.md",
+                "total": 4,
+                "byStatus": { "open": 1, "clarified": 2, "stale": 1 },
+                "pending": 2,
+                "awaitingReply": 0,
+                "applied": 1,
+                "unappliedClarified": 1
+            }
+        ]
+    },
+    "items": [
+        {
+            "id": "A1",
+            "title": "谁核对附件？",
+            "group": {
+                "key": "review/archive.md#归档",
+                "title": "归档",
+                "source": "review/archive.md"
+            },
+            "line": 3,
+            "severity": null,
+            "status": "open",
+            "statusLabel": "未澄清",
+            "awaitingReply": false,
+            "applied": false,
+            "digest": "ad0aad51c0ca8c8e",
+            "fields": [],
+            "body": "保留原始材料。  \n",
+            "assignee": null,
+            "latestClarification": null,
+            "latestResolution": null,
+            "commentCount": 0,
+            "timeline": []
+        },
+        {
+            "id": "A2",
+            "title": "交付范围",
+            "group": {
+                "key": "review/archive.md#归档",
+                "title": "归档",
+                "source": "review/archive.md"
+            },
+            "line": 7,
+            "severity": null,
+            "status": "clarified",
+            "statusLabel": "已澄清",
+            "awaitingReply": false,
+            "applied": false,
+            "digest": "210c9c1c46832e43",
+            "fields": [],
+            "body": "确认两个归档目录。",
+            "assignee": null,
+            "latestClarification": {
+                "id": 1,
+                "body": "两处均需要。",
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "author": {
+                    "username": "archivist",
+                    "displayName": "旧账号",
+                    "role": "admin"
+                }
+            },
+            "latestResolution": null,
+            "commentCount": 0,
+            "timeline": [
+                {
+                    "type": "clarification",
+                    "id": 1,
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "author": {
+                        "username": "archivist",
+                        "displayName": "旧账号",
+                        "role": "admin"
+                    },
+                    "body": "两处均需要。",
+                    "needsReply": false,
+                    "replyToId": null,
+                    "itemDigest": "210c9c1c46832e43",
+                    "retracted": null
+                }
+            ]
+        },
+        {
+            "id": "A3",
+            "title": "更正版本",
+            "group": {
+                "key": "review/archive.md#归档",
+                "title": "归档",
+                "source": "review/archive.md"
+            },
+            "line": 11,
+            "severity": null,
+            "status": "stale",
+            "statusLabel": "需复核",
+            "awaitingReply": false,
+            "applied": false,
+            "digest": "21c09703a4d00e9c",
+            "fields": [],
+            "body": "新版保留三份。",
+            "assignee": null,
+            "latestClarification": {
+                "id": 2,
+                "body": "两份。",
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "author": {
+                    "username": "archivist",
+                    "displayName": "旧账号",
+                    "role": "admin"
+                }
+            },
+            "latestResolution": null,
+            "commentCount": 0,
+            "timeline": [
+                {
+                    "type": "clarification",
+                    "id": 2,
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "author": {
+                        "username": "archivist",
+                        "displayName": "旧账号",
+                        "role": "admin"
+                    },
+                    "body": "两份。",
+                    "needsReply": false,
+                    "replyToId": null,
+                    "itemDigest": "1111222233334444",
+                    "retracted": null
+                }
+            ]
+        },
+        {
+            "id": "A4",
+            "title": "执行依据",
+            "group": {
+                "key": "review/archive.md#归档",
+                "title": "归档",
+                "source": "review/archive.md"
+            },
+            "line": 15,
+            "severity": null,
+            "status": "clarified",
+            "statusLabel": "已澄清",
+            "awaitingReply": false,
+            "applied": true,
+            "digest": "78686147c6410783",
+            "fields": [],
+            "body": "请附拷贝回执。",
+            "assignee": { "username": "archivist", "displayName": "旧账号" },
+            "latestClarification": {
+                "id": 3,
+                "body": "已确认。",
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "author": {
+                    "username": "archivist",
+                    "displayName": "旧账号",
+                    "role": "admin"
+                }
+            },
+            "latestResolution": {
+                "id": 4,
+                "action": "applied",
+                "clarificationId": 3,
+                "actor": "archivist",
+                "note": "归档批次 12",
+                "createdAt": "2026-01-01T01:00:00.000Z"
+            },
+            "commentCount": 0,
+            "timeline": [
+                {
+                    "type": "clarification",
+                    "id": 3,
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "author": {
+                        "username": "archivist",
+                        "displayName": "旧账号",
+                        "role": "admin"
+                    },
+                    "body": "已确认。",
+                    "needsReply": false,
+                    "replyToId": null,
+                    "itemDigest": "78686147c6410783",
+                    "retracted": null
+                },
+                {
+                    "type": "resolution",
+                    "id": 4,
+                    "createdAt": "2026-01-01T01:00:00.000Z",
+                    "action": "applied",
+                    "clarificationId": 3,
+                    "actor": "archivist",
+                    "by": null,
+                    "note": "归档批次 12"
+                }
+            ]
+        }
+    ],
+    "removedItems": [
+        {
+            "id": "A0",
+            "timeline": [
+                {
+                    "type": "clarification",
+                    "id": 7,
+                    "createdAt": "2026-01-01T00:00:00.000Z",
+                    "author": {
+                        "username": "archivist",
+                        "displayName": "旧账号",
+                        "role": "admin"
+                    },
+                    "body": "  原记录已撤下。  ",
+                    "needsReply": false,
+                    "replyToId": null,
+                    "itemDigest": "aaaabbbbccccdddd",
+                    "retracted": null
+                }
+            ]
+        }
+    ]
+}

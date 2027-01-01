@@ -8,6 +8,7 @@ import {
 import { resourceAccess, workspaceAccess } from "../identity/access.ts";
 import { createAnchor, readAnchor } from "../documents/anchors.ts";
 import { applyOnce, notFound } from "../write.ts";
+import { indexItem } from "../search/index.ts";
 import story from "./story.sql";
 
 export type Item = Omit<
@@ -34,7 +35,7 @@ export async function listItems(
     await workspaceAccess(client, workspaceId, userId);
     const { rows } = await client.query(
         `select ${summary} from items i
-        where i.workspace_id = $1 and (not i.private or i.owner_id = $2)
+        where i.workspace_id = $1 and i.archived_at is null and (not i.private or i.owner_id = $2)
           and (i.project_id is null or exists (
             select from projects p where p.id = i.project_id and p.archived_at is null
             and (not p.private or exists (select from project_members pm where pm.project_id=p.id and pm.user_id=$2))
@@ -61,7 +62,7 @@ export async function getItem(
         `select ${summary}, i.description, i.anchor_id as "anchorId",
             i.agreement_id as "agreementId", i.candidate_id as "candidateId", i.round_id as "roundId",
             i.accepted_id as "acceptedId", i.delivered_id as "deliveredId", i.published_id as "publishedId"
-        from items i where i.id=$1 ${lock ? "for update" : ""}`,
+        from items i where i.id=$1 and i.archived_at is null ${lock ? "for update" : ""}`,
         [id],
     );
     const item = rows[0] ?? notFound();
@@ -80,7 +81,7 @@ export async function authorizeItem(
         private: boolean;
         authorId: string;
     }>(
-        `select workspace_id as "workspaceId",project_id as "projectId", private,owner_id as "authorId" from items where id=$1`,
+        `select workspace_id as "workspaceId",project_id as "projectId", private,owner_id as "authorId" from items where id=$1 and archived_at is null ${lock ? "for share" : ""}`,
         [id],
     );
     await resourceAccess(client, rows[0] ?? notFound(), userId, lock);
@@ -90,7 +91,7 @@ export async function detail(client: PoolClient, userId: string, id: string) {
     const anchor = anchorId
         ? await readAnchor(client, userId, anchorId)
         : { source: null, locatedSource: null, sourceStatus: "none" };
-    const delivery = await story.run(client, { itemId: id });
+    const delivery = await story.run(client, { itemId: id, userId });
     return itemDetail.parse({
         ...item,
         ...anchor,
@@ -106,8 +107,8 @@ export async function addQuestion(
     question: NonNullable<CreateItem["question"]>,
     revision: number,
 ) {
-    await client.query(
-        `insert into questions(workspace_id,item_id,author_id,respondent_id,body,blocking,anchor_id,item_revision) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    const { rows } = await client.query<{ id: string }>(
+        `insert into questions(workspace_id,item_id,author_id,respondent_id,body,blocking,anchor_id,item_revision) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id`,
         [
             item.workspaceId,
             item.id,
@@ -119,6 +120,7 @@ export async function addQuestion(
             revision,
         ],
     );
+    return rows[0].id;
 }
 export async function create(
     client: PoolClient,
@@ -176,15 +178,17 @@ export async function create(
                 ],
             );
             const item = rows[0]!;
-            if (question)
-                await addQuestion(
-                    client,
-                    { workspaceId, id: item.id, anchorId: anchor },
-                    actorId,
-                    question,
-                    item.revision,
-                );
-            return item;
+            const questionId = question
+                ? await addQuestion(
+                      client,
+                      { workspaceId, id: item.id, anchorId: anchor },
+                      actorId,
+                      question,
+                      item.revision,
+                  )
+                : undefined;
+            await indexItem(client, item.id);
+            return { ...item, details: { questionId } };
         },
     );
 }

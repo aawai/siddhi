@@ -152,7 +152,11 @@ test("S06: a negative check fences late writes; retries bind the original reques
     const verify = (snapshot: unknown, path = check) =>
         b.post(path, snapshot, expected);
     await rejected(await b.send(lookup), 404, "NOT_FOUND");
-    await rejected(await b.post(check, data), 400, "EXPECTED_SESSION_REQUIRED");
+    await rejected(
+        await b.post(check, data, {}, false),
+        400,
+        "EXPECTED_SESSION_REQUIRED",
+    );
     await rejected(
         await b.post(check, data, {
             ...expected,

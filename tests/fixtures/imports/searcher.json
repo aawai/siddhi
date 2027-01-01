@@ -1,0 +1,44 @@
+{
+    "source": "searcher",
+    "version": 2,
+    "document": {
+        "id": "2f49c859ccf6d62acb467adcd3f913ea5129d763ee39ffedb551ae351193ca9d",
+        "path": "notes/归档.md",
+        "directoryId": null,
+        "title": "归档",
+        "links": [
+            {
+                "assetPath": "notes/assets/541a39072435cc80c6386d2b26a5e29a9d039c60b637c0b6fb811086438d8f3c.txt"
+            }
+        ],
+        "linksSha256": "9624c93552ea1ef7193e8266efb67b0d338dde1bb98782c3c0dfbaf22d049285",
+        "assets": [
+            {
+                "path": "notes/assets/541a39072435cc80c6386d2b26a5e29a9d039c60b637c0b6fb811086438d8f3c.txt",
+                "name": "回执.txt",
+                "kind": "file",
+                "mimeType": "text/plain",
+                "size": 19,
+                "sha256": "fcd237ef05a628e66532ef50118780aabb1f1115dcdc3de511169e09af0a32bf",
+                "mounted": false,
+                "listed": false
+            },
+            {
+                "path": "notes/assets/540ae749c4719d863bb719f67ee5391143eaa92c293862c71392d8127f6f7f93.txt",
+                "name": "缺失.txt",
+                "kind": "file",
+                "mimeType": "text/plain",
+                "size": 8,
+                "sha256": "de71e36b6eaa68c46a6ba54a9d36531152ea6d16c5c974db9aa9c02ed3c5ebbe",
+                "mounted": true,
+                "listed": true,
+                "problem": "missing"
+            }
+        ],
+        "prefix": "# 归档\n\n",
+        "suffix": "\n\n## 附件\n\n- [缺失.txt](./assets/540ae749c4719d863bb719f67ee5391143eaa92c293862c71392d8127f6f7f93.txt)",
+        "sha256": "a6744144fbc4718fbce750f818e1a12c43dd21ab9d91bb4f0384802d131282dc",
+        "missing": true
+    },
+    "markdown": "# 归档\n\n  归档材料\r\n\r\n[回执](./assets/541a39072435cc80c6386d2b26a5e29a9d039c60b637c0b6fb811086438d8f3c.txt)  \n\n\n## 附件\n\n- [缺失.txt](./assets/540ae749c4719d863bb719f67ee5391143eaa92c293862c71392d8127f6f7f93.txt)"
+}

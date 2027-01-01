@@ -173,6 +173,7 @@ create table questions (
     unique (workspace_id,id),
     foreign key (workspace_id,item_id) references items(workspace_id,id),
     foreign key (workspace_id,author_id) references members,
+    unique (item_id,id),
     foreign key (workspace_id,respondent_id) references members,
     foreign key (workspace_id,anchor_id) references anchors(workspace_id,id)
 );
@@ -260,6 +261,7 @@ create table candidates (
 );
 create table evidence (
     id uuid primary key default uuidv7(),
+    dependency_snapshot jsonb not null default '[]' check (jsonb_typeof(dependency_snapshot)='array'),
     item_revision integer not null default 0 check (item_revision >= 0),
     workspace_id uuid not null,
     item_id uuid not null,
@@ -281,6 +283,7 @@ create table evidence (
 create index item_evidence on evidence(item_id,item_revision,id);
 create table review_rounds (
     id uuid primary key default uuidv7(),
+    dependency_snapshot jsonb not null default '[]' check (jsonb_typeof(dependency_snapshot) = 'array'),
     item_revision integer not null default 0 check (item_revision >= 0),
     item_id uuid not null,
     agreement_id uuid not null,
@@ -446,6 +449,24 @@ create table candidate_materials (
     foreign key (item_id,candidate_id) references candidates(item_id,id),
     foreign key (item_id,attachment_id) references attachments(item_id,id)
 );
+create table candidate_sources (
+    workspace_id uuid not null,
+    item_id uuid not null,
+    candidate_id uuid not null,
+    ordinal integer not null check (ordinal>=0),
+    document_id uuid,
+    revision integer,
+    url text,
+    version text,
+    primary key (candidate_id,ordinal),
+    check ((document_id is null) <> (url is null)),
+    check ((document_id is null) = (revision is null)),
+    check ((url is null) = (version is null)),
+    foreign key (workspace_id,document_id) references documents(workspace_id,id),
+    foreign key (document_id,revision) references document_revisions,
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (item_id,candidate_id) references candidates(item_id,id)
+);
 create table import_sources (
     id uuid primary key default uuidv7(),
     workspace_id uuid not null,
@@ -566,6 +587,7 @@ create table item_comments (
     workspace_id uuid not null,
     item_id uuid not null,
     parent_id uuid,
+    question_id uuid,
     anchor_id uuid,
     candidate_id uuid,
     location text not null default '',
@@ -576,6 +598,7 @@ create table item_comments (
     unique(item_id,id),
     foreign key (workspace_id,item_id) references items(workspace_id,id),
     foreign key (item_id,parent_id) references item_comments(item_id,id),
+    foreign key (item_id,question_id) references questions(item_id,id),
     foreign key (workspace_id,anchor_id) references anchors(workspace_id,id),
     foreign key (item_id,candidate_id) references candidates(item_id,id),
     foreign key (workspace_id,author_id) references members

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { StandardProps } from "../items/standard.ts";
+import { MaterialEditor, type Manifest } from "./materials.tsx";
 import { Dialog, Form } from "../ui.tsx";
 
 type Item = StandardProps["item"];
@@ -7,17 +8,25 @@ type Send = StandardProps["send"];
 type Agreement = Item["agreements"][number];
 
 export function SubmitCandidate({
+    item,
     agreement,
     version,
     send,
     decisions,
 }: {
+    item: Item;
     agreement: Agreement;
     version: number;
     send: Send;
     decisions: Map<string, string>;
 }) {
     const { decisionIds } = agreement.snapshot;
+    const [base, setBase] = useState<Item["candidates"][number]>();
+    const [generation, setGeneration] = useState(0);
+    const [materials, setMaterials] = useState<Manifest>({
+        attachmentIds: [],
+        sources: [],
+    });
     return (
         <Form
             replacesForms
@@ -25,6 +34,7 @@ export function SubmitCandidate({
             onSubmit={(data) =>
                 send({
                     type: "submit",
+                    ...materials,
                     agreementId: agreement.id,
                     body: String(data.get("body")),
                     implementations: decisionIds.map((decisionId) => ({
@@ -35,35 +45,127 @@ export function SubmitCandidate({
                 })
             }
         >
-            <label>
-                候选正文
-                <textarea name="body" rows={5} required maxLength={100000} />
-            </label>
-            {decisionIds.map((id, i) => (
-                <div key={id} className="delivery-receipt">
-                    <p className="prose-text">
-                        <strong>决定 {i + 1}：</strong>
-                        {decisions.get(id)}
+            {!!item.candidates.length && (
+                <details>
+                    <summary>沿用旧候选文稿</summary>
+                    <p className="meta">
+                        复制正文、材料和仍适用的决定回执，不沿用验收证据或签署。旧版本不变。
                     </p>
-                    <label>
-                        改动位置 {i + 1}
-                        <input
-                            name={`change-${id}`}
-                            required
-                            maxLength={100000}
-                        />
-                    </label>
-                    <label>
-                        落地证据 {i + 1}
-                        <textarea
-                            name={`proof-${id}`}
-                            rows={2}
-                            required
-                            maxLength={100000}
-                        />
-                    </label>
-                </div>
-            ))}
+                    <div className="row wrap">
+                        {item.candidates.map((candidate) => (
+                            <button
+                                key={candidate.id}
+                                type="button"
+                                onClick={(e) => {
+                                    const form = e.currentTarget.form!;
+                                    if (
+                                        (materials.sources.length ||
+                                            materials.attachmentIds.length ||
+                                            Array.from(
+                                                form.querySelectorAll(
+                                                    "input,textarea",
+                                                ),
+                                            ).some(
+                                                (el) =>
+                                                    (el as HTMLInputElement)
+                                                        .value,
+                                            )) &&
+                                        !window.confirm(
+                                            "用旧候选替换正在编辑的文稿和材料？",
+                                        )
+                                    )
+                                        return;
+                                    setGeneration(generation + 1);
+                                    setBase(candidate);
+                                    setMaterials({
+                                        attachmentIds:
+                                            candidate.attachmentIds ?? [],
+                                        sources: candidate.sources ?? [],
+                                    });
+                                }}
+                            >
+                                沿用 V{candidate.version}
+                            </button>
+                        ))}
+                    </div>
+                </details>
+            )}
+            <div className="stack" key={generation}>
+                {base && (
+                    <p className="meta">
+                        已沿用 V{base.version}，请核对内容和材料后提交。
+                    </p>
+                )}
+                <label>
+                    候选正文
+                    <textarea
+                        name="body"
+                        defaultValue={base?.body}
+                        rows={5}
+                        required
+                        maxLength={100000}
+                    />
+                </label>
+                {decisionIds.map((id, i) => (
+                    <div key={id} className="delivery-receipt">
+                        <p className="prose-text">
+                            <strong>决定 {i + 1}：</strong>
+                            {decisions.get(id)}
+                        </p>
+                        <label>
+                            改动位置 {i + 1}
+                            <input
+                                name={`change-${id}`}
+                                defaultValue={
+                                    base?.implementations.find(
+                                        (r) => r.decisionId === id,
+                                    )?.change
+                                }
+                                required
+                                maxLength={100000}
+                            />
+                        </label>
+                        <label>
+                            落地证据 {i + 1}
+                            <textarea
+                                name={`proof-${id}`}
+                                defaultValue={
+                                    base?.implementations.find(
+                                        (r) => r.decisionId === id,
+                                    )?.evidence
+                                }
+                                rows={2}
+                                required
+                                maxLength={100000}
+                            />
+                        </label>
+                    </div>
+                ))}
+                {base && (
+                    <button
+                        type="button"
+                        data-conditions-changed="true"
+                        onClick={() => {
+                            if (
+                                !window.confirm(
+                                    "清空当前编辑的候选文稿和材料？",
+                                )
+                            )
+                                return;
+                            setGeneration(generation + 1);
+                            setBase(undefined);
+                            setMaterials({ attachmentIds: [], sources: [] });
+                        }}
+                    >
+                        改用空白文稿
+                    </button>
+                )}
+                <MaterialEditor
+                    item={item}
+                    value={materials}
+                    change={setMaterials}
+                />
+            </div>
         </Form>
     );
 }

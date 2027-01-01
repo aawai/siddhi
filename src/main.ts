@@ -1,3 +1,6 @@
+import { startInbox } from "./inbox/dispatch.ts";
+import { rebuildMissing } from "./search/index.ts";
+import { startBackups } from "./backups/schedule.ts";
 import { listen } from "./server.ts";
 import { openDatabase, type Database } from "./database/instance.ts";
 import { errorCode } from "./database/storage.ts";
@@ -16,8 +19,18 @@ const server = await listen({
 console.info(
     JSON.stringify({ event: "listening", hostname, port: server.port }),
 );
-const starting = openDatabase().then(
-    (instance) => {
+const drains: Array<() => Promise<void>> = [];
+const starting = openDatabase()
+    .then(async (instance) => {
+        if (!instance.safeMode) {
+            try {
+                await rebuildMissing(instance.pool);
+            } catch (e) {
+                await instance.stop();
+                throw e;
+            }
+            drains.push(startInbox(instance.pool), startBackups(instance));
+        }
         database = instance;
         console.info(
             JSON.stringify({
@@ -26,8 +39,8 @@ const starting = openDatabase().then(
                     : "database_ready",
             }),
         );
-    },
-    (error: unknown) => {
+    })
+    .catch((error: unknown) => {
         process.exitCode = 1;
         console.error(
             JSON.stringify({
@@ -36,11 +49,14 @@ const starting = openDatabase().then(
                 cause: errorCode((error as Error).cause),
             }),
         );
-    },
-);
+    });
 async function stop() {
     await server.stop();
     await starting;
-    await database?.stop();
+    try {
+        await Promise.all(drains.map((stop) => stop()));
+    } finally {
+        await database?.stop();
+    }
 }
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, stop);

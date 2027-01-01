@@ -1,0 +1,8 @@
+spec-clarify — https://github.com/aawai/spec-clarify
+Revision 6f157faf45236bd20b9073aba4c92927fab8a034, Apache License 2.0 (LICENSE.spec-clarify).
+Adapted portions of src/review/model.ts, src/clarification.ts and the JSON contract of src/export.ts. The importer works on schemaVersion 1 output of `spec-clarify export --format json` rather than live projects. It validates IDs, preserves body whitespace, keeps the original short semantic digest separately from the snapshot SHA-256, and records removedItems only as history. The export provides generatedAt, not a source control revision. It does not export the default document used by the upstream digest. Old authors, role fields and assignments do not confer any access.
+
+Searcher — https://github.com/aawai/searcher
+Revision cd5f95efd3e5ff2d879d3cd89dcdb6feb4ce7d5a, used with the owner's permission. No Searcher implementation code copied. Reference: src/features/portability/{package,service,archive}.ts. searcher.zip is a synthetic subset of the personal export with documents.json v2, notes/ and current assets. searcher.json is the selected document and exact UTF-8 Markdown sent to the API. The package identifies an edition by content SHA-256, not an account ID, revision number or historical version list. No backups, conversations, remote assets or old accounts are imported.
+
+All names, timestamps, identifiers, texts and attachment bytes are synthetic. The expected JSON files freeze mappings for both examples. A missing asset is intentional; no dummy file is supplied.

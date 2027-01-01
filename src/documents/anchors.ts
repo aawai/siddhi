@@ -1,5 +1,5 @@
 import type { PoolClient } from "pg";
-import type { Source } from "../../shared/documents.ts";
+import type { ProseNode, Source } from "../../shared/documents.ts";
 import type { ItemDetail } from "../../shared/items.ts";
 import type { ResourceScope } from "../identity/access.ts";
 import { invalid, notFound, Rejection, sha256 } from "../write.ts";
@@ -117,6 +117,32 @@ export function locateSource(
     };
 }
 
+// Keep historical text hashes intact. Count literal U+FFFC characters too:
+// they occupy the same offsets as inline images but have no attachment ID.
+function* imagePaths(node: ProseNode): Generator<unknown> {
+    if (node.type === "image") yield node.attrs?.src;
+    else if (node.text) {
+        for (
+            let i = node.text.indexOf("\uFFFC");
+            i !== -1;
+            i = node.text.indexOf("\uFFFC", i + 1)
+        )
+            yield null;
+    } else if (node.content) {
+        for (const child of node.content) yield* imagePaths(child);
+    }
+}
+function windowImages(block: ProseNode, text: string, from: number) {
+    const paths = imagePaths(block);
+    for (
+        let i = text.indexOf("\uFFFC");
+        i !== -1 && i < from;
+        i = text.indexOf("\uFFFC", i + 1)
+    )
+        paths.next();
+    return paths;
+}
+
 export async function readAnchor(
     client: PoolClient,
     userId: string,
@@ -152,11 +178,35 @@ export async function readAnchor(
         where b.document_id=$1 and b.revision=$2 and b.block_id=$3`,
         [source.documentId, source.revision, source.blockId, head.revision],
     );
-    return locateSource(
+    const result = locateSource(
         source,
         hash,
         rows[0].original,
         head.revision,
         rows[0].current,
     );
+    if (result.sourceStatus !== "moved" || !result.locatedSource) return result;
+    const from = Math.max(0, source.start - 32);
+    const to = Math.min(rows[0].original.length, source.end + 32);
+    const window = rows[0].original.slice(from, to);
+    if (!window.includes("\uFFFC")) return result;
+    const { rows: blocks } = await client.query<{ block: ProseNode }>(
+        `select r.body->'content'->b.ordinal as block
+         from document_blocks b join document_revisions r using(document_id, revision)
+         where b.document_id=$1 and b.block_id=$2 and b.revision in ($3,$4)
+         order by b.revision`,
+        [source.documentId, source.blockId, source.revision, head.revision],
+    );
+    const shift = result.locatedSource.start - source.start;
+    const before = windowImages(blocks[0].block, rows[0].original, from);
+    const after = windowImages(blocks[1].block, rows[0].current!, from + shift);
+    for (
+        let i = window.indexOf("\uFFFC");
+        i !== -1;
+        i = window.indexOf("\uFFFC", i + 1)
+    ) {
+        if (before.next().value !== after.next().value)
+            return { source, locatedSource: null, sourceStatus: "changed" };
+    }
+    return result;
 }

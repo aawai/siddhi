@@ -73,6 +73,7 @@ test("legacy migration waits for a verified backup, a failed attempt leaves the 
     } finally {
         process.chdir(cwd);
     }
+    await mkdir(join(root, "pgdata.before-7"), { mode: 0o700 });
     const backups = join(root, "backups");
     try {
         await chmod(backups, 0o500);
@@ -85,6 +86,12 @@ test("legacy migration waits for a verified backup, a failed attempt leaves the 
     try {
         assert.equal(updated.id, installationId);
         assert.equal(updated.generation, 7);
+        const inventory = JSON.parse(
+            await readFile(join(root, "journal", "retained-7.json"), "utf8"),
+        );
+        assert.equal(inventory.installationId, installationId);
+        assert.equal(inventory.generation, 7);
+        assert.deepEqual(inventory.objects, []);
         const [point] = await readdir(backups);
         const saved = await readBackup(updated, point);
         assert.equal(saved.kind, "migration");

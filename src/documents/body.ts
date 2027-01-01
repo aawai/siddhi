@@ -1,3 +1,4 @@
+import { imagePath } from "../../shared/attachments.ts";
 import type { Body, ProseNode } from "../../shared/documents.ts";
 
 type Attrs = NonNullable<ProseNode["attrs"]>;
@@ -14,7 +15,7 @@ function validMark({ type, attrs = {} }: Mark) {
                 !only(attrs, "href", "title") ||
                 (attrs.title != null && typeof attrs.title !== "string") ||
                 typeof href !== "string" ||
-                /[\p{Cc}\s]/u.test(href) ||
+                /[\p{Cc}\s\\]/u.test(href) ||
                 !/^(?:https?:\/\/|mailto:).+/i.test(href)
             )
                 return false;
@@ -40,6 +41,20 @@ function inline(node: ProseNode) {
     if (marks && new Set(marks.map((m) => m.type)).size !== marks.length)
         return false;
     if (type === "text") return only(attrs) && !!text;
+    if (marks?.some((mark) => mark.type === "inlineCode")) return false;
+    if (type === "image") {
+        const { src, alt, title = "" } = attrs;
+        return (
+            text === undefined &&
+            only(attrs, "src", "alt", "title") &&
+            typeof src === "string" &&
+            imagePath.test(src) &&
+            typeof alt === "string" &&
+            typeof title === "string" &&
+            !/[\r\n]/.test(alt) &&
+            !/[\r\n]/.test(title)
+        );
+    }
     return (
         type === "hardbreak" &&
         text === undefined &&
@@ -65,6 +80,53 @@ function listItem(node: ProseNode): boolean {
         content.every((child) => block(child, false))
     );
 }
+// GFM has column-level alignment and a single paragraph per cell. Refuse
+// spans and ragged JSON before ProseMirror can repair them destructively.
+function table(rows: ProseNode[]) {
+    const header = rows[0]?.content;
+    if (!header?.length || rows.length < 2) return false;
+    return rows.every(
+        (row, i) =>
+            row.type === (i ? "table_row" : "table_header_row") &&
+            row.text === undefined &&
+            row.marks === undefined &&
+            only(row.attrs ?? {}) &&
+            row.content?.length === header.length &&
+            row.content.every((cell, j) => {
+                const attrs = cell.attrs ?? {};
+                const {
+                    alignment = "left",
+                    rowspan = 1,
+                    colspan = 1,
+                    colwidth = null,
+                } = attrs;
+                const first = header[j].attrs?.alignment;
+                return (
+                    cell.type === (i ? "table_cell" : "table_header") &&
+                    cell.text === undefined &&
+                    cell.marks === undefined &&
+                    only(
+                        attrs,
+                        "alignment",
+                        "colspan",
+                        "rowspan",
+                        "colwidth",
+                    ) &&
+                    rowspan === 1 &&
+                    colspan === 1 &&
+                    colwidth === null &&
+                    (alignment === null ||
+                        alignment === "left" ||
+                        alignment === "right" ||
+                        alignment === "center") &&
+                    alignment === (first === undefined ? "left" : first) &&
+                    cell.content?.length === 1 &&
+                    cell.content[0].type === "paragraph" &&
+                    block(cell.content[0], false)
+                );
+            }),
+    );
+}
 function block(node: ProseNode, top: boolean): boolean {
     if (node.text !== undefined || node.marks !== undefined) return false;
     const { type, attrs = {}, content = [] } = node;
@@ -88,15 +150,24 @@ function block(node: ProseNode, top: boolean): boolean {
         }
         case "hr":
             return allowed() && !content.length;
+        case "table":
+            return allowed() && table(content);
         case "code_block":
             return (
                 allowed("language", "meta") &&
                 (attrs.language === undefined ||
-                    typeof attrs.language === "string") &&
-                (attrs.meta == null || typeof attrs.meta === "string") &&
+                    (typeof attrs.language === "string" &&
+                        !/[\s\p{Cc}]/u.test(attrs.language))) &&
+                (attrs.meta == null ||
+                    (typeof attrs.meta === "string" &&
+                        !!attrs.language &&
+                        !!attrs.meta &&
+                        !/[\r\n]/.test(attrs.meta))) &&
+                content.length <= 1 &&
                 content.every(
                     (child) =>
                         child.type === "text" &&
+                        !child.text?.includes("\r") &&
                         !child.marks?.length &&
                         inline(child),
                 )

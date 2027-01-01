@@ -33,6 +33,7 @@ export type ApiClient = {
         data: unknown,
         schema: ZodType<T>,
         headers?: Record<string, string>,
+        signal?: AbortSignal,
     ): Promise<T>;
 };
 
@@ -84,7 +85,17 @@ export function createApiClient(expected?: {
                 onExpired,
             );
         },
-        post(path, data, schema, extra) {
+        post(path, data, schema, extra, signal) {
+            if (data instanceof Blob) {
+                const values = headers(extra);
+                values.set("Content-Type", "application/octet-stream");
+                return request(
+                    path,
+                    schema,
+                    { method: "POST", headers: values, body: data, signal },
+                    onExpired,
+                );
+            }
             const body = JSON.stringify(data);
             // UTF-8 uses at most three bytes per UTF-16 unit. Only measure
             // the boundary cases. A rejected body must never enter polling.
@@ -108,6 +119,7 @@ export function createApiClient(expected?: {
                 {
                     method: "POST",
                     headers: values,
+                    signal,
                     body,
                 },
                 onExpired,

@@ -1,0 +1,2 @@
+alter table item_comments validate constraint item_comments_item_id_question_id_fkey;
+alter table review_rounds validate constraint review_rounds_dependency_snapshot_check;

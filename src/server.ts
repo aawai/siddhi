@@ -3,9 +3,13 @@ import { once } from "node:events";
 import { createApp, type AppOptions } from "./app.ts";
 
 export async function listen(options: AppOptions & { port: number }) {
+    const shutdown = new AbortController();
     let draining = false;
     const app = createApp({
         ...options,
+        shuttingDown: options.shuttingDown
+            ? AbortSignal.any([shutdown.signal, options.shuttingDown])
+            : shutdown.signal,
         ready: () => !draining && (options.ready?.() ?? true),
     });
     const server = serve({
@@ -22,6 +26,7 @@ export async function listen(options: AppOptions & { port: number }) {
         port: address.port,
         stop() {
             draining = true;
+            shutdown.abort();
             return (pending ??= new Promise<void>((resolve, reject) =>
                 server.close((error) => (error ? reject(error) : resolve())),
             ));

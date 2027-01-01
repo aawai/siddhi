@@ -671,3 +671,194 @@ dialog::backdrop {
         scroll-behavior: auto !important;
     }
 }
+/* spec-clarify 6f157faf: split-pane density, ink rules and current-row edge.
+   Keep Siddhi's semantic focus, warning and disabled states across both skins. */
+:root[data-theme="clarify"] {
+    --paper: light-dark(#fff, #090909);
+    --surface: light-dark(#f7f7f7, #121212);
+    --tint: light-dark(#fef3ca, #38290b);
+    --ink: light-dark(#101010, #ededed);
+    --muted: light-dark(#545454, #aaa);
+    --border: light-dark(#dcdcdc, #2b2b2b);
+    --control: light-dark(#b8b8b8, #555);
+    --accent: var(--ink);
+    --focus: light-dark(#111, #eee);
+    --contrast: var(--paper);
+    --selected: light-dark(#eaeaea, #222);
+    --shadow: none;
+    --radius: 3px;
+    --heading: 1rem;
+    --body: 0.84375rem;
+    --small: 0.75rem;
+    --bar: 3rem;
+    --row-height: 1.875rem;
+    --nav-width: 13.5rem;
+    --panel-gap: 0.5rem;
+    --gutter: clamp(1rem, 2.2vw, 2.25rem);
+    --display: "Inter Variable", "Noto Sans SC Variable", system-ui, sans-serif;
+    line-height: 1.55;
+}
+[data-theme="clarify"] .topbar {
+    background: var(--paper);
+    border-bottom: 1px solid var(--border);
+    padding-inline: 1rem;
+}
+[data-theme="clarify"] .layout {
+    padding: 0;
+}
+[data-theme="clarify"] .rail {
+    border-right: 1px solid var(--border);
+    padding: 0.5rem 0;
+    height: calc(100dvh - var(--bar));
+}
+[data-theme="clarify"] .rail :is(.switcher, .rail-section > .row, .rail-empty) {
+    margin-inline: 0.5rem;
+}
+[data-theme="clarify"] .rail-link {
+    border-left: 3px solid transparent;
+    border-radius: 0;
+    padding: 0.35rem 0.85rem;
+}
+[data-theme="clarify"] .rail-link.selected {
+    color: var(--ink);
+    background: var(--paper);
+    border-color: var(--ink);
+    font-weight: 650;
+}
+[data-theme="clarify"] .desk {
+    border-radius: 0;
+    padding-block: 1.375rem 2rem;
+}
+[data-theme="clarify"] .desk > * {
+    max-width: 92rem;
+}
+[data-theme="clarify"] .desk h1 {
+    font-family: var(--display);
+    line-height: 1.35;
+    font-weight: 660;
+    font-size: 1.375rem;
+}
+[data-theme="clarify"] .section {
+    margin-top: 1.375rem;
+}
+[data-theme="clarify"] :is(input, textarea, select):focus-visible {
+    outline: 1px solid var(--focus);
+    outline-offset: 1px;
+}
+[data-theme="clarify"] .record {
+    border-radius: 0;
+    border-bottom: 1px solid var(--border);
+    padding-block: 0.5rem;
+}
+[data-theme="clarify"] .record:is(:hover, :focus-visible) {
+    background: var(--surface);
+    box-shadow: inset 3px 0 var(--ink);
+}
+[data-theme="clarify"] .dialog {
+    border: 1px solid var(--control);
+}
+body:has(.review-desk) .rail-toggle.icon {
+    display: inline-flex;
+}
+.layout:has(.review-desk) {
+    display: block;
+    padding: 0;
+}
+.layout:has(.review-desk) .rail:not([data-open="true"]) {
+    display: none;
+}
+.layout:has(.review-desk) .rail[data-open="true"] {
+    position: absolute;
+    left: 0;
+    top: var(--bar);
+    width: min(100%, 20rem);
+    z-index: 12;
+    background: var(--surface);
+    height: auto;
+    max-height: calc(100dvh - var(--bar));
+    overflow: auto;
+    border: 1px solid var(--control);
+    padding: 0.75rem;
+}
+.layout .desk:has(.review-desk) {
+    padding: 0;
+    box-shadow: none;
+    border-radius: 0;
+}
+.layout .desk > .review-desk {
+    max-width: none;
+}
+.appearance label {
+    min-width: min(17rem, 100%);
+}
+.appearance .meta {
+    margin-top: 0.65rem;
+}
+.attachment-panel summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-weight: 600;
+}
+.attachment-panel summary::after {
+    content: "+";
+    margin-left: auto;
+}
+.attachment-panel[open] summary:first-child::after {
+    content: "−";
+}
+.attachment-panel .file-list {
+    margin-top: 0.75rem;
+}
+.attachment-panel :is(label, input, video, audio, img, progress) {
+    max-width: 100%;
+    min-width: 0;
+}
+.file-entry {
+    border-top: 1px solid var(--border);
+    padding-block: 0.75rem;
+}
+.file-entry code {
+    overflow-wrap: anywhere;
+    user-select: all;
+}
+.file-entry :is(img, video) {
+    max-height: 24rem;
+    margin-top: 0.5rem;
+}
+.file-entry strong {
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.attachment-panel input[type="file"]::file-selector-button {
+    margin-right: 0.5rem;
+    padding: 0.3rem 0.6rem;
+    cursor: pointer;
+    background: var(--surface);
+    border-radius: var(--radius);
+}
+.resource-tools {
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+}
+@media (max-width: 760px) {
+    :root[data-theme="clarify"] {
+        --row-height: 2.5rem;
+    }
+    [data-theme="clarify"] .rail {
+        border-right: 0;
+        height: auto;
+    }
+    [data-theme="clarify"] .topbar {
+        padding: 0 0.6rem;
+    }
+    .topbar .account {
+        max-width: 50%;
+        gap: 0.15rem;
+    }
+    .appearance label {
+        flex: 1 1 100%;
+    }
+}

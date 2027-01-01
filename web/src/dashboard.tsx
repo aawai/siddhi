@@ -1,47 +1,30 @@
-import {
-    useEffect,
-    useLayoutEffect,
-    useRef,
-    useState,
-    type KeyboardEvent,
-} from "react";
+import { useState, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
     ChevronRight,
     FileText,
     Files,
-    Inbox,
-    ListChecks,
     LockKeyhole,
     PenLine,
     Plus,
 } from "lucide-react";
-import { itemSummary, type ItemSummary } from "../../shared/items.ts";
+
 import {
     documentSummary,
     type DocumentSummary,
 } from "../../shared/documents.ts";
-import { message, type ApiClient } from "./api.ts";
+
 import { SpaceShell } from "./identity/workspace.tsx";
 import { useLogin } from "./identity/session.tsx";
-import { Dialog, Form, Notice } from "./ui.tsx";
+import { Dialog, Form } from "./ui.tsx";
 import { when, type Place, participants } from "./resource.tsx";
 import { useOperation } from "./operations.ts";
-import { Status } from "./items/status.tsx";
+import { ImportPanel } from "./imports/panel.tsx";
+import { ExportPanel } from "./exports/panel.tsx";
+import { Queue } from "./planning/queue.tsx";
+import { useRead, ReadResult } from "./planning/read.tsx";
 import "./dashboard.css";
 
-// Only view position lives here. A new account or restore epoch gets a new
-// client and can never inherit a row or filter from the previous session.
-type Position = { status: string; focus?: string };
-const positions = new WeakMap<ApiClient, Map<string, Position>>();
-function remember(api: ApiClient, key: string, position: Position) {
-    let entries = positions.get(api);
-    if (!entries) {
-        entries = new Map();
-        positions.set(api, entries);
-    }
-    entries.set(key, position);
-}
 function move(event: KeyboardEvent<HTMLElement>) {
     if (
         !(event.target instanceof HTMLAnchorElement) ||
@@ -62,180 +45,93 @@ function move(event: KeyboardEvent<HTMLElement>) {
         next.focus();
     }
 }
-function Recent({ workspace, project }: Place) {
-    const { api } = useLogin();
-    const key = project?.id ?? workspace.id;
-    const [status, setStatus] = useState(
-        () => positions.get(api)?.get(key)?.status ?? "all",
+const documents = documentSummary.array();
+function Recent(place: Place) {
+    const { workspace, project } = place;
+    const docs = useRead(
+        "/workspaces/" + workspace.id + "/documents",
+        documents,
+        workspace,
     );
-    const [list, setList] = useState<{
-        items: ItemSummary[];
-        docs: DocumentSummary[];
-    }>();
-    const [error, setError] = useState("");
-    const [request, setRequest] = useState(0);
-    const base = "/workspaces/" + workspace.id;
-    const filter = useRef<HTMLSelectElement>(null);
-    useLayoutEffect(() => {
-        if (!list) return;
-        const position = positions.get(api)?.get(key);
-        if (position?.focus) {
-            const row = document.getElementById(position.focus);
-            (row ?? filter.current)?.focus();
-            delete position.focus;
-        }
-    }, [api, key, list]);
-    useEffect(() => {
-        const ctrl = new AbortController();
-        const signal = AbortSignal.any([
-            ctrl.signal,
-            AbortSignal.timeout(15000),
-        ]);
-        void Promise.all([
-            api.get(base + "/items", itemSummary.array(), signal),
-            api.get(base + "/documents", documentSummary.array(), signal),
-        ]).then(
-            ([items, docs]) => {
-                if (!ctrl.signal.aborted) {
-                    setList({ items, docs });
-                    setError("");
-                }
-            },
-            (reason) => {
-                if (!ctrl.signal.aborted) setError(message(reason));
-            },
-        );
-        return () => ctrl.abort();
-    }, [api, base, workspace, request]);
-    if (error)
-        return (
-            <div className="stack">
-                <Notice>{error}</Notice>
-                <button type="button" onClick={() => setRequest((n) => n + 1)}>
-                    重新读取工作台
-                </button>
-            </div>
-        );
-    if (!list) return <p role="status">正在读取…</p>;
     const labels = new Map(workspace.projects.map((p) => [p.id, p.name]));
-    const matches = ({ projectId }: ItemSummary | DocumentSummary) =>
-        project
-            ? projectId === project.id
-            : projectId === null || labels.has(projectId);
-    const items = list.items.filter(
-            (entry) =>
-                matches(entry) && (status === "all" || entry.status === status),
-        ),
-        docs = list.docs.filter(matches);
-    function info(entry: ItemSummary | DocumentSummary) {
-        return (
-            <span className="meta row wrap">
-                {entry.private && <LockKeyhole aria-label="仅自己可见" />}
-                {!project && entry.projectId && (
-                    <span>{labels.get(entry.projectId)}</span>
-                )}
-                <time dateTime={entry.updatedAt}>{when(entry.updatedAt)}</time>
-            </span>
-        );
-    }
-    function origin(entry: ItemSummary | DocumentSummary) {
-        return !project && entry.projectId
-            ? { queue: "workspace" as const }
-            : {};
-    }
-    function position(entry: ItemSummary | DocumentSummary) {
-        const id = "record-" + entry.id;
-        return { id, onClick: () => remember(api, key, { status, focus: id }) };
-    }
     return (
-        <div className="collections" onKeyDown={move}>
-            <section aria-labelledby="item-list">
-                <div className="collection-title row between">
-                    <h2 className="row" id="item-list">
-                        <ListChecks />
-                        事项
-                    </h2>
-                    <select
-                        aria-label="筛选事项"
-                        ref={filter}
-                        value={status}
-                        onChange={(e) => {
-                            setStatus(e.target.value);
-                            remember(api, key, { status: e.target.value });
+        <Queue
+            place={place}
+            onMove={move}
+            documentsReady={Boolean(docs.value)}
+            renderDocuments={(position) => (
+                <section aria-labelledby="document-list">
+                    <div className="collection-title row between">
+                        <h2 className="row" id="document-list">
+                            <Files />
+                            文档
+                        </h2>
+                        <span className="meta">最近更新</span>
+                    </div>
+                    <ReadResult load={docs}>
+                        {(values) => {
+                            const entries = values.filter(
+                                ({ projectId }: DocumentSummary) =>
+                                    project
+                                        ? project.id === projectId
+                                        : !projectId || labels.has(projectId),
+                            );
+                            return entries.length === 0 ? (
+                                <div className="empty">
+                                    <FileText />
+                                    <p>保存文档后，可从原文选区提问。</p>
+                                </div>
+                            ) : (
+                                entries.map((entry) => (
+                                    <Link
+                                        {...position(entry.id)}
+                                        key={entry.id}
+                                        className="record"
+                                        to="/documents/$id"
+                                        params={{ id: entry.id }}
+                                        search={
+                                            !project && entry.projectId
+                                                ? { queue: "workspace" }
+                                                : {}
+                                        }
+                                    >
+                                        <span className="row">
+                                            <FileText />
+                                            <span>
+                                                {entry.title}
+                                                <span className="meta row wrap">
+                                                    {entry.private && (
+                                                        <LockKeyhole aria-label="仅自己可见" />
+                                                    )}
+                                                    {!project &&
+                                                        entry.projectId && (
+                                                            <span>
+                                                                {labels.get(
+                                                                    entry.projectId,
+                                                                )}
+                                                            </span>
+                                                        )}
+                                                    <time
+                                                        dateTime={
+                                                            entry.updatedAt
+                                                        }
+                                                    >
+                                                        {when(entry.updatedAt)}
+                                                    </time>
+                                                </span>
+                                            </span>
+                                        </span>
+                                        <span className="meta">
+                                            修订 {entry.revision}
+                                        </span>
+                                    </Link>
+                                ))
+                            );
                         }}
-                    >
-                        <option value="all">全部状态</option>
-                        <option value="pending">待处理</option>
-                        <option value="working">进行中</option>
-                        <option value="review">待验收</option>
-                        <option value="done">已完成</option>
-                        <option value="cancelled">已取消</option>
-                    </select>
-                </div>
-                {items.length === 0 ? (
-                    <div className="empty">
-                        <Inbox />
-                        <p>
-                            {status === "all"
-                                ? "还没有事项。写下一句话就能开始。"
-                                : "没有这个状态的事项。"}
-                        </p>
-                    </div>
-                ) : (
-                    items.map((entry) => (
-                        <Link
-                            {...position(entry)}
-                            className="record"
-                            key={entry.id}
-                            to="/items/$id"
-                            params={{ id: entry.id }}
-                            search={origin(entry)}
-                        >
-                            <span>
-                                {entry.title}
-                                {info(entry)}
-                            </span>
-                            <Status value={entry.status} />
-                        </Link>
-                    ))
-                )}
-            </section>
-            <section aria-labelledby="document-list">
-                <div className="collection-title row between">
-                    <h2 className="row" id="document-list">
-                        <Files />
-                        文档
-                    </h2>
-                    <span className="meta">最近更新</span>
-                </div>
-                {docs.length === 0 ? (
-                    <div className="empty">
-                        <FileText />
-                        <p>保存文档后，可从原文选区提问。</p>
-                    </div>
-                ) : (
-                    docs.map((entry) => (
-                        <Link
-                            {...position(entry)}
-                            key={entry.id}
-                            className="record"
-                            to="/documents/$id"
-                            params={{ id: entry.id }}
-                            search={origin(entry)}
-                        >
-                            <span className="row">
-                                <FileText />
-                                <span>
-                                    {entry.title}
-                                    {info(entry)}
-                                </span>
-                            </span>
-                            <span className="meta">修订 {entry.revision}</span>
-                        </Link>
-                    ))
-                )}
-            </section>
-        </div>
+                    </ReadResult>
+                </section>
+            )}
+        />
     );
 }
 function QuickCreate({
@@ -342,6 +238,10 @@ export function Overview({ workspace, project }: Place) {
                 />
             )}
             <Recent workspace={workspace} project={project} />
+            <section className="section resource-tools" aria-label="资料迁移">
+                <ImportPanel workspace={workspace} project={project} />
+                <ExportPanel workspace={workspace} project={project} />
+            </section>
             {!workspace.personal && (
                 <section className="section members">
                     <h2>{project ? "项目成员" : "空间成员"}</h2>

@@ -11,31 +11,51 @@ export const account = (handle: string) => ({
 });
 export function browserClient(origin: string) {
     let cookie = "";
-    async function send(path: string, init: RequestInit = {}) {
+    let expected: Record<string, string> = {};
+    async function send(path: string, init: RequestInit = {}, bound = true) {
         const headers = new Headers(init.headers);
+        if (bound && init.method === "POST")
+            for (const [key, value] of Object.entries(expected))
+                if (!headers.has(key)) headers.set(key, value);
         if (cookie) headers.set("Cookie", cookie);
         const response = await fetch(origin + "/api/v1" + path, {
             ...init,
             headers,
         });
         const next = response.headers.get("set-cookie");
-        if (next) cookie = next.split(";")[0];
+        if (next) {
+            cookie = next.split(";")[0];
+            expected = {};
+            if (response.ok && path !== "/logout") {
+                const { user, epoch } = await who();
+                if (user && epoch)
+                    expected = {
+                        "X-Expected-User-Id": user.id,
+                        "X-Expected-Epoch": epoch,
+                    };
+            }
+        }
         return response;
     }
     function post(
         path: string,
         body: unknown = {},
         headers?: Record<string, string>,
+        bound = true,
     ) {
-        return send(path, {
-            method: "POST",
-            headers: {
-                ...headers,
-                Origin: origin,
-                "Content-Type": "application/json",
+        return send(
+            path,
+            {
+                method: "POST",
+                headers: {
+                    ...headers,
+                    Origin: origin,
+                    "Content-Type": "application/json",
+                },
+                body: JSON.stringify(body),
             },
-            body: JSON.stringify(body),
-        });
+            bound,
+        );
     }
     async function json<T>(response: Response) {
         if (!response.ok) {
@@ -61,7 +81,7 @@ export function browserClient(origin: string) {
             { projectId },
         );
     }
-    return { send, post, write, read, who, invite };
+    return { send, post, json, write, read, who, invite };
 }
 export async function startApi(
     db: Database,

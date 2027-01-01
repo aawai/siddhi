@@ -1,3 +1,10 @@
+with authorized_documents as not materialized (
+    select d.id from documents d
+    where (not d.private or d.author_id=:userId::uuid) and (d.project_id is null or exists (
+        select from projects p where p.id=d.project_id and p.archived_at is null and
+            (not p.private or exists(select from project_members m where m.project_id=p.id and m.user_id=:userId::uuid))
+    ))
+)
 select
     array(
         select json_build_object(
@@ -36,7 +43,10 @@ select
             'id', a.id, 'version', a.version, 'snapshot', a.snapshot, 'status', a.status,
             'authorId', a.author_id, 'acceptorId', a.acceptor_id, 'createdAt', a.created_at,
             'conditions', array(
-                select json_build_object('id', c.id, 'revision', c.revision, 'body', c.body, 'required', c.required)
+                select json_build_object('id', c.id, 'revision', c.revision, 'body', c.body, 'required', c.required,
+                    'clauseIds', array(select l.clause_id from condition_clauses l
+                         join clauses k on k.id=l.clause_id join authorized_documents ad on ad.id=k.document_id
+                         where l.agreement_id=c.agreement_id and l.condition_id=c.id order by l.clause_id))
                 from conditions c where c.agreement_id = a.id order by c.ordinal
             )
         ) from agreements a where a.item_id = i.id order by a.version
@@ -44,7 +54,13 @@ select
     array(
         select json_build_object('id', c.id, 'version', c.version, 'body', c.body, 'authorId', c.author_id,
             'agreementId', c.agreement_id, 'parentId', c.parent_id, 'digest', c.digest, 'status', c.status,
-            'implementations', c.implementations, 'createdAt', c.created_at)
+            'implementations', c.implementations, 'createdAt', c.created_at,
+            'attachmentIds', array(select m.attachment_id from candidate_materials m where m.candidate_id=c.id order by m.attachment_id),
+            'sources', array(
+                select case when s.document_id is not null then json_build_object('kind','document','documentId',s.document_id,'revision',s.revision,'digest',r.digest)
+                    else json_build_object('kind','link','url',s.url,'version',s.version) end
+                from candidate_sources s left join document_revisions r using(document_id,revision)
+                where s.candidate_id=c.id and (s.document_id is null or exists(select from authorized_documents ad where ad.id=s.document_id)) order by s.ordinal))
         from candidates c where c.item_id = i.id order by c.version
     ) as candidates,
     array(

@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { canCommand } from "../../../shared/transitions.ts";
 import { when } from "../resource.tsx";
 import { Form } from "../ui.tsx";
+import { ClausePicker } from "../clauses/panel.tsx";
 import { MemberSelect } from "../member-select.tsx";
 import { basisMatches, sourceCurrent, type StandardProps } from "./standard.ts";
 
@@ -26,6 +27,10 @@ export function agreementSummary(
     const { snapshot, version, status, conditions, acceptorId } = agreement;
     return [
         `约定 A${version} · ${statuses[status]} · 执行人 ${person(snapshot.assigneeId)} · 验收人 ${person(acceptorId)}`,
+        snapshot.independent && "独立审核",
+        snapshot.signerIds?.length
+            ? "会签人：" + snapshot.signerIds.map(person).join("、")
+            : "",
         snapshot.sourceRevision && `依据原文修订 ${snapshot.sourceRevision}`,
         ...fields.map(
             (field) =>
@@ -43,6 +48,12 @@ function changes(before: Agreement, after: Agreement) {
     const changed: string[] = [];
     if (left.assigneeId !== right.assigneeId) changed.push("执行人");
     if (before.acceptorId !== after.acceptorId) changed.push("验收人");
+    if (!!left.independent !== !!right.independent) changed.push("独立审核");
+    if (
+        (left.signerIds?.length ?? 0) !== (right.signerIds?.length ?? 0) ||
+        left.signerIds?.some((id) => !right.signerIds?.includes(id))
+    )
+        changed.push("会签人");
     if (left.sourceRevision !== right.sourceRevision) changed.push("原文修订");
     if (
         left.decisionIds.length !== right.decisionIds.length ||
@@ -91,6 +102,15 @@ function Snapshot({
                     执行人：{person(s.assigneeId)}　验收人：
                     {person(agreement.acceptorId)}
                 </p>
+                {!!s.signerIds?.length && (
+                    <p>
+                        会签人：{s.signerIds.map(person).join("、")}
+                        （含验收人在内全部通过才交付）
+                    </p>
+                )}
+                {s.independent && (
+                    <p className="meta">独立审核 · 提交人不能自批</p>
+                )}
                 {before && (
                     <p className="meta">
                         与 A{before.version} 相比，{changes(before, agreement)}
@@ -122,6 +142,8 @@ function Snapshot({
                         <strong>AC{i + 1}</strong>{" "}
                         <span className="meta">
                             {c.required ? "必需" : "可选"} · 修订 {c.revision}
+                            {!!c.clauseIds?.length &&
+                                " · 关联条款 " + c.clauseIds.length + " 条"}
                         </span>
                         　{c.body}
                     </p>
@@ -168,17 +190,25 @@ function Draft({
     base?: Agreement;
     active?: Agreement;
 }) {
-    type Row = { key: number; condition?: Agreement["conditions"][number] };
+    type Row = {
+        key: number;
+        clauseIds?: string[];
+        condition?: Agreement["conditions"][number];
+    };
     const [rows, setRows] = useState<Row[]>(() =>
         base
             ? base.conditions.map((condition, key) => ({ key, condition }))
             : [{ key: 0 }],
     );
+    const [signers, setSigners] = useState(() =>
+        (base?.snapshot.signerIds ?? []).map((id, key) => ({ id, key })),
+    );
+    const nextSigner = useRef(signers.length);
     const next = useRef(rows.length);
     const assignee =
+        item.assigneeId ??
         base?.snapshot.assigneeId ??
         item.questions[0]?.respondentId ??
-        item.assigneeId ??
         item.ownerId;
     const acceptor = base?.acceptorId ?? item.ownerId;
     return (
@@ -192,10 +222,13 @@ function Draft({
                     sourceRevision: item.source?.revision ?? null,
                     assigneeId: String(data.get("执行人")),
                     acceptorId: String(data.get("验收人")),
+                    independent: data.has("independent"),
+                    signerIds: data.getAll("会签人").map(String),
                     scope: String(data.get("scope")),
                     exclusions: String(data.get("exclusions")),
                     preserve: String(data.get("preserve")),
-                    conditions: rows.map(({ key, condition }) => ({
+                    conditions: rows.map(({ key, condition, clauseIds }) => ({
+                        clauseIds: clauseIds ?? condition?.clauseIds ?? [],
                         ...(condition &&
                         active?.conditions.some((c) => c.id === condition.id)
                             ? { id: condition.id }
@@ -223,6 +256,64 @@ function Draft({
                     );
                 })}
             </div>
+            <details
+                className="extra"
+                open={
+                    !!base?.snapshot.independent ||
+                    !!base?.snapshot.signerIds?.length
+                }
+            >
+                <summary>独立审核与会签</summary>
+                <div className="stack">
+                    <label className="check">
+                        <input
+                            type="checkbox"
+                            name="independent"
+                            defaultChecked={base?.snapshot.independent}
+                        />
+                        独立审核（执行人不得自批）
+                    </label>
+                    <p className="meta">
+                        验收人已计入签署名单。所有人通过才交付，任一人退回即结束本轮。成员失去权限后，需由负责人重拟约定。
+                    </p>
+                    {signers.map(({ id, key }, i) => (
+                        <div key={key} className="row wrap">
+                            <label>
+                                会签人 {i + 1}
+                                <MemberSelect
+                                    name="会签人"
+                                    members={members}
+                                    initialId={id}
+                                    placeholder="请选择成员"
+                                />
+                            </label>
+                            <button
+                                type="button"
+                                aria-label={"移除会签人 " + (i + 1)}
+                                onClick={() =>
+                                    setSigners(
+                                        signers.filter((s) => s.key !== key),
+                                    )
+                                }
+                            >
+                                移除
+                            </button>
+                        </div>
+                    ))}
+                    <button
+                        type="button"
+                        disabled={signers.length >= 49}
+                        onClick={() =>
+                            setSigners([
+                                ...signers,
+                                { id: "", key: nextSigner.current++ },
+                            ])
+                        }
+                    >
+                        添加会签人
+                    </button>
+                </div>
+            </details>
             {fields.map((field) => (
                 <label key={field}>
                     {labels[field]}
@@ -237,7 +328,7 @@ function Draft({
             <p className="meta">
                 每条条件写明检查方法和所需证据，至少保留一条必需条件。
             </p>
-            {rows.map(({ key, condition }, i) => (
+            {rows.map(({ key, condition, clauseIds }, i) => (
                 <div key={key}>
                     <div className="row wrap between">
                         <label htmlFor={`condition-${key}`}>AC{i + 1}</label>
@@ -271,13 +362,30 @@ function Draft({
                         maxLength={100000}
                         defaultValue={condition?.body}
                     />
+                    <ClausePicker
+                        item={item}
+                        value={clauseIds ?? condition?.clauseIds ?? []}
+                        onChange={(ids) =>
+                            setRows(
+                                rows.map((row) =>
+                                    row.key === key
+                                        ? { ...row, clauseIds: ids }
+                                        : row,
+                                ),
+                            )
+                        }
+                    />
                 </div>
             ))}
             <button
                 type="button"
                 data-conditions-changed={
+                    (!!base && base.status === "superseded") ||
                     rows.length !== (base?.conditions.length ?? 1) ||
-                    rows.some((row, i) => row.key !== i)
+                    rows.some((row, i) => row.key !== i || !!row.clauseIds) ||
+                    signers.length !==
+                        (base?.snapshot.signerIds?.length ?? 0) ||
+                    signers.some((s, i) => s.key !== i)
                 }
                 disabled={rows.length >= 100}
                 onClick={() => setRows([...rows, { key: next.current++ }])}
@@ -300,7 +408,12 @@ export function AgreementEditor({
     const proposal = item.agreements.find(
         (a) => a.status === "draft" || a.status === "pending",
     );
+    const [reuse, setReuse] = useState<string>();
     const base = proposal ?? active;
+    const draftBase =
+        item.agreements.find((a) => a.id === reuse) ??
+        base ??
+        item.agreements.at(-1);
     const owner = userId === item.ownerId;
     const open = canCommand(item.status, "propose");
     const blocked = !sourceCurrent(item)
@@ -401,10 +514,32 @@ export function AgreementEditor({
                 ))}
             {open && !blocked && owner && (
                 <>
+                    {!editing && previous.length > 0 && (
+                        <details className="extra">
+                            <summary>沿用旧约定文稿</summary>
+                            <div className="row wrap">
+                                {previous.map((a) => (
+                                    <button
+                                        key={a.id}
+                                        type="button"
+                                        onClick={() => {
+                                            setReuse(a.id);
+                                            setEditing(true);
+                                        }}
+                                    >
+                                        沿用 A{a.version}
+                                    </button>
+                                ))}
+                            </div>
+                        </details>
+                    )}
                     <button
                         type="button"
                         aria-expanded={editing}
-                        onClick={() => setEditing(!editing)}
+                        onClick={() => {
+                            setReuse(undefined);
+                            setEditing(!editing);
+                        }}
                     >
                         {editing
                             ? "放弃本次编辑"
@@ -412,14 +547,21 @@ export function AgreementEditor({
                               ? "重拟约定"
                               : "起草约定"}
                     </button>
+                    {editing && draftBase && (
+                        <p className="meta">
+                            沿用 A{draftBase.version}{" "}
+                            的文稿。请核对当前执行人、签署人和条款，保存后生成新版。
+                        </p>
+                    )}
                     {editing && (
                         <Draft
-                            base={base}
+                            base={draftBase}
                             active={active}
                             item={item}
                             members={members}
                             send={async (intent) => {
                                 await send(intent);
+                                setReuse(undefined);
                                 setEditing(false);
                             }}
                         />

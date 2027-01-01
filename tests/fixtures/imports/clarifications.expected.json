@@ -1,0 +1,37 @@
+{
+    "source": "spec-clarify",
+    "externalId": "review/archive.md",
+    "sourceRevision": "2026-01-02T00:00:00.000Z",
+    "entries": [
+        {
+            "externalId": "A1",
+            "state": "open",
+            "snapshot": "标题：谁核对附件？\n\n保留原始材料。  \n",
+            "digest": "1d7a0edfa2c8b6c896b1b7c77e3f70449a4e6667739242050a1bf6f5e12c3785"
+        },
+        {
+            "externalId": "A2",
+            "state": "clarified",
+            "snapshot": "标题：交付范围\n\n确认两个归档目录。",
+            "digest": "f70e1735cabf15257f40028f7e977178a69fbff11fdbde4bfe430216c0f90a9f"
+        },
+        {
+            "externalId": "A3",
+            "state": "stale",
+            "snapshot": "标题：更正版本\n\n新版保留三份。",
+            "digest": "46645d0e7c73d364d637e476354eb33ea0537f0e3fc6f5897d9d2d7b6cf7e8c9"
+        },
+        {
+            "externalId": "A4",
+            "state": "applied",
+            "snapshot": "标题：执行依据\n\n请附拷贝回执。",
+            "digest": "a38b48a735d2c7864fc2b01db72b44bd54e75583091c04c0ed7f1f7380fa5fed"
+        },
+        {
+            "externalId": "A0",
+            "state": "withdrawn",
+            "snapshot": "{\"id\":7,\"createdAt\":\"2026-01-01T00:00:00.000Z\",\"type\":\"clarification\",\"body\":\"  原记录已撤下。  \",\"itemDigest\":\"aaaabbbbccccdddd\",\"replyToId\":null,\"needsReply\":false,\"retracted\":null}",
+            "digest": "6ac4839836faefa37573a7c7afaa1d4e32efe0b250ff974a271a34cf93495a6c"
+        }
+    ]
+}

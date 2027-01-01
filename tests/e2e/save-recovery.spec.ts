@@ -248,6 +248,58 @@ test("S06: discarding later edits after recovering a create opens the exact docu
     await expectDocuments([first.id]);
 });
 
+for (const resume of [false, true]) {
+    test(
+        "S06 保存时改回已提交版本不产生新修订或同内容草稿 · " +
+            (resume ? "丢响应后重开" : "收到响应"),
+        async ({ page, context }) => {
+            const { route, writes } = await start(
+                page,
+                resume ? "同稿查单" : "同稿回执",
+            );
+            const created = await route.fetch();
+            const first = receipt.parse(await created.json());
+            await route.fulfill({ response: created });
+            await saved(page, first.id, 1, original);
+            const path = documents + "/" + first.id;
+            const submitted = { ...original, title: "第二次校订" };
+            await title(page).fill(submitted.title);
+            const pending = await holdSave(page, path);
+            const response = await pending.fetch();
+            await expect(response).toBeOK();
+            await title(page).fill("暂时改写");
+            await title(page).fill(submitted.title);
+            await expect(page.getByText(/已加密保留本机草稿/)).toBeVisible();
+            let active = page;
+            if (resume) {
+                await page.route(
+                    /\/receipts\/document\.save\/[^/]+\/check\?/,
+                    (r) => r.abort(),
+                    { times: 1 },
+                );
+                await pending.abort();
+                await expect(
+                    page.getByRole("button", { name: "继续核对" }),
+                ).toBeEnabled();
+                const url = page.url();
+                await page.close();
+                active = await context.newPage();
+                const checked = active.waitForResponse(
+                    /\/receipts\/document\.save\/[^/]+\/check\?/,
+                );
+                await active.goto(url);
+                expect((await checked).request().postData()).toBe("null");
+            } else await pending.fulfill({ response });
+            await saved(active, first.id, 2, submitted);
+            await expect(
+                active.getByRole("region", { name: "本机草稿" }),
+            ).toHaveCount(0);
+            await readRevision(active, first.id, 2, submitted);
+            expect(writes).toHaveLength(2);
+        },
+    );
+}
+
 test("S06: reloading with later unsaved edits recovers the confirmed create", async ({
     page,
 }) => {
@@ -477,7 +529,15 @@ test("S06: oversized offline create is never sent and a shorter draft saves norm
     const first = receipt.parse(await (await created).json());
     await saved(page, first.id, 1, original);
     await readRevision(page, first.id, 1, original);
-    expect(requests).toHaveLength(1);
+    const writes = requests.filter(
+        (request) =>
+            !/^\/api\/v1\/workspaces\/[a-f0-9-]+\/inbox\/visits$/.test(
+                new URL(request.url()).pathname,
+            ),
+    );
+    expect(writes.map((request) => new URL(request.url()).pathname)).toEqual([
+        documents,
+    ]);
 });
 
 test("S06: a negative check allows only the frozen create; later edits save as a new revision", async ({
@@ -733,3 +793,33 @@ for (const changed of [false, true]) {
         await expectDocuments([first.id]);
     });
 }
+test("S06: opening source while a new document's draft key is in flight blocks the same-head redirect", async ({
+    page,
+}) => {
+    const { route, writes } = await start(page, "首建密钥");
+    const response = await route.fetch();
+    const first = receipt.parse(await response.json());
+    await title(page).fill(local.title);
+    await title(page).fill(original.title);
+    let hold!: (route: Route) => void;
+    const pending = new Promise<Route>((resolve) => {
+        hold = resolve;
+    });
+    await page.route("**/draft-key?*document=" + first.id, hold, { times: 1 });
+    await route.fulfill({ response });
+    const key = await pending;
+    await page.getByRole("button", { name: "Markdown", exact: true }).click();
+    const field = page.getByRole("textbox", { name: "Markdown 源码" });
+    await field.fill(local.text);
+    await key.continue();
+    await expect(
+        page.getByText("请应用或取消 Markdown 编辑", { exact: true }).first(),
+    ).toBeVisible();
+    await expect(field).toHaveValue(local.text);
+    await page.getByRole("button", { name: "应用到正文" }).click();
+    await expect(body(page)).toHaveText(local.text);
+    await readRevision(page, first.id, 1, original);
+    await save(page).click();
+    await saved(page, first.id, 2, { ...original, text: local.text });
+    expect(writes).toHaveLength(2);
+});
