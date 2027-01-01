@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createReadStream } from "node:fs";
-import { lstat, mkdtemp, open, realpath, rename, rm } from "node:fs/promises";
+import { removeStage } from "./layout.ts";
+import { lstat, mkdtemp, open, realpath, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "pg";
 import { z } from "zod";
@@ -17,7 +18,7 @@ import {
 } from "./storage.ts";
 import type { DatabaseTarget } from "./target.ts";
 
-const manifest = z.strictObject({
+export const manifest = z.strictObject({
     id: z.uuidv7(),
     installationId: z.uuid(),
     generation: z.int().positive(),
@@ -25,6 +26,7 @@ const manifest = z.strictObject({
     checksum: z.string().regex(/^[a-f0-9]{64}$/),
     kind: z.enum(["manual", "migration", "scheduled"]),
     objects: objectManifest.optional(),
+    pgMajor: z.literal(18).optional(),
 });
 export type Manifest = z.infer<typeof manifest>;
 type Connection = DatabaseTarget["connection"];
@@ -34,6 +36,7 @@ async function archiveTool(
     args: string[],
     connection?: Connection,
     output?: number,
+    pgMajor?: DatabaseTarget["pgMajor"],
 ) {
     const env: NodeJS.ProcessEnv = { LC_ALL: "C", PGCONNECT_TIMEOUT: "5" };
     if (connection) {
@@ -44,7 +47,7 @@ async function archiveTool(
         args.unshift("--no-password", "--dbname", connection.database);
     }
     // Never capture tool diagnostics: they can include SQL and row contents.
-    const child = spawn(pgBinary(tool), ["--format=custom", ...args], {
+    const child = spawn(pgBinary(tool, pgMajor), ["--format=custom", ...args], {
         env,
         stdio: ["ignore", output ?? "ignore", "ignore"],
     });
@@ -85,6 +88,7 @@ export async function snapshot(
                     ["--no-owner", "--no-acl", "--snapshot=" + token],
                     db.connection,
                     file.fd,
+                    db.pgMajor,
                 );
                 await file.sync();
             } finally {
@@ -95,6 +99,7 @@ export async function snapshot(
         await archiveTool("pg_restore", ["--file=/dev/null", path]);
         const saved = manifest.parse({
             ...info,
+            ...(db.pgMajor === 18 ? { pgMajor: db.pgMajor } : {}),
             ...(objects.length ? { objects } : {}),
             checksum: await checksum(path),
         });
@@ -107,7 +112,13 @@ export async function snapshot(
         await syncDirectory(backups);
         return saved;
     } catch (error) {
-        await rm(staging, { recursive: true, force: true });
+        try {
+            await removeStage(staging);
+        } catch (cleanup) {
+            // The final rename may already have succeeded before a directory sync failed.
+            if ((cleanup as NodeJS.ErrnoException).code !== "ENOENT")
+                throw cleanup;
+        }
         throw error;
     }
 }

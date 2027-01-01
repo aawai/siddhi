@@ -187,6 +187,9 @@ importers:
       '@zip.js/zip.js':
         specifier: 2.31.1
         version: 2.31.1
+      aws4fetch:
+        specifier: 1.0.20
+        version: 1.0.20
       diff:
         specifier: 10.0.1
         version: 10.0.1
@@ -1106,6 +1109,9 @@ packages:
     resolution: {integrity: sha512-UlXz1bm+5jr58+6wbIbp2doUeFW8j+aQzLQjdP5o3jymYJ4GzQcYgqEKrMXG+4GSaQ3UB6pF6TmtxQwLmLq6gA==}
     engines: {node: '>=0.4.0'}
     hasBin: true
+
+  aws4fetch@1.0.20:
+    resolution: {integrity: sha512-/djoAN709iY65ETD6LKCtyyEI04XIBP5xVvfmNxsEP0uJB5tyaGBztSryRr4HqMStr9R06PisQE7m9zDTXKu6g==}
 
   bail@2.0.2:
     resolution: {integrity: sha512-0xO6mYd7JB2YesxDKplafRpsiOzPt9V02ddPCLbY1xYGPOX24NTyN50qnUxgCPcSoYMhKpAuBTjQoRZCAkUDRw==}
@@ -2750,6 +2756,8 @@ snapshots:
       acorn: 8.19.2
 
   acorn@8.19.2: {}
+
+  aws4fetch@1.0.20: {}
 
   bail@2.0.2: {}
 

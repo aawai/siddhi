@@ -32,6 +32,7 @@ import { approvalRoutes } from "./approvals/routes.ts";
 import { modelRoutes } from "./models/routes.ts";
 import { meteringRoutes } from "./metering/routes.ts";
 import { backupRoutes } from "./backups/routes.ts";
+import { diagnostics } from "./diagnostics/routes.ts";
 import { Rejection } from "./write.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -135,6 +136,8 @@ export function createApp(options: AppOptions = {}) {
             ? c.json({ status: "ready" })
             : c.json({ status: "unavailable" }, 503),
     );
+    const diagnostic = diagnostics();
+    app.use("/api/*", diagnostic.capture);
     app.use("/api/*", async (c, next) => {
         c.header("Cache-Control", "no-store");
         if (!(await ready()))
@@ -179,6 +182,7 @@ export function createApp(options: AppOptions = {}) {
         app.route("/api/v1", importRoutes);
         app.route("/api/v1", exportRoutes);
         app.route("/api/v1", backupRoutes);
+        app.route("/api/v1", diagnostic.routes);
         app.route("/api/v1", gitRoutes);
         app.route("/api/v1", executionRoutes);
         app.route("/api/v1", delegationRoutes);

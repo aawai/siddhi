@@ -20,6 +20,9 @@ import { reviewAccess } from "../../src/database/recovery-access.ts";
 import { dataRoot, rootForRecovery } from "../support/database.ts";
 import { openDatabase } from "../../src/database/instance.ts";
 import { migrate } from "reylo";
+import { migrateExisting } from "../../src/database/migrations.ts";
+import { buildIdentity } from "../../src/build.ts";
+import { beginSwitch } from "../../src/database/switch.ts";
 import { installation, markInstalled } from "../../src/database/storage.ts";
 import { launchCluster } from "../../src/database/cluster.ts";
 import { initialise, connect } from "../../src/database/pool.ts";
@@ -130,6 +133,12 @@ test("legacy migration waits for a verified backup, a failed attempt leaves the 
         const saved = await readBackup(updated, point);
         assert.equal(saved.kind, "migration");
         assert.equal(saved.generation, 7);
+        const log = await updated.pool.query(
+            "select id,checksum from backups where state='verified' and trigger_kind='migration'",
+        );
+        assert.deepEqual(log.rows, [
+            { id: saved.id, checksum: saved.checksum },
+        ]);
         assert.equal(
             (await updated.pool.query("select from accounts")).rowCount,
             0,
@@ -143,4 +152,84 @@ test("legacy migration waits for a verified backup, a failed attempt leaves the 
     } finally {
         await updated.stop();
     }
+    const first = await installation(root, false);
+    assert.ok(first.updated?.backupId);
+    const retry = await openDatabase(root, "update");
+    try {
+        assert.equal(retry.updated?.backupId, first.updated.backupId);
+        assert.equal(
+            (await installation(root, false)).systemId,
+            first.systemId,
+        );
+        assert.deepEqual(await readdir(backups), [first.updated.backupId]);
+    } finally {
+        await retry.stop();
+    }
+});
+
+test("S18 · 持久切换意图中断后续办原更新，不再次备份或丢失回执", async (t) => {
+    const root = await rootForRecovery(t);
+    const db = await openDatabase(root);
+    const { keys, systemId } = await installation(root, false);
+    const next = await migrateExisting(db, keys, false, true).finally(() =>
+        db.stop(),
+    );
+    assert.ok(next && systemId);
+    await beginSwitch(root, {
+        installationId: db.id,
+        generation: db.generation,
+        previous: systemId,
+        replacement: next.systemId,
+        stage: next.stage,
+        update: {
+            from: 19,
+            backupId: next.manifest.id,
+            build: (await buildIdentity(true)).sha256,
+        },
+    });
+    const backups = join(root, "backups");
+    await chmod(backups, 0o500);
+    const resumed = await openDatabase(root, "update");
+    try {
+        assert.equal(resumed.updated?.backupId, next.manifest.id);
+        assert.equal(resumed.generation, db.generation);
+        assert.deepEqual(
+            (await resumed.pool.query("select id,checksum,state from backups"))
+                .rows,
+            [
+                {
+                    id: next.manifest.id,
+                    checksum: next.manifest.checksum,
+                    state: "verified",
+                },
+            ],
+        );
+        assert.deepEqual(
+            (await readdir(root)).filter((n) => n.startsWith("pgdata.update-")),
+            ["pgdata.update-" + next.stage],
+        );
+    } finally {
+        await resumed.stop();
+    }
+    const retry = await openDatabase(root, "update");
+    try {
+        assert.equal(retry.updated?.backupId, next.manifest.id);
+        assert.equal((await installation(root, false)).systemId, next.systemId);
+    } finally {
+        await retry.stop();
+    }
+    // A previous source update is not permission to reuse its receipt on a
+    // different checkout. Ordinary development restarts still don't update.
+    const marked = await installation(root, false);
+    await markInstalled(root, db.id, next.systemId, {
+        build: "f".repeat(64),
+        updated: marked.updated,
+    });
+    const ordinary = await openDatabase(root);
+    assert.equal(ordinary.updated, undefined);
+    await ordinary.stop();
+    await assert.rejects(openDatabase(root, "update"), {
+        code: "MIGRATION_FAILED",
+    });
+    assert.equal((await installation(root, false)).systemId, next.systemId);
 });

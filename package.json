@@ -14,6 +14,7 @@
         "pg:install": "node scripts/install-pg.ts && node scripts/offline.ts",
         "test:integration": "node --import ./scripts/offline.ts --import reylo/register scripts/test.ts integration",
         "test:pg": "node --import ./scripts/offline.ts --import reylo/register scripts/test.ts pg",
+        "db:update": "node --import ./scripts/offline.ts --import reylo/register scripts/update.ts",
         "admin": "node --import ./scripts/offline.ts --import reylo/register scripts/admin.ts"
     },
     "dependencies": {
@@ -24,6 +25,7 @@
         "@noble/ciphers": "2.5.0",
         "@tanstack/react-router": "1.172.1",
         "@zip.js/zip.js": "2.31.1",
+        "aws4fetch": "1.0.20",
         "diff": "10.0.1",
         "hono": "5.0.5",
         "lucide-react": "1.89.0",

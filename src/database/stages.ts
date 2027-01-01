@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, lstat, readdir, rm } from "node:fs/promises";
+import { removeStage } from "./layout.ts";
+import { mkdir, lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
@@ -10,7 +11,7 @@ import {
 } from "./storage.ts";
 
 const prefix = ".restore-";
-function stageDirectory(root: string, stage: string) {
+export function stageDirectory(root: string, stage: string) {
     return join(root, prefix + z.uuid().parse(stage));
 }
 export function stagedData(root: string, stage: string) {
@@ -59,13 +60,15 @@ export async function discardStage(root: string, id: string, stage: string) {
     } catch (error) {
         if (errorCode(error) !== "ENOENT") throw error;
     }
-    await rm(dir, { recursive: true });
+    await removeStage(dir);
 }
 export async function reclaimStages(root: string, id: string) {
     // Only called after a durable switch intent has been resolved.
-    for (const name of await readdir(root)) {
-        if (!name.startsWith(prefix)) continue;
-        const stage = z.uuid().safeParse(name.slice(prefix.length));
-        if (stage.success) await discardStage(root, id, stage.data);
+    for (const parent of [root, join(root, "backups")]) {
+        for (const name of await readdir(parent)) {
+            if (!name.startsWith(prefix)) continue;
+            const stage = z.uuid().safeParse(name.slice(prefix.length));
+            if (stage.success) await discardStage(parent, id, stage.data);
+        }
     }
 }

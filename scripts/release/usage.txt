@@ -20,8 +20,13 @@
   ./service start      重新启动已注册服务
   ./service remove     停服并注销，不删除程序、数据、备份或密钥
 
-Linux 使用 systemd --user 的 siddhi.service，macOS 使用图形登录域中的 org.siddhi.server。服务随当前用户的登录会话运行，不保证注销后继续运行。安装时仅保存 SIDDHI_DATA、HOST、PORT、SIDDHI_ORIGIN、SIDDHI_ALLOW_HTTP 和 SIDDHI_MASTER_KEY_FILE 路径等启动设置，不复制密钥。若需修改配置或移动安装，请先从原目录 remove 后重新 install。已有同名服务不会被覆盖。
+Linux 使用 systemd --user 的 siddhi.service，macOS 使用图形登录域中的 org.siddhi.server。服务随当前用户的登录会话运行，不保证注销后继续运行。安装时仅保存 SIDDHI_DATA、HOST、PORT、SIDDHI_ORIGIN、SIDDHI_ALLOW_HTTP、SIDDHI_BACKUP_TARGET_FILE 和 SIDDHI_MASTER_KEY_FILE 路径等启动设置，不复制密钥。若需修改配置或移动安装，请先从原目录 remove 后重新 install。已有同名服务不会被覆盖。
+
+更新时将新版解压到单独的空目录，保留旧安装。等待原服务正常停止（自启动先在旧目录 ./service remove）。在与原服务相同的 SIDDHI_DATA、备份目标和密钥配置下进入新目录，执行 ./verify 和 ./update 。请为备份、新库和保留的旧库预留磁盘空间。看到 updated 后执行 ./start 或 ./service install。更新不创建新实例。若显示 ALREADY_RUNNING，请等待原服务完全退出。
+
+切换前备份、导入或核验失败时，原库仍可由原程序启动。断电或未确认结果时先从新目录执行 ./start 完成已确认的切换；切勿手动替换 pgdata 或切回旧快照。原目录以 pgdata.update-开头的只读副本保留，不可单独启动。若处于恢复安全模式，应先按恢复指引完成复核。
 
 管理命令示例：停服后，在相同的 SIDDHI_DATA 和密钥配置下运行 ./admin backup 。不要在服务仍运行时对数据目录执行管理操作。
+默认仅本机副本。不防整盘损坏。外部卷与 S3 的私有 JSON 文件用 SIDDHI_BACKUP_TARGET_FILE 指定。密钥与备份分开保存。停服后 ./admin fetch-backup <备份ID> 仅取回并隔离核验，确认后才用 ./admin restore <备份ID> --confirm 切换。
 
-分发版本、来源和许可索引见 manifest.json；文件校验清单见 SHA256SUMS。Node.js 声明在 licenses/Node-LICENSE，前端与字体见 web/dist/licenses.txt，服务端各依赖保留原许可。PostgreSQL 许可、SPDX 清单和依赖声明随 .runtime/pg19 分发。
+分发版本、来源和许可索引见 manifest.json；文件校验清单见 SHA256SUMS。Node.js 声明在 licenses/Node-LICENSE，前端与字体见 web/dist/licenses.txt，服务端各依赖保留原许可。PostgreSQL 许可、SPDX 清单和依赖声明随 .runtime/pg19（服务）和 .runtime/pg18（旧库迁移）分发。

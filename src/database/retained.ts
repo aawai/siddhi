@@ -13,13 +13,15 @@ import {
     writePrivate,
 } from "./storage.ts";
 
+const retentionKey = z.union([z.int().min(2), z.uuid()]);
+type RetentionKey = z.infer<typeof retentionKey>;
 const inventory = z.strictObject({
     installationId: z.uuid(),
-    generation: z.int().min(2),
+    generation: retentionKey,
     objects: z.array(digest),
     checksum: digest,
 });
-const file = (root: string, generation: number) =>
+const file = (root: string, generation: RetentionKey) =>
     join(root, "journal", "retained-" + generation + ".json");
 
 // Record exactly the completed objects of the drained cluster before switch
@@ -28,7 +30,7 @@ export async function pinRetired(
     pool: Pool,
     root: string,
     installationId: string,
-    generation: number,
+    generation: RetentionKey,
 ) {
     const exists = await pool.query(
         "select to_regclass('public.attachments') is not null as present",
@@ -85,9 +87,12 @@ async function readInventories(root: string, installationId: string) {
     const keep = new Set<string>();
     for (const dir of await readdir(root)) {
         const matched = /^pgdata\.before-([1-9]\d*)$/.exec(dir);
-        if (!matched) continue;
+        const update = "pgdata.update-";
+        if (!matched && !dir.startsWith(update)) continue;
         await privateDirectory(join(root, dir));
-        const generation = Number(matched[1]);
+        const generation = retentionKey.parse(
+            matched ? Number(matched[1]) : dir.slice(update.length),
+        );
         // Missing, malformed or mismatched inventories fail closed: an unknown
         // old cluster is not evidence that an object can be destroyed.
         const saved = inventory.parse(

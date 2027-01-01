@@ -100,7 +100,7 @@ test("crash between directory renames resumes with the old cluster retained and 
         await readPrivate(join(root, ".siddhi-instance.json")),
     );
     const keys = JSON.parse(await readPrivate(join(root, ".siddhi-pg.json")));
-    const stage = await prepareRestore(db, keys, point.id, true);
+    const stage = await prepareRestore(db, keys, point.id, "restore");
     await db.stop();
     await beginSwitch(root, {
         installationId: db.id,
@@ -266,7 +266,7 @@ test("an occupied retention path cannot leave a switch intent or an orphaned clu
     const marker = JSON.parse(
         await readPrivate(join(root, ".siddhi-instance.json")),
     );
-    const stage = await prepareRestore(db, keys, point.id, true);
+    const stage = await prepareRestore(db, keys, point.id, "restore");
     await db.stop();
     const retained = join(root, "pgdata.before-2");
     const link = join(root, "pgdata", "unsupported");
@@ -327,6 +327,8 @@ test("an occupied retention path cannot leave a switch intent or an orphaned clu
         String(process.pid),
         { mode: 0o600 },
     );
+    const backups = join(root, "backups");
+    const fetching = await reserveStage(backups, db.id);
     const stale = await reserveStage(root, db.id);
     await mkdir(stagedData(root, stale));
     await writeFile(
@@ -342,6 +344,9 @@ test("an occupied retention path cannot leave a switch intent or an orphaned clu
             code: "ENOENT",
         });
         await assert.rejects(stat(stagedData(root, stale)), { code: "ENOENT" });
+        await assert.rejects(stat(join(backups, ".restore-" + fetching)), {
+            code: "ENOENT",
+        });
         for (const path of [personal, retained, stagedData(root, running)])
             assert.ok((await stat(path)).isDirectory());
     } finally {
