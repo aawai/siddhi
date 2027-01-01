@@ -1,7 +1,12 @@
 import type { PoolClient } from "pg";
+import { requireDependencies } from "../graph/edges.ts";
 import type { AgreementSnapshot, ItemDetail } from "../../shared/items.ts";
 import type { Item } from "../items/store.ts";
-import { sha256 } from "../write.ts";
+import {
+    prepareMaterials,
+    bindMaterials,
+    type Materials,
+} from "./materials.ts";
 import { beginReview, invalidateRound, requireRevision } from "./review.ts";
 
 export async function abandon(client: PoolClient, item: Item) {
@@ -18,7 +23,9 @@ export async function addCandidate(
     actorId: string,
     body: string,
     implementations: ItemDetail["candidates"][number]["implementations"],
+    materials: Materials = {},
 ) {
+    const prepared = await prepareMaterials(client, item, body, materials);
     await abandon(client, item);
     const { rows } = await client.query<{ id: string }>(
         `insert into candidates(workspace_id,item_id,agreement_id,version,parent_id,author_id,body,digest,status,implementations)
@@ -32,11 +39,12 @@ export async function addCandidate(
             item.agreementId,
             actorId,
             body,
-            sha256(body),
+            prepared.digest,
             JSON.stringify(implementations),
         ],
     );
     item.candidateId = rows[0].id;
+    await bindMaterials(client, item, prepared);
     item.status = "working";
     // Quick submissions run the same check in beginReview in this transaction.
     if (item.kind === "standard") await requireRevision(client, item);
@@ -71,9 +79,12 @@ export async function quickResult(
         );
     }
     await addCandidate(client, item, item.ownerId, body, []);
+    const snapshot = JSON.stringify(
+        await requireDependencies(client, item, item.ownerId),
+    );
     await client.query(
-        `insert into evidence(workspace_id,item_id,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body,item_revision)
-        select $1,$2,agreement_id,$4,id,revision,$5,'pass',$6,$7 from conditions where agreement_id=$3`,
+        `insert into evidence(workspace_id,item_id,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body,item_revision,dependency_snapshot)
+        select $1,$2,agreement_id,$4,id,revision,$5,'pass',$6,$7,$8 from conditions where agreement_id=$3`,
         [
             item.workspaceId,
             item.id,
@@ -82,7 +93,8 @@ export async function quickResult(
             item.ownerId,
             body,
             item.revision + 1,
+            snapshot,
         ],
     );
-    await beginReview(client, item);
+    await beginReview(client, item, snapshot);
 }

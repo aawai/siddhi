@@ -1,16 +1,7 @@
-import {
-    useEffect,
-    useId,
-    useLayoutEffect,
-    useMemo,
-    useRef,
-    useState,
-} from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
     Bold,
     Code,
-    Download,
-    FileCode2,
     Heading2,
     Italic,
     List,
@@ -48,39 +39,65 @@ import {
     redoDepth,
     undoDepth,
 } from "@milkdown/kit/prose/history";
+import { toggleMark } from "@milkdown/kit/prose/commands";
+import type { EditorView } from "@milkdown/kit/prose/view";
 import { Plugin, Selection } from "@milkdown/kit/prose/state";
 import { $prose } from "@milkdown/kit/utils";
-import type { Body, Source } from "../../../shared/documents.ts";
+import type { Body } from "../../../shared/documents.ts";
 import { bodyFrom, identities } from "./editor/blocks.ts";
 import { clipboard } from "./editor/clipboard.ts";
-import {
-    configure,
-    markdown,
-    parse,
-    preset,
-    unsupported,
-} from "./editor/markdown.ts";
-import { reveal, selectedText } from "./editor/selection.ts";
+import { configure, preset } from "./editor/markdown.ts";
+import { goToNextCell, isInTable } from "@milkdown/kit/prose/tables";
+import { RichTools } from "./editor/rich-tools.tsx";
+import { MarkdownSource } from "./editor/source.tsx";
+import { reveal } from "./editor/selection.ts";
+import { selectedText, type SelectionRange } from "./editor/text-range.ts";
 import { analyzeDocument } from "./editor/navigation/editor-content.ts";
 import { Navigation } from "./editor/navigation/panel.tsx";
 import "./editor/style.css";
 
-export type SelectionRange = Pick<
-    Source,
-    "blockId" | "start" | "end" | "quote"
->;
+export type { SelectionRange };
 
 type Props = {
     initial: Body;
+    documentId?: string;
+    title?: string;
     saved?: Body;
     status: string;
     hint: string;
     readOnly?: boolean;
     focusRange?: SelectionRange | null;
     onChange: (body: Body) => void;
+    verifyAccess: (signal: AbortSignal) => Promise<void>;
+    imageError: () => void;
+    accessError: (reason: unknown, host: boolean) => void;
     onSourceOpen: (open: boolean) => void;
     onSelection: (selection: SelectionRange | null) => void;
 };
+
+// The preset code command clears other marks. A link or emphasis must
+// survive adding/removing code; an inline atom cannot become a code span.
+function codeAllowed(view: EditorView) {
+    const { selection, doc, schema } = view.state;
+    if (
+        !selection.$from.sameParent(selection.$to) ||
+        !selection.$from.parent.type.allowsMarkType(schema.marks.inlineCode)
+    )
+        return false;
+    let allowed = true;
+    doc.nodesBetween(selection.from, selection.to, (node) => {
+        if (node.isInline && !node.isText) allowed = false;
+        return allowed;
+    });
+    return allowed;
+}
+function toggleCode(view: EditorView) {
+    if (codeAllowed(view))
+        toggleMark(view.state.schema.marks.inlineCode)(
+            view.state,
+            view.dispatch,
+        );
+}
 
 function Toolbar({ editor }: { editor: Editor }) {
     const { ctx } = editor;
@@ -122,6 +139,7 @@ function Toolbar({ editor }: { editor: Editor }) {
             label: "行内代码",
             command: toggleInlineCodeCommand,
             active: format.inlineCode,
+            disabled: !codeAllowed(view),
         },
         {
             icon: List,
@@ -154,7 +172,8 @@ function Toolbar({ editor }: { editor: Editor }) {
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
                 if (view.composing) return;
-                if (command) commands.call(command.key);
+                if (command === toggleInlineCodeCommand) toggleCode(view);
+                else if (command) commands.call(command.key);
                 else commands.call(wrapInHeadingCommand.key, active ? 0 : 2);
                 view.focus();
             }}
@@ -162,129 +181,6 @@ function Toolbar({ editor }: { editor: Editor }) {
             <Icon aria-hidden="true" />
         </button>
     ));
-}
-
-function MarkdownSource({
-    editor,
-    readOnly,
-    onSourceOpen,
-}: Pick<Props, "readOnly" | "onSourceOpen"> & { editor: Editor }) {
-    const title = useId();
-    const dialog = useRef<HTMLDialogElement>(null);
-    const field = useRef<HTMLTextAreaElement>(null);
-    const original = useRef("");
-    const [error, setError] = useState("");
-    const { ctx } = editor;
-    const view = ctx.get(editorViewCtx);
-    function open() {
-        setError("");
-        original.current = markdown(ctx, view.state.doc);
-        field.current!.value = original.current;
-        dialog.current!.showModal();
-        if (!readOnly) onSourceOpen(true);
-        field.current!.focus();
-    }
-    function apply() {
-        if (readOnly) return;
-        const source = field.current!.value;
-        if (source !== original.current) {
-            const { doc, tr } = view.state;
-            let next;
-            try {
-                next = parse(ctx, doc, source);
-            } catch (reason) {
-                setError(
-                    reason instanceof Error && reason.message === unsupported
-                        ? unsupported
-                        : "无法解析这段 Markdown。请检查格式后重试，正文未更改。",
-                );
-                return;
-            }
-            if (!next.eq(doc))
-                view.dispatch(
-                    closeHistory(
-                        tr.replaceWith(0, doc.content.size, next.content),
-                    ),
-                );
-        }
-        dialog.current!.close();
-        view.focus();
-    }
-    function download() {
-        const link = document.createElement("a");
-        const url = URL.createObjectURL(
-            new Blob([field.current!.value], {
-                type: "text/markdown;charset=utf-8",
-            }),
-        );
-        link.href = url;
-        link.download = "文档.md";
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
-    return (
-        <>
-            <button
-                className="quiet source-toggle"
-                type="button"
-                onClick={open}
-                aria-haspopup="dialog"
-            >
-                <FileCode2 aria-hidden="true" />
-                Markdown
-            </button>
-            <dialog
-                ref={dialog}
-                aria-labelledby={title}
-                className="source-dialog"
-                onClose={(event) => {
-                    if (!readOnly && !event.currentTarget.open)
-                        onSourceOpen(false);
-                }}
-            >
-                <div className="stack">
-                    <h2 id={title}>Markdown 源码</h2>
-                    <textarea
-                        ref={field}
-                        aria-label="Markdown 源码"
-                        readOnly={readOnly}
-                        spellCheck={false}
-                        placeholder="输入或粘贴 Markdown"
-                    />
-                    {error && (
-                        <p role="alert" className="notice">
-                            {error}
-                        </p>
-                    )}
-                    <div className="row wrap">
-                        <button
-                            type="button"
-                            className="quiet"
-                            onClick={download}
-                        >
-                            <Download aria-hidden="true" />
-                            下载 .md
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => dialog.current!.close()}
-                        >
-                            {readOnly ? "关闭" : "取消"}
-                        </button>
-                        {!readOnly && (
-                            <button
-                                type="button"
-                                className="primary"
-                                onClick={apply}
-                            >
-                                应用到正文
-                            </button>
-                        )}
-                    </div>
-                </div>
-            </dialog>
-        </>
-    );
 }
 
 export function DocumentEditor(props: Props) {
@@ -319,6 +215,20 @@ export function DocumentEditor(props: Props) {
                     // explicit jump authoritative even in that same event turn.
                     handleKeyDown(view, event) {
                         if (
+                            event.key === "Tab" &&
+                            !event.ctrlKey &&
+                            !event.metaKey &&
+                            !event.altKey &&
+                            !view.composing &&
+                            !event.isComposing &&
+                            isInTable(view.state)
+                        ) {
+                            return goToNextCell(event.shiftKey ? -1 : 1)(
+                                view.state,
+                                view.dispatch,
+                            );
+                        }
+                        if (
                             !(event.ctrlKey || event.metaKey) ||
                             event.altKey ||
                             event.shiftKey ||
@@ -326,6 +236,10 @@ export function DocumentEditor(props: Props) {
                             event.isComposing
                         )
                             return false;
+                        if (event.key.toLowerCase() === "e" && view.editable) {
+                            toggleCode(view);
+                            return true;
+                        }
                         const { doc, tr } = view.state;
                         if (event.key !== "Home" && event.key !== "End")
                             return false;
@@ -421,13 +335,25 @@ export function DocumentEditor(props: Props) {
                     aria-label="文档工具"
                 >
                     {editor && !readOnly && <Toolbar editor={editor} />}
+                    {editor && !readOnly && (
+                        <RichTools
+                            key={props.documentId}
+                            accessError={props.accessError}
+                            editor={editor}
+                            documentId={props.documentId}
+                        />
+                    )}
                     {view && stats && (
                         <Navigation view={view} outline={stats.outline} />
                     )}
                     {editor && (
                         <MarkdownSource
                             editor={editor}
+                            documentId={props.documentId}
+                            name={props.title}
                             readOnly={readOnly}
+                            verifyAccess={props.verifyAccess}
+                            accessError={props.accessError}
                             onSourceOpen={props.onSourceOpen}
                         />
                     )}
@@ -445,7 +371,13 @@ export function DocumentEditor(props: Props) {
                         </button>
                     </div>
                 )}
-                <div ref={root} />
+                <div
+                    ref={root}
+                    onErrorCapture={(event) => {
+                        if (event.target instanceof HTMLImageElement)
+                            props.imageError();
+                    }}
+                />
             </div>
             <footer className="row between meta doc-status">
                 <span>{props.hint}</span>

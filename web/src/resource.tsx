@@ -1,11 +1,17 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useSearch } from "@tanstack/react-router";
+import {
+    Link,
+    useSearch,
+    useParams,
+    useRouterState,
+} from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import type { ZodType } from "zod";
 import type { Workspace } from "../../shared/identity.ts";
 import { ApiError, message } from "./api.ts";
 import { useLogin } from "./identity/session.tsx";
 import { NotFound, SpaceShell } from "./identity/workspace.tsx";
+import { useVisit } from "./inbox/visits.ts";
 import { Notice } from "./ui.tsx";
 
 export type Place = {
@@ -38,6 +44,13 @@ export function ResourceShell({
 }) {
     const { session } = useLogin();
     const { fromItem, queue } = useSearch({ strict: false });
+    const { id } = useParams({ strict: false });
+    const path = useRouterState({ select: (s) => s.location.pathname });
+    useVisit(
+        scope.workspaceId,
+        !creating && path.startsWith("/items/") ? id : undefined,
+        !creating && path.startsWith("/documents/") ? id : undefined,
+    );
     const workspace = session.workspaces.find(
         (w) => w.id === scope.workspaceId,
     );

@@ -9,10 +9,13 @@ import {
     blockquoteSchema,
     bulletListSchema,
     codeBlockSchema,
+    codeBlockKeymap,
     commonmark,
     docSchema,
     hardbreakFilterNodes,
     hardbreakFilterPlugin,
+    hardbreakSchema,
+    imageSchema,
     headingBreakPlugin,
     headingSchema,
     hrSchema,
@@ -23,6 +26,20 @@ import {
     wrapInHeadingInputRule,
     wrapInOrderedListInputRule,
 } from "@milkdown/kit/preset/commonmark";
+import {
+    addRowAfterCommand,
+    autoInsertSpanPlugin,
+    exitTable,
+    keepTableAlignPlugin,
+    remarkGFMPlugin,
+    tableCellSchema,
+    tableEditingPlugin,
+    tableHeaderRowSchema,
+    tableHeaderSchema,
+    tableRowSchema,
+    tableSchema,
+} from "@milkdown/kit/preset/gfm";
+import { imagePath } from "../../../../shared/attachments.ts";
 import type { Node } from "@milkdown/kit/prose/model";
 import {
     textblockTypeInputRule,
@@ -39,20 +56,44 @@ const explicitBreak = "&#10;";
 // a literal newline would end the block.
 const softBreak = "&#xA;";
 export const unsupported =
-    "不支持 HTML、图片或不安全的链接。请使用纯文本、代码块或完整的 HTTP、HTTPS、mailto 链接。";
+    "不支持此格式。请检查表格列数、HTML、任务列表、删除线、脚注或不安全的链接。图片仅限本文档的图片附件。";
 
 function safeLink(url: string) {
-    return /^(?:https?:\/\/|mailto:)[^\s\\]+$/i.test(url) && URL.canParse(url);
+    return (
+        !/\p{Cc}/u.test(url) &&
+        /^(?:https?:\/\/|mailto:)[^\s\\]+$/i.test(url) &&
+        URL.canParse(url)
+    );
 }
 
 // Check the source tree before CommonMark rewrites references or HTML. An
 // empty paragraph uses a character reference, never an HTML element.
 const validate = $remark("validate-document", () => () => (tree, file) => {
     const source = String(file);
+    const definitions = new Set<string>();
+    const references = new Set<string>();
     function visit(node: typeof tree | (typeof tree.children)[number]) {
+        // The inline-links plugin removes every definition, even an unused
+        // one. Refuse orphaned and shadowed targets instead of losing them.
+        if (node.type === "definition") {
+            if (definitions.has(node.identifier)) throw new Error(unsupported);
+            definitions.add(node.identifier);
+        }
+        if (node.type === "linkReference") references.add(node.identifier);
         if (
-            node.type === "image" ||
+            (node.type === "image" &&
+                (!imagePath.test(String(node.url)) ||
+                    /[\r\n]/.test(String(node.alt)) ||
+                    /[\r\n]/.test(String(node.title)))) ||
+            (node.type === "listItem" && typeof node.checked === "boolean") ||
+            (node.type === "link" && !node.children?.length) ||
+            ["delete", "footnoteReference", "footnoteDefinition"].includes(
+                node.type,
+            ) ||
             node.type === "imageReference" ||
+            (node.type === "code" &&
+                (/[\p{Cc}\s]/u.test(String(node.lang)) ||
+                    /[\r\n]/.test(String(node.meta)))) ||
             node.type === "html" ||
             ((node.type === "link" || node.type === "definition") &&
                 !safeLink(String(node.url)))
@@ -71,6 +112,24 @@ const validate = $remark("validate-document", () => () => (tree, file) => {
             ) === emptyParagraph
         ) {
             node.children = [];
+        }
+        if (node.type === "table") {
+            const rows = node.children;
+            if (
+                !rows?.length ||
+                rows.some(
+                    (row) => row.children?.length !== rows[0].children?.length,
+                )
+            )
+                throw new Error(unsupported);
+            if (rows.length === 1)
+                rows.push({
+                    type: "tableRow",
+                    children: rows[0].children!.map(() => ({
+                        type: "tableCell",
+                        children: [],
+                    })),
+                });
         }
         if (!("children" in node)) return;
         const children: typeof tree.children = node.children;
@@ -118,6 +177,8 @@ const validate = $remark("validate-document", () => () => (tree, file) => {
         }
     }
     visit(tree);
+    for (const key of definitions)
+        if (!references.has(key)) throw new Error(unsupported);
 });
 
 // Keep keyboard shortcuts within the same CommonMark limits as the parser
@@ -159,12 +220,14 @@ const filterHardbreak = $prose((ctx) => {
 });
 
 export const preset = [
+    ...remarkGFMPlugin,
     ...validate,
     // ProseMirror nests marks in schema order. Make links the outer span so
     // a label with inline emphasis remains one link for keyboard and AT users.
     ...linkSchema,
     ...commonmark.filter(
         (plugin) =>
+            !codeBlockKeymap.some((candidate) => candidate === plugin) &&
             plugin !== linkSchema.ctx &&
             plugin !== linkSchema.mark &&
             plugin.meta?.group !== "Image" &&
@@ -175,6 +238,17 @@ export const preset = [
             plugin !== wrapInHeadingInputRule &&
             plugin !== wrapInOrderedListInputRule,
     ),
+    ...imageSchema,
+    ...tableSchema,
+    ...tableHeaderRowSchema,
+    ...tableRowSchema,
+    ...tableHeaderSchema,
+    ...tableCellSchema,
+    exitTable,
+    addRowAfterCommand,
+    tableEditingPlugin,
+    autoInsertSpanPlugin,
+    keepTableAlignPlugin,
     filterHardbreak,
     headingInput,
     orderedInput,
@@ -182,13 +256,14 @@ export const preset = [
 
 // Feed continuous fragments to Milkdown: next(singleNode) would close
 // marks at every boundary, splitting a link around nested emphasis.
-function inline(state: SerializerState, node: Node) {
+function inline(state: SerializerState, node: Node, cell = false) {
     let start = 0;
     node.forEach((child, offset, i) => {
-        if (child.type.name !== "hardbreak") return;
+        if (child.type.name !== "hardbreak" || child.marks.length) return;
         // A literal wrap in a heading or beside another wrap can end the
         // block. The same is true at the start or end of a paragraph.
         if (
+            !cell &&
             node.type.name !== "heading" &&
             i > 0 &&
             i < node.childCount - 1 &&
@@ -216,6 +291,7 @@ export function configure(ctx: Ctx) {
         orderedListSchema,
         codeBlockSchema,
         hrSchema,
+        tableSchema,
     ]) {
         ctx.update(schema.key, (make) => (scope) => {
             const spec = make(scope);
@@ -260,6 +336,65 @@ export function configure(ctx: Ctx) {
             return { ...spec, attrs };
         });
     }
+    ctx.set(remarkGFMPlugin.options.key, { tablePipeAlign: false });
+    ctx.set(hardbreakFilterNodes.key, ["code_block"]);
+    // Keep a marked break inside the surrounding inline fragment rather
+    // than closing and reopening the link or emphasis around it.
+    ctx.update(hardbreakSchema.key, (make) => (scope) => {
+        const spec = make(scope);
+        return {
+            ...spec,
+            toMarkdown: {
+                ...spec.toMarkdown,
+                runner(state, node) {
+                    if (node.marks.length)
+                        state.addNode(
+                            "html",
+                            undefined,
+                            node.attrs.isInline ? softBreak : explicitBreak,
+                        );
+                    else spec.toMarkdown.runner(state, node);
+                },
+            },
+        };
+    });
+    ctx.update(imageSchema.key, (make) => (scope) => ({
+        ...make(scope),
+        draggable: false,
+        parseDOM: [],
+        toDOM: ({ attrs: { src, alt, title } }) =>
+            typeof src === "string" && imagePath.test(src)
+                ? ["img", { src, alt, title, decoding: "async" }]
+                : [
+                      "span",
+                      { role: "img", "aria-label": "图片地址无效" },
+                      "图片地址无效",
+                  ],
+    }));
+    ctx.update(tableSchema.key, (make) => (scope) => ({
+        ...make(scope),
+        toDOM: () => [
+            "div",
+            { class: "table-scroll" },
+            ["table", ["tbody", 0]],
+        ],
+    }));
+    for (const cell of [tableHeaderSchema, tableCellSchema]) {
+        ctx.update(cell.key, (make) => (scope) => {
+            const spec = make(scope);
+            return {
+                ...spec,
+                toMarkdown: {
+                    ...spec.toMarkdown,
+                    runner(state, node) {
+                        state.openNode("tableCell");
+                        inline(state, node.firstChild!, true);
+                        state.closeNode();
+                    },
+                },
+            };
+        });
+    }
     ctx.update(docSchema.key, (make) => (scope) => {
         const spec = make(scope);
         return {
@@ -297,16 +432,60 @@ export function configure(ctx: Ctx) {
     }));
 }
 
+// Fail closed if a future serializer cannot express the document. Ignore
+// identity, list spacing, and delimiter style, never text, marks, targets,
+// code metadata, ordered starts, or column alignment.
+function sameContent(a: Node, b: Node): boolean {
+    if (
+        a.type !== b.type ||
+        a.text !== b.text ||
+        a.childCount !== b.childCount ||
+        a.marks.length !== b.marks.length
+    )
+        return false;
+    if (
+        a.marks.some(
+            (mark, i) =>
+                mark.type !== b.marks[i].type ||
+                (mark.type.name === "link" && !mark.eq(b.marks[i])),
+        )
+    )
+        return false;
+    for (const key of [
+        "src",
+        "alt",
+        "title",
+        "alignment",
+        "language",
+        "meta",
+        "order",
+        "level",
+        "isInline",
+    ])
+        if (a.attrs[key] !== b.attrs[key]) return false;
+    for (let i = 0; i < a.childCount; i++)
+        if (!sameContent(a.child(i), b.child(i))) return false;
+    return true;
+}
+
 export function markdown(ctx: Ctx, doc: Node) {
-    return doc.childCount === 1 &&
+    if (
+        doc.childCount === 1 &&
         doc.firstChild?.type.name === "paragraph" &&
         !doc.firstChild.content.size
-        ? ""
-        : ctx.get(serializerCtx)(doc);
+    )
+        return "";
+    const source = ctx.get(serializerCtx)(doc);
+    if (!sameContent(doc, ctx.get(parserCtx)(source)))
+        throw new Error(unsupported);
+    return source;
 }
 
 export function parse(ctx: Ctx, doc: Node, source: string) {
+    if (source.includes("\0")) throw new Error(unsupported);
     const parsed = ctx.get(parserCtx)(source);
     parsed.check();
+    if (parsed.childCount > 10000) throw new Error(unsupported);
+    markdown(ctx, parsed);
     return fromMarkdown(doc, parsed);
 }

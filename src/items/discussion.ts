@@ -5,6 +5,7 @@ import { createAnchor, readAnchor } from "../documents/anchors.ts";
 import { invalidateRound } from "../delivery/review.ts";
 import { resourceAccess } from "../identity/access.ts";
 import { forbidden, invalid, notFound, Rejection } from "../write.ts";
+import { onDecided, questionsReady } from "../reviews/state.ts";
 import { addQuestion, itemScope, type Item } from "./store.ts";
 
 // Read under the parent item lock. At most one leaf exists per decision
@@ -89,9 +90,15 @@ export async function discuss(
             command.respondentId,
             true,
         );
-        await addQuestion(client, item, actorId, command, item.revision + 1);
+        const questionId = await addQuestion(
+            client,
+            item,
+            actorId,
+            command,
+            item.revision + 1,
+        );
         if (command.blocking) await invalidateRound(client, item);
-        return;
+        return { questionId };
     }
     const { questionId, body } = command;
     const { respondentId, answered, predecessorId } = await topic(
@@ -112,7 +119,7 @@ export async function discuss(
                 item.revision + 1,
             ],
         );
-        return;
+        return { questionId };
     }
     if (actorId !== item.ownerId) forbidden();
     if (!answered) invalid("请先由指定成员答复，再确认决定");
@@ -121,9 +128,9 @@ export async function discuss(
         (await currentSource(client, item, actorId)) !== command.sourceRevision
     )
         return staleDecision(client, item, questionId);
-    await client.query(
+    const decision = await client.query<{ id: string }>(
         `insert into decisions(workspace_id,question_id,body,author_id,predecessor_id,anchor_id)
-        values($1,$2,$3,$4,$5,$6)`,
+        values($1,$2,$3,$4,$5,$6) returning id`,
         [
             item.workspaceId,
             questionId,
@@ -133,7 +140,10 @@ export async function discuss(
             item.anchorId,
         ],
     );
+    const decisionId = decision.rows[0].id;
+    await onDecided(client, item, actorId, questionId, decisionId);
     await invalidateRound(client, item);
+    return { questionId, decisionId };
 }
 
 export async function currentBasis(
@@ -142,7 +152,11 @@ export async function currentBasis(
     actorId: string,
 ) {
     const sourceRevision = await currentSource(client, item, actorId);
-    if (sourceRevision === undefined) return null;
+    if (
+        sourceRevision === undefined ||
+        !(await questionsReady(client, item.id))
+    )
+        return null;
     const { rows } = await client.query<{
         blocking: boolean;
         decisionId: string | null;

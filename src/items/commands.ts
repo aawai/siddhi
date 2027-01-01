@@ -15,7 +15,9 @@ import {
 import { manualDelivery } from "../delivery/manual.ts";
 import { discuss, reselect, staleDecision } from "./discussion.ts";
 
-async function execute(
+import { indexItem } from "../search/index.ts";
+
+export async function executeItem(
     client: PoolClient,
     item: Item,
     actorId: string,
@@ -65,11 +67,16 @@ async function execute(
         case "accept":
         case "return":
             if (item.kind === "standard")
-                await activeAgreement(client, item, actorId, true);
+                await activeAgreement(client, item, actorId, command.type);
             return sign(client, item, actorId, command);
         case "submit":
             if (item.kind === "quick") {
-                if (command.agreementId || command.implementations)
+                if (
+                    command.agreementId ||
+                    command.implementations ||
+                    command.attachmentIds ||
+                    command.sources
+                )
                     invalid("快速事项只接受本人结果说明");
                 return quickResult(client, item, command.body);
             }
@@ -119,7 +126,7 @@ export async function commandItem(
         { id, ...input },
         (resource) => authorizeItem(client, actorId, resource, true),
         async () => {
-            await execute(client, item, actorId, input);
+            const extra = await executeItem(client, item, actorId, input);
             const { rows } = await client.query<{ revision: number }>(
                 `update items set status=$2,kind=$3,assignee_id=$4,agreement_id=$5,candidate_id=$6,
                 round_id=$7,accepted_id=$8,delivered_id=$9,anchor_id=$10,revision=revision+1,updated_at=clock_timestamp()
@@ -137,10 +144,12 @@ export async function commandItem(
                     item.anchorId,
                 ],
             );
+            if (input.type === "decide") await indexItem(client, id);
             return {
                 id,
                 revision: rows[0].revision,
                 details: {
+                    ...extra,
                     status: item.status,
                     assigneeId: item.assigneeId,
                     anchorId: item.anchorId,

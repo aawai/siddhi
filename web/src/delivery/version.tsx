@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { Files, Materials, materialLines } from "./materials.tsx";
+import { useContext, useState } from "react";
 import { Compare } from "../compare.tsx";
 import type { StandardProps } from "../items/standard.ts";
 import { when } from "../resource.tsx";
@@ -30,6 +31,7 @@ export function candidateSummary(item: Item, person: StandardProps["person"]) {
     const lines = [
         `候选 V${candidate.version} · 约定 A${agreement.version} · ${statuses[candidate.status]}`,
         candidate.body,
+        ...materialLines(candidate, []),
     ];
     candidate.implementations.forEach(({ change, evidence }, i) => {
         lines.push(
@@ -116,6 +118,7 @@ function ReceiptChanges({ before, after, decisions }: Versions) {
 }
 function Comparison({ before, after, decisions }: Versions) {
     const [open, setOpen] = useState(false);
+    const files = useContext(Files);
     return (
         <>
             <button
@@ -134,6 +137,29 @@ function Comparison({ before, after, decisions }: Versions) {
                         }}
                         after={{ label: `V${after.version}`, text: after.body }}
                     />
+                    {before.attachmentIds?.length ||
+                    after.attachmentIds?.length ||
+                    before.sources?.length ||
+                    after.sources?.length ? (
+                        <section aria-label="材料差异">
+                            <Compare
+                                before={{
+                                    label: "V" + before.version + " · 材料",
+                                    text:
+                                        materialLines(before, files).join(
+                                            "\n",
+                                        ) || "无材料",
+                                }}
+                                after={{
+                                    label: "V" + after.version + " · 材料",
+                                    text:
+                                        materialLines(after, files).join(
+                                            "\n",
+                                        ) || "无材料",
+                                }}
+                            />
+                        </section>
+                    ) : null}
                     <ReceiptChanges
                         before={before}
                         after={after}
@@ -179,7 +205,11 @@ export function Version({
             });
     });
     return (
-        <article className="stack delivery-version">
+        <article
+            id={`candidate-${candidate.id}`}
+            tabIndex={-1}
+            className="stack delivery-version"
+        >
             <div>
                 <h3>
                     候选 V{candidate.version} · 约定 A{agreement.version} ·{" "}
@@ -191,6 +221,7 @@ export function Version({
                 </p>
             </div>
             <p className="prose-text delivery-text">{candidate.body}</p>
+            <Materials candidate={candidate} itemId={item.id} />
             {before && (
                 <Comparison
                     before={before}
@@ -300,6 +331,18 @@ export function Version({
                                     .map((entry) => proofLabels.get(entry.id))
                                     .join("、")}
                             </p>
+                            {!!agreement.snapshot.signerIds?.length && (
+                                <p>
+                                    会签进度：
+                                    {
+                                        round.signatures.filter(
+                                            (s) => s.verdict === "accepted",
+                                        ).length
+                                    }{" "}
+                                    / {agreement.snapshot.signerIds.length + 1}{" "}
+                                    人通过
+                                </p>
+                            )}
                             {round.signatures.map((signature) => (
                                 <div key={signature.signerId}>
                                     <p>

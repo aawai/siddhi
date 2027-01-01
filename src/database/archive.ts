@@ -6,9 +6,11 @@ import { lstat, mkdtemp, open, realpath, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "pg";
 import { z } from "zod";
+import { checkObjects, consistentDump, objectManifest } from "./objects.ts";
 import { pgBinary } from "./runtime.ts";
 import {
     failure,
+    privateDirectory,
     readPrivate,
     writePrivate,
     syncDirectory,
@@ -21,7 +23,8 @@ const manifest = z.strictObject({
     generation: z.int().positive(),
     createdAt: z.iso.datetime(),
     checksum: z.string().regex(/^[a-f0-9]{64}$/),
-    kind: z.enum(["manual", "migration"]),
+    kind: z.enum(["manual", "migration", "scheduled"]),
+    objects: objectManifest.optional(),
 });
 export type Manifest = z.infer<typeof manifest>;
 type Connection = DatabaseTarget["connection"];
@@ -52,17 +55,6 @@ async function archiveTool(
         );
 }
 
-async function privateDirectory(path: string) {
-    const stat = await lstat(path);
-    if (
-        !stat.isDirectory() ||
-        stat.uid !== process.getuid?.() ||
-        stat.mode & 0o077
-    )
-        throw failure("UNSAFE_PERMISSIONS");
-    return path;
-}
-
 async function backupsDirectory(root: string) {
     await privateDirectory(root);
     return privateDirectory(join(root, "backups"));
@@ -79,28 +71,31 @@ async function checksum(path: string) {
 
 export async function snapshot(
     db: DatabaseTarget,
-    info: Omit<Manifest, "checksum">,
+    info: Omit<Manifest, "checksum" | "objects">,
 ) {
     const backups = await backupsDirectory(db.root);
     const staging = await mkdtemp(join(backups, ".creating-"));
     try {
         const path = join(staging, "data.dump");
-        const file = await open(path, "wx", 0o600);
-        try {
-            await archiveTool(
-                "pg_dump",
-                ["--no-owner", "--no-acl"],
-                db.connection,
-                file.fd,
-            );
-            await file.sync();
-        } finally {
-            await file.close();
-        }
+        const objects = await consistentDump(db, staging, async (token) => {
+            const file = await open(path, "wx", 0o600);
+            try {
+                await archiveTool(
+                    "pg_dump",
+                    ["--no-owner", "--no-acl", "--snapshot=" + token],
+                    db.connection,
+                    file.fd,
+                );
+                await file.sync();
+            } finally {
+                await file.close();
+            }
+        });
         // Decode the payload as well as the table of contents before publication.
         await archiveTool("pg_restore", ["--file=/dev/null", path]);
         const saved = manifest.parse({
             ...info,
+            ...(objects.length ? { objects } : {}),
             checksum: await checksum(path),
         });
         await writePrivate(
@@ -134,6 +129,7 @@ export async function readBackup(
             saved.checksum !== (await checksum(join(dir, "data.dump")))
         )
             throw failure("INVALID_BACKUP");
+        await checkObjects(dir, saved);
         return saved;
     } catch {
         throw failure("INVALID_BACKUP");

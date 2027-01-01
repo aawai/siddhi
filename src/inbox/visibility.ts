@@ -1,0 +1,96 @@
+import type { PoolClient } from "pg";
+import { authorized, sessionEpoch, type RequestContext } from "../api.ts";
+import { workspaceAccess } from "../identity/access.ts";
+import { fingerprint } from "../write.ts";
+import { failedAt } from "./dispatch.ts";
+
+// $1 and $2 are always the authorized workspace and current account.
+const project = (alias: "i" | "d") => `(${alias}.project_id is null or exists (
+    select from projects p where p.id=${alias}.project_id and p.workspace_id=$1 and p.archived_at is null
+    and (not p.private or exists(select from project_members pm where pm.project_id=p.id and pm.user_id=$2))))`;
+export const visibleItem = `i.workspace_id=$1 and i.archived_at is null and (not i.private or i.owner_id=$2) and ${project("i")}`;
+export const visibleDocument = `d.workspace_id=$1 and (not d.private or d.author_id=$2) and ${project("d")}`;
+
+// Project grants, visits and read marks can change without advancing the
+// visible event cursor. Bind them to the same repeatable-read snapshot.
+const relevant = `a.workspace_id=$1 and (
+    ((a.command like 'item.%' or (a.command='personal.follow' and a.actor_id=$2))
+       and exists(select from items i where i.id=a.resource_id and ${visibleItem}))
+    or (a.command like 'document.%' and exists(select from documents d
+       where d.id=a.resource_id and ${visibleDocument} and (
+           exists(select from recent_visits v where v.user_id=$2 and v.document_id=d.id)
+           or (a.command='document.save' and exists(
+               select from items i join anchors src on src.id=i.anchor_id
+               where i.owner_id=$2 and ${visibleItem} and i.status in ('pending','working','review')
+                 and i.project_id is not distinct from d.project_id and src.document_id=d.id
+                 and src.revision<>d.revision))))))`;
+
+async function watermark(
+    client: PoolClient,
+    params: string[],
+    owner: boolean,
+    failure: string | null,
+) {
+    const {
+        rows: [state],
+    } = await client.query<{
+        cursor: string;
+        grants: string[];
+        visible: string | null;
+        reads: string;
+        visited: string | null;
+    }>(
+        `select coalesce((select e.seq from inbox_events e join outbox o on o.id=e.outbox_id
+            join installation using (generation) join audit a on a.id=o.audit_id
+            where ${relevant} order by e.seq desc limit 1),0) as cursor,
+        array(select p.id from projects p where p.workspace_id=$1 and p.archived_at is null
+             and (not p.private or exists(select from project_members pm where pm.project_id=p.id and pm.user_id=$2)) order by p.id) grants,
+        (select bit_xor(hashtextextended(i.id::text,0)) from items i where ${visibleItem}) visible,
+        (select count(*) from inbox_reads where user_id=$2) reads,
+        (select max(visited_at)::text from recent_visits where workspace_id=$1 and user_id=$2) visited`,
+        params,
+    );
+    const delivery = owner
+        ? (
+              await client.query<{ pending: number; lagMs: number }>(
+                  `select count(*)::int pending,
+        greatest(0, floor(extract(epoch from clock_timestamp()-min(o.created_at))*1000))::float8 as "lagMs"
+        from outbox o join installation using (generation) join audit a on a.id=o.audit_id
+        where o.dispatched_at is null and ${relevant}`,
+                  params,
+              )
+          ).rows[0]
+        : undefined;
+    return {
+        cursor: state.cursor,
+        stamp: fingerprint([
+            state,
+            owner,
+            owner && failure,
+            delivery && delivery.lagMs >= 2000,
+        ]),
+        delivery: delivery && { ...delivery, failedAt: failure },
+    };
+}
+
+export function snapshot<T>(
+    c: RequestContext,
+    workspaceId: string,
+    load: (client: PoolClient, params: string[]) => Promise<T>,
+) {
+    return authorized(c, async (client, { id }) => {
+        const { role } = await workspaceAccess(client, workspaceId, id);
+        const params = [workspaceId, id];
+        const state = await watermark(
+            client,
+            params,
+            role === "owner",
+            failedAt(c.get("db").pool),
+        );
+        return {
+            epoch: sessionEpoch(c),
+            ...state,
+            ...(await load(client, params)),
+        };
+    });
+}

@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import {
     documentDetail,
-    type Body,
     type CreateDocument,
     type SaveDocument,
     type DocumentDetail,
@@ -14,7 +13,17 @@ import { checkSave } from "../operations.ts";
 import type { Place } from "../resource.tsx";
 import { uuid } from "../uuid.ts";
 
-export type Draft = { title: string; body: Body; private: boolean };
+import {
+    authorize,
+    basis,
+    rebase,
+    saveMarker,
+    type Entry,
+    type Draft,
+} from "./drafts.ts";
+import { replace } from "./draft-store.ts";
+import { useJournal } from "./drafts-journal.ts";
+import { clearMarker, lostSnapshot, type Recovery } from "./drafts-open.tsx";
 function emptyDraft(): Draft {
     return {
         title: "",
@@ -80,23 +89,40 @@ function freeze(
         },
     };
 }
-export function clearMarker(marker: string, operationId: string) {
-    if (sessionStorage.getItem(marker) === operationId)
-        sessionStorage.removeItem(marker);
-}
 export function useDocumentSession(
     place: Place,
     initial?: DocumentDetail,
-    marker?: string,
+    recovery?: Recovery,
 ) {
     const { api, refresh } = useLogin();
     const navigate = useNavigate();
+    const marker = recovery?.marker;
+    const journal = useJournal(recovery);
+    const [entries, setEntries] = useState(recovery?.entries ?? []);
+    const [damaged, setDamaged] = useState(recovery?.damaged ?? []);
     const [base, setBase] = useState(initial);
     const [draft, setDraft] = useState<Draft>(() => initial ?? emptyDraft());
+    const latest = useRef(draft);
+    const [manual, setManual] = useState(!!recovery?.warning);
+    const [composing, updateComposition] = useState(false);
+    const [requiresEdit, setRequiresEdit] = useState(false);
+    const composition = useRef(false);
+    const deferredInput = useRef(false);
+    const conflictBasis = useRef<Entry["base"]>(null);
+    function setComposing(value: boolean) {
+        composition.current = value;
+        updateComposition(value);
+        if (!value && deferredInput.current) {
+            deferredInput.current = false;
+            persistInput();
+        }
+    }
+    const [sourceEditing, setSourceEditing] = useState(false);
+    const [recovering, setRecovering] = useState(false);
     const [dirty, setDirty] = useState(false);
     const [editorKey, setEditorKey] = useState(0);
     const [phase, setPhase] = useState<Phase>("idle");
-    const [error, setError] = useState("");
+    const [error, setError] = useState(recovery?.warning ?? "");
     const [revoked, setRevoked] = useState(false);
     const [conflict, setConflict] = useState<DocumentDetail>();
     const pending = useRef<Attempt | null>(null);
@@ -107,6 +133,7 @@ export function useDocumentSession(
     const source = useRef<{ resume?: () => void } | null>(null);
     const sourceGeneration = useRef(0);
     function sourceOpen(open: boolean) {
+        setSourceEditing(open);
         if (open) {
             sourceGeneration.current++;
             source.current ??= {};
@@ -115,14 +142,50 @@ export function useDocumentSession(
             source.current = null;
         }
     }
-    async function loadDocument(id: string) {
+    async function loadDocument(
+        id: string,
+        revision?: number,
+        signal?: AbortSignal,
+    ) {
         try {
-            return await api.get("/documents/" + id, documentDetail);
+            return await api.get(
+                "/documents/" + id + (revision ? "?revision=" + revision : ""),
+                documentDetail,
+                signal
+                    ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
+                    : undefined,
+            );
         } catch (error) {
-            if (error instanceof ApiError && error.status === 404)
+            if (
+                error instanceof ApiError &&
+                [401, 403, 404].includes(error.status)
+            )
                 setRevoked(true);
             throw error;
         }
+    }
+    async function verifyAccess(signal: AbortSignal) {
+        // Each export authorizes independently; a cancelled dialog's response
+        // cannot authorize another download. Only loadDocument handles denial.
+        if (base) await loadDocument(base.id, undefined, signal);
+    }
+    const checkingImages = useRef(false);
+    function imageError() {
+        if (!base) return;
+        // Broken embeds can arrive in a batch. Check their host once, without
+        // discarding edits when only the connection failed.
+        if (checkingImages.current) return;
+        checkingImages.current = true;
+        void loadDocument(base.id)
+            .catch((reason) => setError(message(reason)))
+            .finally(() => {
+                checkingImages.current = false;
+            });
+    }
+    function accessError(reason: unknown, host: boolean) {
+        if (!(reason instanceof ApiError)) return;
+        if (reason.status === 404 && !host) imageError();
+        else if ([401, 403, 404].includes(reason.status)) setRevoked(true);
     }
     async function checkAccess(reason: unknown): Promise<never> {
         // A missing respondent or item does not revoke document access.
@@ -131,7 +194,7 @@ export function useDocumentSession(
             // The document is still readable. Refresh choices before allowing
             // the author to resubmit to a member who may have lost access.
             await refresh();
-        }
+        } else accessError(reason, false);
         throw reason;
     }
     useEffect(
@@ -144,21 +207,39 @@ export function useDocumentSession(
     useBlocker({
         disabled: !dirty || revoked,
         shouldBlockFn: () => {
-            if (!window.confirm("尚有未保存的编辑，确定放弃并离开？"))
+            if (
+                !window.confirm(
+                    "尚有未提交的编辑，确定离开？本机草稿未写入时，离开会丢失修改。",
+                )
+            )
                 return true;
-            // An explicit in-app departure ends this draft. A browser reload
-            // instead keeps the marker so /write resolves to the saved document.
-            if (marker && created.current) clearMarker(marker, created.current);
+            if (marker && created.current && journal.state === "local")
+                clearMarker(marker, created.current);
             return false;
         },
         enableBeforeUnload: dirty && !revoked,
     });
     function edit(change: Partial<Draft>) {
         edits.current++;
-        setDraft((value) => ({ ...value, ...change }));
+        setRequiresEdit(false);
+        latest.current = { ...latest.current, ...change };
+        setDraft(latest.current);
         setDirty(true);
+        if (composition.current) deferredInput.current = true;
+        else persistInput();
+    }
+    function persistInput() {
+        const operation = pending.current;
+        void journal.persist(
+            latest.current,
+            conflictBasis.current ?? basis(base),
+            operation
+                ? { operationId: operation.operationId, later: true }
+                : undefined,
+        );
     }
     function reset(value: Draft, changed: boolean) {
+        latest.current = value;
         setDraft(value);
         setDirty(changed);
         setEditorKey((n) => n + 1);
@@ -175,22 +256,109 @@ export function useDocumentSession(
     function resolve(remote: DocumentDetail, keepDraft: boolean) {
         setBase(remote);
         setConflict(undefined);
+        conflictBasis.current = null;
         setError("");
         if (!keepDraft) {
+            void journal.clear();
             reset(remote, false);
             if (!initial) void openCreated(remote.id);
             return;
         }
-        // Retired block IDs cannot be resurrected as an old anchor.
-        const live = new Set(remote.body.content.map((b) => b.attrs.blockId));
-        const content = draft.body.content.map((b) =>
-            live.has(b.attrs.blockId)
-                ? b
-                : { ...b, attrs: { ...b.attrs, blockId: uuid() } },
-        );
-        reset({ ...draft, body: { type: "doc", content } }, true);
+        const local = rebase(latest.current, remote);
+        setManual(true);
+        reset(local, true);
+        void journal.persist(local, basis(remote));
+    }
+    async function discardDamaged(item: Recovery["damaged"][number]) {
+        if (!window.confirm("确定丢弃这份无法验证的草稿？此操作无法撤销。"))
+            return;
+        try {
+            await replace(item);
+            setDamaged((prev) => prev.filter((row) => row !== item));
+        } catch {
+            setError("无法丢弃草稿，可能已在其他窗口处理。请重新打开。");
+        }
+    }
+    async function recoverEntry(item: Entry, keep: boolean) {
+        if (dirty || recovering || !recovery || flight.current) return;
+        const controller = new AbortController();
+        flight.current = controller;
+        setRecovering(true);
+        setError("");
+        try {
+            if (keep) {
+                const { scope } = recovery.vault;
+                const key = await authorize(api, scope, controller.signal);
+                const remote = base
+                    ? await readLatest(base.id, controller.signal)
+                    : undefined;
+                if (
+                    remote &&
+                    (remote.revision !== base!.revision ||
+                        remote.digest !== base!.digest)
+                ) {
+                    setBase(remote);
+                    reset(remote, false);
+                    setError("最新修订已变化，请重新比较后再恢复。");
+                    return;
+                }
+                journal.vault.current = { scope, key };
+                const local = remote ? rebase(item.draft, remote) : item.draft;
+                if (
+                    !(await journal.persist(
+                        local,
+                        basis(remote),
+                        undefined,
+                        true,
+                        item,
+                    ))
+                ) {
+                    setError(
+                        "草稿无法接管，可能已在其他窗口处理。请重新打开。",
+                    );
+                    return;
+                }
+                setManual(true);
+                setRequiresEdit(!!item.requiresEdit);
+                reset(local, true);
+            } else await replace(item);
+            setEntries((prev) => prev.filter((row) => row !== item));
+        } catch (reason) {
+            if (controller.signal.aborted) return;
+            if (
+                reason instanceof ApiError &&
+                [401, 403, 404].includes(reason.status)
+            )
+                setRevoked(true);
+            else setError("无法核对草稿，请检查连接或重新打开。");
+        } finally {
+            flight.current = null;
+            setRecovering(false);
+            setPhase("idle");
+        }
+    }
+    function restore(version: DocumentDetail) {
+        if (
+            !base ||
+            dirty ||
+            flight.current ||
+            !recovery ||
+            source.current ||
+            composing
+        )
+            return;
+        setError("");
+        const restored = rebase(version, base);
+        setManual(true);
+        reset(restored, true);
+        void journal.persist(restored, basis(base));
     }
     function finish(attempt: Attempt) {
+        if (attempt.command === "document.save" && journal.vault.current)
+            clearMarker(
+                saveMarker(journal.vault.current.scope),
+                attempt.operationId,
+            );
         if (marker && attempt.command === "document.create" && !created.current)
             clearMarker(marker, attempt.operationId);
         pending.current = null;
@@ -241,16 +409,46 @@ export function useDocumentSession(
         const remote = await readLatest(saved.id, signal);
         // Until we leave /write, a reload must recover this exact create,
         // even while a later revision save is in flight.
-        if (attempt.command === "document.create")
+        if (attempt.command === "document.create") {
+            if (edits.current !== attempt.edits && journal.vault.current) {
+                const scope = {
+                    ...journal.vault.current.scope,
+                    documentId: saved.id,
+                };
+                journal.vault.current = {
+                    scope,
+                    key: await authorize(api, scope, signal),
+                };
+            }
             created.current = attempt.operationId;
+        }
         finish(attempt);
         setBase(remote);
         if (edits.current !== attempt.edits) {
-            if (remote.revision !== saved.revision) setConflict(remote);
+            const version = remote.versions.find(
+                (v) => v.revision === saved.revision,
+            );
+            const savedBase = version
+                ? { revision: saved.revision, digest: version.digest }
+                : basis(base);
+            if (remote.revision !== saved.revision) {
+                conflictBasis.current = savedBase;
+                setConflict(remote);
+            }
+            if (!composition.current)
+                void journal.persist(
+                    latest.current,
+                    savedBase,
+                    undefined,
+                    true,
+                );
             return;
         }
+        void journal.clear();
+        setManual(false);
         if (remote.revision !== saved.revision) reset(remote, false);
         else {
+            latest.current = remote;
             setDraft(remote);
             setDirty(false);
         }
@@ -274,9 +472,10 @@ export function useDocumentSession(
                     return;
                 }
                 finish(attempt);
-                setError(
-                    "上次未保存，无法重发原请求。请核对当前内容后重新编辑并保存。",
-                );
+                setManual(true);
+                void journal.persist(latest.current, basis(base));
+                setRequiresEdit(edits.current === attempt.edits);
+                setError(lostSnapshot);
                 return;
             case "unknown":
                 setPhase("unknown");
@@ -311,6 +510,8 @@ export function useDocumentSession(
                 )
                     throw reason;
                 finish(attempt);
+                setManual(true);
+                void journal.persist(latest.current, basis(base));
                 if (!creating && reason.code === "DOCUMENT_STALE")
                     return readConflict(attempt.target, signal);
                 setError(message(reason));
@@ -321,8 +522,19 @@ export function useDocumentSession(
         signal.throwIfAborted();
         return committed(attempt, saved, signal);
     }
-    async function save() {
+    async function save(automatic = false) {
         if (
+            !recovery ||
+            requiresEdit ||
+            composition.current ||
+            source.current ||
+            recovering ||
+            (automatic &&
+                (!base ||
+                    manual ||
+                    entries.length > 0 ||
+                    phase !== "idle" ||
+                    pending.current)) ||
             flight.current ||
             conflict ||
             revoked ||
@@ -339,21 +551,52 @@ export function useDocumentSession(
                 return await readConflict(base!.id, controller.signal);
             const attempt =
                 pending.current ?? freeze(place, base, draft, edits.current);
-            if (
-                marker &&
-                attempt.command === "document.create" &&
-                !pending.current
-            ) {
-                try {
-                    sessionStorage.setItem(marker, attempt.operationId);
-                } catch {
+            if (!pending.current) {
+                pending.current = attempt;
+                setPhase("saving");
+                const persisted = await journal.persist(
+                    draft,
+                    basis(base),
+                    { operationId: attempt.operationId, later: false },
+                    true,
+                );
+                controller.signal.throwIfAborted();
+                let marked = false;
+                if (
+                    automatic &&
+                    (composition.current ||
+                        source.current ||
+                        edits.current !== attempt.edits)
+                ) {
+                    pending.current = null;
+                    setPhase("idle");
+                    void journal.persist(latest.current, basis(base));
+                    return;
+                }
+                const fallback =
+                    attempt.command === "document.create"
+                        ? marker
+                        : !persisted && journal.vault.current
+                          ? saveMarker(journal.vault.current.scope)
+                          : undefined;
+                if (fallback) {
+                    try {
+                        sessionStorage.setItem(fallback, attempt.operationId);
+                        marked = true;
+                    } catch {
+                        /* IndexedDB can still retain the operation. */
+                    }
+                }
+                if (!persisted && !marked) {
+                    pending.current = null;
+                    setManual(true);
+                    setPhase("idle");
                     setError(
-                        "无法保存核对编号。请启用标签页存储后再保存，正文尚未发送。",
+                        "无法保存核对编号。正文尚未发送，请复制草稿并检查浏览器存储。",
                     );
                     return;
                 }
             }
-            pending.current = attempt;
             if (phase === "unknown")
                 await reconcile(attempt, controller.signal);
             else await send(attempt, controller.signal);
@@ -366,13 +609,52 @@ export function useDocumentSession(
                 setRevoked(true);
                 return;
             }
-            if (pending.current) setPhase("unknown");
+            if (pending.current) {
+                setManual(true);
+                setPhase("unknown");
+            }
             setError(message(reason));
         } finally {
             flight.current = null;
         }
     }
+    const autoSave = useEffectEvent(() => {
+        void save(true);
+    });
+    const auto =
+        !!recovery &&
+        !!base &&
+        dirty &&
+        !manual &&
+        !composing &&
+        !sourceEditing &&
+        !recovering &&
+        !conflict &&
+        !revoked &&
+        phase === "idle" &&
+        !entries.length &&
+        !!draft.title.trim();
+    useEffect(() => {
+        if (!auto) return;
+        const timer = setTimeout(autoSave, 1600);
+        return () => clearTimeout(timer);
+    }, [auto, draft]);
     return {
+        entries,
+        damaged,
+        discardDamaged,
+        verifyAccess,
+        imageError,
+        accessError,
+        recoverEntry,
+        recovering,
+        restore,
+        manual,
+        requiresEdit,
+        composing,
+        setComposing,
+        sourceEditing,
+        storage: journal.state,
         base,
         draft,
         dirty,

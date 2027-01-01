@@ -13,6 +13,17 @@ import {
 import { identityRoutes } from "./identity/routes.ts";
 import { documentRoutes } from "./documents/routes.ts";
 import { itemRoutes } from "./items/routes.ts";
+import { attachmentRoutes } from "./attachments/routes.ts";
+import { searchRoutes } from "./search/routes.ts";
+import { planningRoutes } from "./planning/routes.ts";
+import { handoffRoutes } from "./handoffs/routes.ts";
+import { inboxRoutes } from "./inbox/routes.ts";
+import { clauseRoutes } from "./clauses/routes.ts";
+import { graphRoutes } from "./graph/routes.ts";
+import { reviewRoutes } from "./reviews/routes.ts";
+import { importRoutes } from "./imports/routes.ts";
+import { exportRoutes } from "./exports/routes.ts";
+import { backupRoutes } from "./backups/routes.ts";
 import { Rejection } from "./write.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
@@ -24,10 +35,12 @@ export type Environment = {
         operationId?: string;
         db: Database;
         policy: RequestPolicy;
+        shuttingDown: AbortSignal;
     };
 };
 export type AppOptions = {
     apiOnly?: boolean;
+    shuttingDown?: AbortSignal;
     database?: () => Database | undefined;
     hostname?: string;
     origin?: string;
@@ -66,6 +79,7 @@ function pageRequest(request: Request) {
 
 export function createApp(options: AppOptions = {}) {
     const app = new Hono<Environment>();
+    const shuttingDown = options.shuttingDown ?? new AbortController().signal;
     const ready = options.ready ?? (() => true);
     const policy = listenerPolicy(
         options.hostname ?? "127.0.0.1",
@@ -77,6 +91,7 @@ export function createApp(options: AppOptions = {}) {
         const started = performance.now();
         const requestId = crypto.randomUUID();
         c.set("requestId", requestId);
+        c.set("shuttingDown", shuttingDown);
         c.header("X-Request-Id", requestId);
         c.header("Referrer-Policy", "same-origin");
         c.header("X-Content-Type-Options", "nosniff");
@@ -141,6 +156,17 @@ export function createApp(options: AppOptions = {}) {
         app.route("/api/v1", identityRoutes);
         app.route("/api/v1", documentRoutes);
         app.route("/api/v1", itemRoutes);
+        app.route("/api/v1", attachmentRoutes);
+        app.route("/api/v1", searchRoutes);
+        app.route("/api/v1", planningRoutes);
+        app.route("/api/v1", handoffRoutes);
+        app.route("/api/v1", inboxRoutes);
+        app.route("/api/v1", clauseRoutes);
+        app.route("/api/v1", graphRoutes);
+        app.route("/api/v1", reviewRoutes);
+        app.route("/api/v1", importRoutes);
+        app.route("/api/v1", exportRoutes);
+        app.route("/api/v1", backupRoutes);
     }
     app.all("/api/*", (c) => c.notFound());
     if (!options.apiOnly) {

@@ -7,7 +7,7 @@ import {
     RouterProvider,
 } from "@tanstack/react-router";
 import { SessionGate, useLogin } from "./identity/session.tsx";
-import { NotFound, SpaceSettings } from "./identity/workspace.tsx";
+import { NotFound, SpaceSettings, SpaceShell } from "./identity/workspace.tsx";
 import { Overview } from "./dashboard.tsx";
 import { ItemPage } from "./items/page.tsx";
 import { lazy, Suspense } from "react";
@@ -70,6 +70,49 @@ function Project() {
         <Overview key={projectId} workspace={workspace} project={active} />
     ) : (
         <NotFound title="项目不可用" />
+    );
+}
+const ReviewDesk = lazy(async () => ({
+    default: (await import("./reviews/desk.tsx")).ReviewDesk,
+}));
+const spaceReview = createRoute({
+    getParentRoute: () => root,
+    path: "/spaces/$spaceId/review",
+    component: () => <ReviewRoute spaceId={spaceReview.useParams().spaceId} />,
+});
+const projectReview = createRoute({
+    getParentRoute: () => root,
+    path: "/projects/$projectId/review",
+    component: () => (
+        <ReviewRoute projectId={projectReview.useParams().projectId} />
+    ),
+});
+function ReviewRoute({
+    spaceId,
+    projectId,
+}: {
+    spaceId?: string;
+    projectId?: string;
+}) {
+    const { session } = useLogin();
+    const workspace = session.workspaces.find((w) =>
+        projectId
+            ? w.projects.some((p) => p.id === projectId)
+            : w.id === spaceId,
+    );
+    const current = workspace?.projects.find((p) => p.id === projectId);
+    if (!workspace || (projectId && !current))
+        return <NotFound title="队列不可用" />;
+    return (
+        <SpaceShell workspace={workspace} project={current}>
+            <Suspense fallback={<p role="status">正在读取复核队列…</p>}>
+                <ReviewDesk
+                    key={projectId ?? spaceId}
+                    workspace={workspace}
+                    project={current}
+                />
+            </Suspense>
+        </SpaceShell>
     );
 }
 const settings = createRoute({
@@ -158,6 +201,8 @@ const router = createRouter({
         home,
         space,
         project,
+        spaceReview,
+        projectReview,
         settings,
         item,
         write,

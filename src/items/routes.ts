@@ -38,6 +38,17 @@ itemRoutes.post("/items/:id/commands", async (c) => {
 });
 const itemCommands = new Set([
     "item.create",
+    "item.plan",
+    "item.comment",
+    "item.review",
+    "item.edge",
+    "item.unlink",
+    "item.decompose",
+    "item.alternative",
+    "item.choose",
+    "item.handoff",
+    "item.transferOwner",
+    "item.transferAnswer",
     ...itemCommand.options.map((c) => "item." + c.shape.type.value),
 ]);
 itemRoutes.get("/workspaces/:id/receipts/:command/:operationId", async (c) => {

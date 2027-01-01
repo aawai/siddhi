@@ -1,29 +1,28 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
-import { History, MessageSquarePlus, Save } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { MessageSquarePlus, Save } from "lucide-react";
 import {
     documentDetail,
     type DocumentDetail,
     type Source,
 } from "../../../shared/documents.ts";
-import { id as uuid } from "../../../shared/identity.ts";
-import { plainText, fullText } from "../../../shared/plain.ts";
-import { ApiError, message } from "../api.ts";
+import { plainText } from "../../../shared/plain.ts";
+import { Provenance } from "../imports/panel.tsx";
+import { AttachmentPanel } from "../attachments/panel.tsx";
 import { Compare } from "../compare.tsx";
-import { useLogin } from "../identity/session.tsx";
 import { NotFound } from "../identity/workspace.tsx";
-import { checkSave } from "../operations.ts";
 import {
     Resource,
     ResourceShell,
-    when,
     type Place,
     type Scope,
 } from "../resource.tsx";
 import { Notice } from "../ui.tsx";
 import { DocumentEditor, type SelectionRange } from "./editor.tsx";
 import { Question } from "./question.tsx";
-import { clearMarker, useDocumentSession, type Draft } from "./session.ts";
+import { useDocumentSession } from "./session.ts";
+import { OpenDrafts, type Recovery } from "./drafts-open.tsx";
+import { Versions, bodyText, DraftChoices } from "./history.tsx";
 
 type Search = Partial<
     Pick<Source, "revision" | "blockId" | "start" | "end">
@@ -48,38 +47,6 @@ function focusRange(
         ? { blockId, start, end, quote: text.slice(start, end) }
         : null;
 }
-function Versions({ doc, search }: { doc: DocumentDetail; search: Search }) {
-    return (
-        <details className="section activity">
-            <summary>
-                <History />
-                修订记录 · {doc.versions.length}
-            </summary>
-            {doc.versions.map((v) => (
-                <div key={v.revision} className="line">
-                    <Link
-                        to="/documents/$id"
-                        params={{ id: doc.id }}
-                        search={{
-                            revision: v.revision,
-                            fromItem: search.fromItem,
-                            reviewItemRevision: search.reviewItemRevision,
-                            queue: search.queue,
-                        }}
-                    >
-                        修订 {v.revision} · {v.title}
-                    </Link>
-                    <time className="meta" dateTime={v.createdAt}>
-                        {when(v.createdAt)}
-                    </time>
-                </div>
-            ))}
-        </details>
-    );
-}
-function bodyText({ title, body }: Draft) {
-    return title + "\n\n" + fullText(body);
-}
 const labels = {
     idle: "保存文档",
     saving: "保存中…",
@@ -93,12 +60,12 @@ function Writer({
     initial,
     place,
     search = {},
-    marker,
+    recovery,
 }: {
     initial?: DocumentDetail;
     place: Place;
     search?: Search;
-    marker?: string;
+    recovery?: Recovery;
 }) {
     const { workspace, project } = place;
     const {
@@ -116,7 +83,22 @@ function Writer({
         resolve,
         edit,
         save,
-    } = useDocumentSession(place, initial, marker);
+        entries,
+        damaged,
+        discardDamaged,
+        verifyAccess,
+        imageError,
+        accessError,
+        recoverEntry,
+        recovering,
+        restore,
+        manual,
+        requiresEdit,
+        composing,
+        setComposing,
+        sourceEditing,
+        storage,
+    } = useDocumentSession(place, initial, recovery);
     const { blockId, start, end } = search;
     const focus = useMemo(
         () => focusRange(initial, { blockId, start, end }),
@@ -132,7 +114,6 @@ function Writer({
     const [reviewRevision, setReviewRevision] = useState(
         search.reviewItemRevision,
     );
-    const [composing, setComposing] = useState(false);
     if (revoked) return <NotFound title="文档不可用" />;
     const readOnly = !!search.revision;
     const reviewing = search.fromItem && reviewRevision;
@@ -141,11 +122,22 @@ function Writer({
     const canSave =
         !readOnly &&
         !busy &&
+        !recovering &&
+        !sourceEditing &&
+        !requiresEdit &&
         dirty &&
         !composing &&
         !conflict &&
         (phase !== "idle" || !!draft.title.trim());
-    const clean = base && !dirty && !busy && !conflict && !composing;
+    const clean =
+        !!base &&
+        !dirty &&
+        !busy &&
+        !conflict &&
+        !composing &&
+        !recovering &&
+        !sourceEditing &&
+        !entries.length;
     const status = busy
         ? labels[phase]
         : phase === "stale"
@@ -195,6 +187,7 @@ function Writer({
                             placeholder="文档标题"
                             required
                             maxLength={120}
+                            disabled={recovering}
                             value={draft.title}
                             onChange={(e) => edit({ title: e.target.value })}
                         />
@@ -237,6 +230,9 @@ function Writer({
                             type="button"
                             className="primary"
                             disabled={!canSave}
+                            aria-describedby={
+                                !base ? "draft-destination" : undefined
+                            }
                             onClick={() => void save()}
                         >
                             <Save />
@@ -246,7 +242,10 @@ function Writer({
                 )}
             </div>
             {!initial && (
-                <div className="row wrap doc-destination meta">
+                <div
+                    className="row wrap doc-destination meta"
+                    id="draft-destination"
+                >
                     <span>
                         保存到 {workspace.name}
                         {project && " / " + project.name} ·{" "}
@@ -261,7 +260,7 @@ function Writer({
                             <input
                                 type="checkbox"
                                 checked={draft.private}
-                                disabled={phase !== "idle"}
+                                disabled={phase !== "idle" || recovering}
                                 onChange={(e) =>
                                     edit({ private: e.target.checked })
                                 }
@@ -271,6 +270,56 @@ function Writer({
                     )}
                 </div>
             )}
+            {!readOnly && !base && (
+                <p className="draft-state">
+                    首次保存前仅在本机编辑。请确认保存位置和可见范围，点击「保存文档」或按快捷键保存后才会创建。
+                </p>
+            )}
+            {requiresEdit && (
+                <Notice>上次请求已结束。请先重新编辑，再手动保存。</Notice>
+            )}
+            {storage === "error" && (
+                <Notice>
+                    无法写入本机草稿。请在离开前复制内容或从 Markdown
+                    导出，避免丢失修改。
+                </Notice>
+            )}
+            {dirty && storage !== "error" && (
+                <p className="draft-state" role="status">
+                    {storage === "local"
+                        ? "已加密保留本机草稿"
+                        : "正在保留本机草稿…"}
+                    {phase === "idle" && base && !conflict
+                        ? manual || entries.length
+                            ? " · 核对后请手动保存为新修订"
+                            : " · 停止输入后自动保存"
+                        : ""}
+                </p>
+            )}
+            {damaged.map((item, index) => (
+                <div className="draft-choice stack" key={index}>
+                    <Notice>
+                        无法验证本机草稿 {index + 1}
+                        ，已保留在此浏览器中。可重新打开文档重试，或丢弃这份草稿。
+                    </Notice>
+                    <div>
+                        <button
+                            type="button"
+                            onClick={() => void discardDamaged(item)}
+                        >
+                            丢弃无法验证的草稿
+                        </button>
+                    </div>
+                </div>
+            ))}
+            <DraftChoices
+                entries={entries}
+                base={base}
+                disabled={
+                    dirty || busy || composing || sourceEditing || recovering
+                }
+                recover={recoverEntry}
+            />
             {heldQuestion && !asking && (
                 <p className="save-hint" role="status">
                     提问草稿已保留，请重新选择原文后点击「选区提问」。
@@ -288,6 +337,10 @@ function Writer({
             {conflict && (
                 <div className="conflict stack" role="alert">
                     <h2>文档已被修改，本地草稿已保留</h2>
+                    <p>
+                        可从编辑器的 Markdown
+                        菜单另存本地副本，再决定保留哪一版。
+                    </p>
                     <Compare
                         before={{ label: "本地草稿", text: bodyText(draft) }}
                         after={{
@@ -315,8 +368,13 @@ function Writer({
                 key={editorKey}
                 initial={draft.body}
                 saved={base?.body}
-                readOnly={readOnly}
+                title={draft.title}
+                documentId={base?.id}
+                readOnly={readOnly || recovering}
                 focusRange={editorKey === 0 ? focus : null}
+                verifyAccess={verifyAccess}
+                imageError={imageError}
+                accessError={accessError}
                 onSourceOpen={sourceOpen}
                 onChange={(body) => edit({ body })}
                 onSelection={(range) =>
@@ -333,7 +391,23 @@ function Writer({
                             : "选择同一段内的文字即可提问。"
                 }
             />
-            {base && <Versions doc={base} search={search} />}
+            {base && <Provenance documentId={base.id} />}
+            {base && (
+                <AttachmentPanel
+                    accessError={accessError}
+                    documentId={base.id}
+                    readOnly={readOnly || recovering}
+                />
+            )}
+            {base && (
+                <Versions
+                    doc={base}
+                    search={search}
+                    clean={clean}
+                    load={loadDocument}
+                    restore={restore}
+                />
+            )}
             {asking && base && (
                 <Question
                     doc={base}
@@ -363,111 +437,19 @@ function Writer({
         </article>
     );
 }
-function readMarker(key: string) {
-    try {
-        return sessionStorage.getItem(key);
-    } catch {
-        return undefined;
-    }
-}
-function NewDocument({ place }: { place: Place }) {
-    const { api, session } = useLogin();
-    const navigate = useNavigate();
-    const workspaceId = place.workspace.id,
-        target = place.project?.id ?? null;
-    const key = [
-        "siddhi.create",
-        session.epoch,
-        session.user.id,
-        workspaceId,
-        target ?? "workspace",
-    ].join(":");
-    const [prior] = useState(() => readMarker(key));
-    const [ready, setReady] = useState(prior === null);
-    const [error, setError] = useState("");
-    const [attempt, setAttempt] = useState(0);
-    useEffect(() => {
-        if (!prior || ready || !uuid.safeParse(prior).success) return;
-        const ctrl = new AbortController();
-        void checkSave(
-            api,
-            workspaceId,
-            {
-                command: "document.create",
-                target,
-                operationId: prior,
-                snapshot: null,
-            },
-            ctrl.signal,
-        )
-            .then(async (result) => {
-                if (ctrl.signal.aborted) return;
-                if (result.state === "unknown") {
-                    setError("上次保存结果未知。请继续核对，不要重新创建。");
-                    return;
-                }
-                if (result.state === "absent") {
-                    clearMarker(key, prior);
-                    setReady(true);
-                    return;
-                }
-                await navigate({
-                    to: "/documents/$id",
-                    params: { id: result.receipt.id },
-                    replace: true,
-                });
-                clearMarker(key, prior);
-            })
-            .catch((e) => {
-                if (!ctrl.signal.aborted)
-                    setError(
-                        e instanceof ApiError && e.status === 404
-                            ? "无法核对上次保存。请确认当前账号仍有访问权限。"
-                            : message(e),
-                    );
-            });
-        return () => ctrl.abort();
-    }, [api, key, navigate, workspaceId, target, prior, ready, attempt]);
-    if (prior !== null && !uuid.safeParse(prior).success)
-        return (
-            <Notice>
-                无法读取上次保存的核对编号，请检查标签页存储。未发送任何文档内容。
-            </Notice>
-        );
-    if (error)
-        return (
-            <div className="stack">
-                <Notice>{error}</Notice>
-                <button
-                    type="button"
-                    onClick={() => {
-                        setError("");
-                        setAttempt((n) => n + 1);
-                    }}
-                >
-                    继续核对
-                </button>
-            </div>
-        );
-    if (!ready) return <p role="status">正在核对上次保存…</p>;
-    return (
-        <>
-            {prior && (
-                <Notice>
-                    上次未保存，无法重发原请求。重新编辑并明确保存时会创建新的文档。
-                </Notice>
-            )}
-            <Writer place={place} marker={key} />
-        </>
-    );
-}
 export default function DocumentPage(
     props: { scope: Scope } | { id: string; search: Search },
 ) {
     if ("scope" in props)
         return (
             <ResourceShell scope={props.scope} creating>
-                {(place) => <NewDocument place={place} />}
+                {(place) => (
+                    <OpenDrafts place={place}>
+                        {(recovery) => (
+                            <Writer place={place} recovery={recovery} />
+                        )}
+                    </OpenDrafts>
+                )}
             </ResourceShell>
         );
     const { id, search } = props;
@@ -479,9 +461,26 @@ export default function DocumentPage(
         <Resource path={path} schema={documentDetail} title="文档不可用">
             {(doc) => (
                 <ResourceShell scope={doc}>
-                    {(place) => (
-                        <Writer initial={doc} place={place} search={search} />
-                    )}
+                    {(place) =>
+                        search.revision ? (
+                            <Writer
+                                initial={doc}
+                                place={place}
+                                search={search}
+                            />
+                        ) : (
+                            <OpenDrafts initial={doc} place={place}>
+                                {(recovery) => (
+                                    <Writer
+                                        initial={recovery.head ?? doc}
+                                        place={place}
+                                        search={search}
+                                        recovery={recovery}
+                                    />
+                                )}
+                            </OpenDrafts>
+                        )
+                    }
                 </ResourceShell>
             )}
         </Resource>

@@ -1,0 +1,28 @@
+.import-history,
+.import-records {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.import-history summary,
+.import-records summary {
+    cursor: pointer;
+    color: var(--accent);
+    padding-block: 0.5rem;
+}
+.import-records p {
+    margin-block: 0.5rem;
+    white-space: pre-wrap;
+}
+.import-records details {
+    border-top: 1px solid var(--border);
+    margin-top: 0.5rem;
+}
+.import-records details[open] {
+    padding-bottom: 0.5rem;
+}
+.import-records a {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+}

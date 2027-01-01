@@ -69,6 +69,11 @@ async function privatePath(path: string, directory: boolean) {
         throw failure("UNSAFE_PERMISSIONS");
 }
 
+export async function privateDirectory(path: string) {
+    await privatePath(path, true);
+    return path;
+}
+
 export async function readPrivate(path: string) {
     await privatePath(path, false);
     return readFile(path, "utf8");

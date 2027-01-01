@@ -7,10 +7,18 @@ import {
 } from "../items/standard.ts";
 import { Form } from "../ui.tsx";
 import { Abandon, Sign, SubmitCandidate } from "./actions.tsx";
+import { Files, useCandidateFiles } from "./materials.tsx";
 import { Version } from "./version.tsx";
 import "./panel.css";
 
-export function Delivery({ item, send, userId, person }: StandardProps) {
+export function Delivery({
+    item,
+    send,
+    userId,
+    person,
+    members,
+}: StandardProps) {
+    const { files, error } = useCandidateFiles(item);
     const [showHistory, setShowHistory] = useState(false);
     const active = item.agreements.find(
         (a) => a.id === item.agreementId && a.status === "active",
@@ -35,12 +43,21 @@ export function Delivery({ item, send, userId, person }: StandardProps) {
               ? "新约定固定后再交稿。"
               : !sourceCurrent(item) || !basisMatches(item, active.snapshot)
                 ? "验收依据已变化，请复核原文、决定和约定。"
-                : item.assigneeId !== active.snapshot.assigneeId
-                  ? `等待负责人指派 ${person(active.snapshot.assigneeId)}。`
-                  : null;
+                : [
+                        active.snapshot.assigneeId,
+                        active.acceptorId,
+                        ...(active.snapshot.signerIds ?? []),
+                    ].some((id) => !members.some((m) => m.id === id))
+                  ? "执行人或签署人已无权限，请负责人重拟约定并重新派发。"
+                  : item.assigneeId !== active.snapshot.assigneeId
+                    ? `等待负责人指派 ${person(active.snapshot.assigneeId)}。`
+                    : null;
     const agreement = editable && !waiting ? active : undefined;
     const executor = agreement?.snapshot.assigneeId === userId;
-    const acceptor = agreement?.acceptorId === userId;
+    const signers = agreement
+        ? [agreement.acceptorId, ...(agreement.snapshot.signerIds ?? [])]
+        : [];
+    const acceptor = signers.includes(userId);
     const candidate =
         latest &&
         latest.id === item.candidateId &&
@@ -72,6 +89,7 @@ export function Delivery({ item, send, userId, person }: StandardProps) {
     const editor = agreement && executor && (
         <SubmitCandidate
             key={`${agreement.id}:${version}`}
+            item={item}
             agreement={agreement}
             version={version}
             send={send}
@@ -79,106 +97,138 @@ export function Delivery({ item, send, userId, person }: StandardProps) {
         />
     );
     return (
-        <section className="stack delivery-panel" aria-label="交付与验收">
-            <h2>交付与验收</h2>
-            {accepted && accepted.id === delivered?.id ? (
-                <strong className="delivery-signed">
-                    已签署并交付 V{accepted.version}
-                </strong>
-            ) : (
-                <>
-                    {accepted && <p>已认可 V{accepted.version}</p>}
-                    {delivered && <p>已交付 V{delivered.version}</p>}
-                </>
-            )}
-            {latest && accepted && accepted.id !== latest.id && (
-                <p>最新候选 V{latest.version} 尚未验收通过。</p>
-            )}
-            {waiting && <p className="muted">{waiting}</p>}
-            {latest && (
-                <Version
-                    key={latest.id}
-                    item={item}
-                    person={person}
-                    candidate={latest}
-                    decisions={decisions}
-                    verify={
-                        submitted && (executor || acceptor) ? send : undefined
-                    }
-                />
-            )}
-            {current && submitted && (executor || userId === item.ownerId) && (
-                <Form
-                    key={item.evidence.at(-1)?.id}
-                    replacesForms
-                    submit={`送验 V${current.version}`}
-                    onSubmit={() =>
-                        send({ type: "requestReview", candidateId: current.id })
-                    }
-                />
-            )}
-            {pending &&
-                agreement &&
-                current &&
-                (acceptor ? (
-                    <Sign
-                        key={pending.roundId}
-                        round={pending}
-                        version={current.version}
-                        send={send}
-                    />
-                ) : (
-                    <p className="muted">
-                        等待 {person(agreement.acceptorId)} 验收 V
-                        {current.version}。
+        <Files value={files}>
+            <section className="stack delivery-panel" aria-label="交付与验收">
+                <h2>交付与验收</h2>
+                {error && (
+                    <p className="notice" role="alert">
+                        附件读取失败：{error}
                     </p>
-                ))}
-            {current && executor ? (
-                <div className="delivery-replace" key={"replace-" + current.id}>
-                    <details>
-                        <summary>提交新版本 V{version}</summary>
-                        <p className="meta">
-                            提交后将替换 V{current.version}，
-                            {pending && "本轮验收失效，"}新版本需重新逐条核对。
+                )}
+                {accepted && accepted.id === delivered?.id ? (
+                    <strong className="delivery-signed">
+                        已签署并交付 V{accepted.version}
+                    </strong>
+                ) : (
+                    <>
+                        {accepted && <p>已认可 V{accepted.version}</p>}
+                        {delivered && <p>已交付 V{delivered.version}</p>}
+                    </>
+                )}
+                {latest && accepted && accepted.id !== latest.id && (
+                    <p>最新候选 V{latest.version} 尚未验收通过。</p>
+                )}
+                {waiting && <p className="muted">{waiting}</p>}
+                {latest && (
+                    <Version
+                        key={latest.id}
+                        item={item}
+                        person={person}
+                        candidate={latest}
+                        decisions={decisions}
+                        verify={
+                            submitted && (executor || acceptor)
+                                ? send
+                                : undefined
+                        }
+                    />
+                )}
+                {current &&
+                    submitted &&
+                    (executor || userId === item.ownerId) && (
+                        <Form
+                            key={item.evidence.at(-1)?.id}
+                            replacesForms
+                            submit={`送验 V${current.version}`}
+                            onSubmit={() =>
+                                send({
+                                    type: "requestReview",
+                                    candidateId: current.id,
+                                })
+                            }
+                        />
+                    )}
+                {pending &&
+                    agreement &&
+                    current &&
+                    (acceptor &&
+                    !pending.signatures.some((s) => s.signerId === userId) &&
+                    !(
+                        agreement.snapshot.independent &&
+                        current.authorId === userId
+                    ) ? (
+                        <Sign
+                            key={pending.roundId}
+                            round={pending}
+                            version={current.version}
+                            send={send}
+                        />
+                    ) : (
+                        <p className="muted">
+                            等待{" "}
+                            {signers
+                                .filter(
+                                    (id) =>
+                                        !pending.signatures.some(
+                                            (s) => s.signerId === id,
+                                        ),
+                                )
+                                .map(person)
+                                .join("、")}{" "}
+                            验收 V{current.version}。
                         </p>
+                    ))}
+                {current && executor ? (
+                    <div
+                        className="delivery-replace"
+                        key={"replace-" + current.id}
+                    >
+                        <details>
+                            <summary>提交新版本 V{version}</summary>
+                            <p className="meta">
+                                提交后将替换 V{current.version}，
+                                {pending && "本轮验收失效，"}
+                                新版本需重新逐条核对。
+                            </p>
+                            {editor}
+                        </details>
+                        {abandon}
+                    </div>
+                ) : (
+                    <>
                         {editor}
+                        {abandon}
+                    </>
+                )}
+                {agreement && !current && !executor && (
+                    <p className="muted">
+                        等待 {person(agreement.snapshot.assigneeId)} 提交候选 V
+                        {version}。
+                    </p>
+                )}
+                {item.candidates.length > 1 && (
+                    <details
+                        onToggle={(event) =>
+                            setShowHistory(event.currentTarget.open)
+                        }
+                    >
+                        <summary>查看历史版本</summary>
+                        {showHistory &&
+                            item.candidates
+                                .slice(0, -1)
+                                .reverse()
+                                .map((candidate) => (
+                                    <Version
+                                        key={candidate.id}
+                                        item={item}
+                                        person={person}
+                                        candidate={candidate}
+                                        decisions={decisions}
+                                    />
+                                ))}
                     </details>
-                    {abandon}
-                </div>
-            ) : (
-                <>
-                    {editor}
-                    {abandon}
-                </>
-            )}
-            {agreement && !current && !executor && (
-                <p className="muted">
-                    等待 {person(agreement.snapshot.assigneeId)} 提交候选 V
-                    {version}。
-                </p>
-            )}
-            {item.candidates.length > 1 && (
-                <details
-                    onToggle={(event) =>
-                        setShowHistory(event.currentTarget.open)
-                    }
-                >
-                    <summary>查看历史版本</summary>
-                    {showHistory &&
-                        item.candidates
-                            .slice(0, -1)
-                            .reverse()
-                            .map((candidate) => (
-                                <Version
-                                    key={candidate.id}
-                                    item={item}
-                                    person={person}
-                                    candidate={candidate}
-                                    decisions={decisions}
-                                />
-                            ))}
-                </details>
-            )}
-        </section>
+                )}
+            </section>
+        </Files>
     );
 }

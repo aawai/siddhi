@@ -1,0 +1,40 @@
+.search-key {
+    margin-inline-start: auto;
+    color: var(--muted);
+    font: inherit;
+}
+dialog:has(.search-panel) {
+    width: min(36rem, calc(100vw - 2rem));
+}
+.search-panel {
+    overflow-wrap: anywhere;
+}
+.search-panel .row {
+    flex-wrap: wrap;
+}
+.search-results {
+    max-height: 50dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.search-results a {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.7rem 0.5rem;
+    border-top: 1px solid var(--border);
+    text-decoration: none;
+    color: var(--ink);
+    outline-offset: -2px;
+}
+.search-results a:is(:hover, :focus-visible) {
+    background: var(--selected);
+}
+.search-results strong span {
+    margin-inline-end: 0.65rem;
+    color: var(--accent);
+    font-weight: 500;
+}
+.search-results a > span {
+    color: var(--muted);
+    white-space: pre-wrap;
+}

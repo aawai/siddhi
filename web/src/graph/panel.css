@@ -1,0 +1,65 @@
+.graph-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.graph-panel h2,
+.graph-panel p {
+    margin-block: 0;
+}
+.graph-panel .graph-line {
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+    padding-top: 0.8rem;
+    border-top: 1px solid var(--border);
+    scroll-margin-block: 5rem;
+}
+.graph-panel .graph-line:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 0.3rem;
+}
+.graph-panel .graph-line .quiet {
+    margin-inline-start: auto;
+}
+.graph-panel .graph-compare {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    gap: 1rem;
+    align-items: start;
+}
+.graph-panel .graph-compare button {
+    justify-self: start;
+}
+.graph-panel .graph-reason,
+.graph-panel blockquote {
+    border-inline-start: 3px solid var(--accent);
+    padding-inline-start: 0.8rem;
+    margin: 0.25rem 0;
+}
+.graph-panel .graph-reason strong {
+    color: var(--accent);
+}
+.graph-panel dialog select {
+    min-width: 0;
+    max-width: 100%;
+}
+.graph-panel dialog textarea[readonly] {
+    color: var(--ink);
+}
+.graph-panel dialog label.row {
+    align-items: center;
+}
+.graph-panel dialog input[type="checkbox"] {
+    width: auto;
+}
+.graph-panel .graph-line summary {
+    overflow-wrap: anywhere;
+}
+.graph-panel .graph-line mark {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+}

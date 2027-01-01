@@ -1,5 +1,6 @@
 .delivery-panel {
     container-type: inline-size;
+    overflow-wrap: anywhere;
     padding-top: 1rem;
     border-top: 1px solid var(--border);
 }
@@ -11,6 +12,11 @@
     color: var(--accent);
     line-height: var(--row-height);
     width: fit-content;
+}
+.delivery-panel :is(input, select, button, label),
+.agreement-editor :is(select, label) {
+    min-width: 0;
+    max-width: 100%;
 }
 .delivery-panel .stack > button,
 .delivery-panel .delivery-replace > button {

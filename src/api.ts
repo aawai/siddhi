@@ -71,6 +71,17 @@ export function sessionEpoch(c: RequestContext) {
     const db = c.get("db");
     return `${db.id}:${db.generation}`;
 }
+export function requireExpectedSession(c: RequestContext) {
+    if (
+        !c.req.header("X-Expected-User-Id") ||
+        !c.req.header("X-Expected-Epoch")
+    )
+        throw new Rejection(
+            400,
+            "EXPECTED_SESSION_REQUIRED",
+            "请刷新页面后核对身份和安装代次",
+        );
+}
 export function requireSession(c: RequestContext, actor: Principal | null) {
     if (!actor)
         throw new Rejection(401, "SIGN_IN_REQUIRED", "登录已失效，请重新登录");
@@ -104,7 +115,9 @@ export function authorized<T>(
                 sessionHash(c),
                 readOnly ? "read" : mode,
             );
-            return run(client, requireSession(c, actor));
+            const principal = requireSession(c, actor);
+            if (!readOnly) requireExpectedSession(c);
+            return run(client, principal);
         },
         readOnly,
     );

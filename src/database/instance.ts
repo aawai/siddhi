@@ -6,6 +6,7 @@ import type pg from "pg";
 import { initialise, connect, verifyIdentity } from "./pool.ts";
 import { finishSwitch, beginSwitch } from "./switch.ts";
 import { prepareRestore } from "./isolation.ts";
+import { pinRetired } from "./retained.ts";
 import { migrateExisting } from "./migrations.ts";
 import { reclaimStages } from "./stages.ts";
 import { assertMigrationRoot, migrateLocked } from "./history.ts";
@@ -42,10 +43,14 @@ export async function openDatabase(
     let cluster: Awaited<ReturnType<typeof launchCluster>> | undefined;
     let pool: pg.Pool | undefined;
     let stopping: Promise<void> | undefined;
-    async function close(afterStop?: () => Promise<void>) {
+    async function close(
+        afterStop?: () => Promise<void>,
+        afterDrain?: () => Promise<void>,
+    ) {
         try {
             try {
                 await pool?.end();
+                await afterDrain?.();
             } finally {
                 await cluster?.stop();
             }
@@ -154,16 +159,26 @@ export async function openDatabase(
                 } = await prepareRestore(target, keys, backupId, confirm);
                 if (confirm) {
                     if (stopping) throw failure("DRAINING");
-                    stopping = close(async () => {
-                        await beginSwitch(root, {
-                            installationId: id,
-                            generation: next,
-                            previous: running.systemId,
-                            replacement,
-                            stage,
-                        });
-                        await finishSwitch(root);
-                    });
+                    stopping = close(
+                        async () => {
+                            await beginSwitch(root, {
+                                installationId: id,
+                                generation: next,
+                                previous: running.systemId,
+                                replacement,
+                                stage,
+                            });
+                            await finishSwitch(root);
+                        },
+                        async () => {
+                            const { pool: reader } = connect(host, port, keys);
+                            try {
+                                await pinRetired(reader, root, id, next);
+                            } finally {
+                                await reader.end();
+                            }
+                        },
+                    );
                     await stopping;
                 }
                 return { manifest, counts, switched: confirm };

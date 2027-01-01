@@ -10,6 +10,8 @@ import { resourceAccess, workspaceAccess } from "../identity/access.ts";
 import { applyOnce, fingerprint, invalid, notFound } from "../write.ts";
 import { authorizeDocument } from "./anchors.ts";
 import { openDocument, staleDocument } from "./head.ts";
+import { bindImages } from "../attachments/store.ts";
+import { indexDocument } from "../search/index.ts";
 import { permitWrite } from "./reconciliation.ts";
 
 async function appendRevision(
@@ -53,6 +55,8 @@ async function appendRevision(
         from unnest($3::uuid[],$4::text[]) with ordinality as b(block_id,plain_text,ordinality)`,
         [id, revision, ids, body.content.map(plainText)],
     );
+    await bindImages(client, id, revision, body);
+    await indexDocument(client, id, revision);
     return { id, revision };
 }
 

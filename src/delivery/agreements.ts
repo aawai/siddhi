@@ -5,6 +5,11 @@ import {
     type ItemCommand,
     type Proposal,
 } from "../../shared/items.ts";
+import {
+    bindClauses,
+    clausesCurrent,
+    conditionClausesCurrent,
+} from "../clauses/basis.ts";
 import { resourceAccess } from "../identity/access.ts";
 import { currentBasis } from "../items/discussion.ts";
 import { itemScope, type Item } from "../items/store.ts";
@@ -23,18 +28,24 @@ async function checkParticipants(
     actorId: string,
     assigneeId: string,
     acceptorId: string,
+    signerIds: string[] = [],
+    independent = false,
 ) {
     const scope = itemScope(item);
-    if (assigneeId !== actorId)
-        await resourceAccess(client, scope, assigneeId, true);
-    if (acceptorId !== assigneeId && acceptorId !== actorId)
-        await resourceAccess(client, scope, acceptorId, true);
+    const signers = new Set([acceptorId, ...signerIds]);
+    if (independent && signers.has(assigneeId))
+        invalid("独立审核时，执行人不能同时担任验收人或会签人");
+    signers.add(assigneeId);
+    signers.delete(actorId);
+    for (const id of signers) await resourceAccess(client, scope, id, true);
 }
 async function validSnapshot(
     client: PoolClient,
     item: Item,
     actorId: string,
     agreement: Agreement,
+    conditionId?: string,
+    accepting = false,
 ) {
     const basis = await currentBasis(client, item, actorId);
     const snapshot = agreementSnapshot.parse(agreement.snapshot);
@@ -51,8 +62,26 @@ async function validSnapshot(
         actorId,
         snapshot.assigneeId,
         agreement.acceptorId,
+        snapshot.signerIds,
+        snapshot.independent,
     );
-    return true;
+    return conditionId
+        ? conditionClausesCurrent(
+              client,
+              item,
+              agreement.id,
+              actorId,
+              conditionId,
+          )
+        : clausesCurrent(
+              client,
+              item,
+              agreement.id,
+              actorId,
+              accepting
+                  ? [agreement.acceptorId, ...(snapshot.signerIds ?? [])]
+                  : undefined,
+          );
 }
 // Resuming work must not restore a grant or silently fall back from a
 // disputed draft to an older active agreement. Preserve the audit trail.
@@ -112,18 +141,22 @@ async function nextConditions(
         body: string;
         revision: number;
         required: boolean;
+        clauseIds: string[];
     }>(
-        "select id,revision,body,required from conditions where agreement_id=$1",
+        'select id,revision,body,required,array(select clause_id from condition_clauses where agreement_id=$1 and condition_id=c.id) as "clauseIds" from conditions c where agreement_id=$1',
         [item.agreementId],
     );
     const available = new Map(rows.map((c) => [c.id, c]));
-    return conditions.map(({ id, body, required }) => {
+    return conditions.map(({ id, body, required, clauseIds = [] }) => {
         if (!id) return { body, required, revision: 1 };
         const previous = available.get(id);
         if (!previous) invalid("条件编号必须来自当前约定，且不能重复");
         available.delete(id);
         const changed =
-            previous.body !== body || previous.required !== required;
+            previous.body !== body ||
+            previous.required !== required ||
+            previous.clauseIds.length !== clauseIds.length ||
+            previous.clauseIds.some((id) => !clauseIds.includes(id));
         return {
             id,
             body,
@@ -145,10 +178,23 @@ export async function propose(
         throw new Rejection(409, "ITEM_STALE", "原文版本已有变化，请重新核对", {
             revision: item.revision,
         });
-    await checkParticipants(client, item, ownerId, assigneeId, acceptorId);
+    const { signerIds = [], independent = false } = proposal;
+    if (new Set(signerIds).size !== signerIds.length) invalid("会签人不能重复");
+    const additional = signerIds.filter((id) => id !== acceptorId);
+    await checkParticipants(
+        client,
+        item,
+        ownerId,
+        assigneeId,
+        acceptorId,
+        additional,
+        independent,
+    );
     const conditions = await nextConditions(client, item, proposal.conditions);
     const snapshot: AgreementSnapshot = {
         ...basis,
+        signerIds: additional,
+        independent,
         goal: item.title,
         description: item.description,
         scope,
@@ -175,6 +221,7 @@ export async function propose(
         from jsonb_array_elements($2::jsonb) with ordinality input(c,ordinality)`,
         [rows[0].id, JSON.stringify(conditions)],
     );
+    await bindClauses(client, item, rows[0].id, proposal.conditions);
 }
 export async function confirm(
     client: PoolClient,
@@ -189,7 +236,7 @@ export async function confirm(
     const proposal = rows[0];
     if (!proposal) invalid("请选择当前待确认的约定版本");
     if (!(await validSnapshot(client, item, item.ownerId, proposal)))
-        invalid("原文或决定已有变化，请重新起草约定");
+        invalid("原文、条款或决定已有变化，请重新起草约定");
     if (activate) {
         await abandon(client, item);
         if (item.agreementId)
@@ -212,21 +259,23 @@ export async function assign(
     assigneeId: string,
 ) {
     if (item.assigneeId === assigneeId) invalid("已指派给该成员");
-    await resourceAccess(client, itemScope(item), assigneeId, true);
     if (item.agreementId) {
-        const result = await client.query(
-            "select from agreements where id=$1 and status='active' and snapshot->>'assigneeId'=$2",
+        const { rows } = await client.query<Agreement>(
+            `select id, snapshot,acceptor_id as "acceptorId" from agreements where id=$1 and status='active' and snapshot->>'assigneeId'=$2`,
             [item.agreementId, assigneeId],
         );
-        if (!result.rowCount) invalid("改派执行人请先确认新版约定");
-    }
+        if (!rows[0]) invalid("改派执行人请先确认新版约定");
+        if (!(await validSnapshot(client, item, item.ownerId, rows[0])))
+            invalid("约定依据已变化，请重新核对后再指派");
+    } else await resourceAccess(client, itemScope(item), assigneeId, true);
     item.assigneeId = assigneeId;
 }
 export async function activeAgreement(
     client: PoolClient,
     item: Item,
     actorId: string,
-    signing = false,
+    signing: false | "accept" | "return" = false,
+    conditionId?: string,
 ) {
     const { rows } = await client.query<Agreement>(
         `select id,snapshot,acceptor_id as "acceptorId" from agreements
@@ -238,10 +287,17 @@ export async function activeAgreement(
     if (
         !current ||
         current.snapshot.assigneeId !== item.assigneeId ||
-        !(await validSnapshot(client, item, actorId, current))
+        !(await validSnapshot(
+            client,
+            item,
+            actorId,
+            current,
+            conditionId,
+            signing === "accept",
+        ))
     ) {
         if (signing) staleSignature(item);
-        invalid("请先核对原文和决定、固定有效约定并指派执行人");
+        invalid("请先核对原文、条款和决定，固定有效约定并指派执行人");
     }
     return current;
 }

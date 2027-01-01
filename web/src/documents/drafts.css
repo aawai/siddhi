@@ -1,0 +1,30 @@
+.writer .attachment-panel {
+    margin: 1rem;
+}
+.writer .draft-choice {
+    min-width: 0;
+    border-block: 1px solid var(--border);
+    padding-block: 1rem;
+    overflow-wrap: anywhere;
+}
+.writer .draft-choice h2 {
+    font-size: 1rem;
+}
+.writer .draft-choice .prose-text {
+    max-height: 45vh;
+    overflow: auto;
+    white-space: pre-wrap;
+}
+.writer .draft-choice > button {
+    align-self: flex-start;
+}
+.writer .activity .line > a {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.writer .draft-state {
+    padding: 0 1rem 0.45rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+}
