@@ -1,3 +1,8 @@
+import {
+    chargeReview,
+    confirmCharges,
+    settleRecovered,
+} from "../src/metering/recovery.ts";
 import { join } from "node:path";
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
@@ -21,10 +26,18 @@ async function run() {
             "recovery-token",
             "review",
             "resume",
+            "review-charges",
+            "approve-charges",
+            "settle-order",
         ].includes(command)
     )
         throw failure("INVALID_COMMAND");
-    const confirmed = command === "restore" || command === "resume";
+    const confirmed = [
+        "restore",
+        "resume",
+        "approve-charges",
+        "settle-order",
+    ].includes(command);
     const needsInput = confirmed || command === "verify";
     if (confirmed && (!argument || confirmation !== "--confirm"))
         throw failure("CONFIRMATION_REQUIRED");
@@ -50,7 +63,12 @@ async function run() {
             return { file: "recovery-token", expiresInMinutes: 15 };
         }
         if (command === "review") return await reviewAccess(db);
+        if (command === "review-charges") return await chargeReview(db);
         const selection = JSON.parse(await readFile(argument!, "utf8"));
+        if (command === "approve-charges")
+            return await confirmCharges(db, selection);
+        if (command === "settle-order")
+            return await settleRecovered(db, selection);
         await resumeAccess(
             db,
             await readPrivate(join(db.root, "recovery-token")),

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { revokeAssignments } from "../execution/revocation.ts";
 import type { PoolClient } from "pg";
 import type { Workspace } from "../../shared/identity.ts";
 import {
@@ -175,6 +176,8 @@ export async function setGrant(
         [workspaceId, projectId, userId],
     );
     if (result.rowCount) {
+        if (!grant)
+            await revokeAssignments(client, userId, workspaceId, projectId);
         await audit(client, {
             actorId: actor.id,
             workspaceId,
@@ -205,6 +208,7 @@ export async function disableAccount(
     );
     if (!result.rowCount) notFound();
     await requireTransferred(client, userId, null);
+    await revokeAssignments(client, userId, null, null);
     await client.query("delete from sessions where user_id=$1", [userId]);
     await client.query(
         `update invitations set revoked_at=clock_timestamp()

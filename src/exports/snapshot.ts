@@ -100,7 +100,9 @@ const tables = {
         jsonb_build_object('before',difference->'before','after',difference->'after') as difference,
         reason,approved,decision_reason,decided_at,created_at from clause_assessments
         where agreement_id in (select id from vg) and clause_id in (select id from vc) order by id`,
-    candidates: `select c.id,item_id,agreement_id,version,parent_id,author_id,body,digest,status,created_at,array(
+    git_revisions: `select id,item_id,actor_id,checkout_id,baseline,commit_sha,digest,files,patch,created_at from git_revisions where item_id in (select id from vi) order by id`,
+    git_events: `select id,item_id,revision_id,commit_sha,source,payload,created_at from git_events where item_id in (select id from vi) order by id`,
+    candidates: `select c.id,item_id,agreement_id,version,parent_id,author_id,body,digest,status,created_at,git_revision_id,array(
         select json_build_object('decisionId',d.id,'change',x.value->>'change','evidence',x.value->>'evidence')
         from jsonb_array_elements(c.implementations) with ordinality x(value,n) join decisions d on d.id=(x.value->>'decisionId')::uuid
         join questions q on q.id=d.question_id and q.item_id=c.item_id order by x.n) as implementations
@@ -154,7 +156,7 @@ export async function* snapshot(
         let part = 0;
         for await (const rows of pages<{ data: string }>(
             `select row_to_json(t)::text as data from (${sql}) t`,
-            64,
+            name === "git_revisions" ? 1 : 64,
         )) {
             const path = `data/${name}/${String(++part).padStart(8, "0")}.json`;
             yield* textFile(

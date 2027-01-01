@@ -47,6 +47,14 @@ pnpm start
 
 列表和看板共用状态。归档不等于取消；换人时交接进度、阻塞和下一步，不转移私有草稿或原签署权限。外观可在本机选择 Searcher 标准或 spec-clarify 工作台，按 Alt+Shift+T 切换风格。
 
+## 人工 Git 与运行边界
+
+宿主用 `SIDDHI_GIT_REPOSITORIES` 明列可读取的仓库（JSON 字符串数组，精确的 HTTPS 地址或受信任的本机裸仓库绝对路径）。不要把凭据放在地址里。标准事项的 Git 面板可按远程引用检出，选定允许和禁止的路径，下载补丁或核对候选提交及其 PR、CI 记录。人工登记不代表远端已验证；更换提交后须重新核验。
+
+在空间设置登记能力版本、签发限定项目的节点凭据、设置空间及项目支出上限。停用的版本不可改名覆盖。凭据只显示一次。普通行动不调用模型；在事项中查看范围、依赖、进度与检查点。接回立即撤销写入，不等于对方已经停止，须按原操作核对仍在执行的动作和未知订单。推送、建 PR 等高影响动作分别审批。
+
+托管隔离检查另需 Linux 非特权用户、`/usr/bin/bwrap`（支持禁用嵌套用户命名空间）、`prlimit`、用户命名空间与 seccomp。需为服务账号设置内存和磁盘限额。隔离不成立时不运行受托代码，人工工作不受影响。见 [M3 分项实测](docs/acceptance/m3/README.md)。
+
 ## 核对模型连接（可选）
 
 核心工作台不启动模型请求。管理员可以独立运行 `pnpm models:list`，只对 OpenAI 兼容基地址发起一次只读的 `GET /models`，不发送文档、不生成内容、不跟随重定向。这不是模型运行或计费授权。
@@ -63,3 +71,7 @@ pnpm start
 2. 管理命令不初始化或迁移正式库，升级失败后仍可从旧备份恢复。`pnpm admin verify <备份ID>` 在临时 PG 实例导入、核验安装归属及版本，显示文档、候选和签署数。确认恢复点后执行 `pnpm admin restore <备份ID> --confirm`。旧库以只读的 `pgdata.before-<新代次>` 保留；不得与新库同时启动。切换中断后用相同数据根重启，服务继续切换或拒绝写入，不会回放旧队列。
 3. 恢复后默认安全模式，业务返回 503。如恢复点选错，仍可在停服后用宿主管理命令核对并改选另一份备份，新代次仍需复核。`pnpm admin recovery-token` 在数据根写入权限 0600 的一次性文件（15 分钟有效）。`pnpm admin review` 查看账号、角色、项目授权与恢复时间差；对照保留资料核实之前的停用和撤权，不能确认的不要列入批准范围。
 4. 在受保护的本地文件中填写本次恢复的代次、备份 ID 和逐项复核通过的三份清单，格式为 `{"generation":2,"backupId":"备份 UUID","userIds":["账号 UUID"],"memberships":[{"workspaceId":"空间 UUID","userId":"账号 UUID","role":"owner"}],"projects":[{"projectId":"项目 UUID","userId":"账号 UUID"}]}`。空安装的三份清单均为空数组。角色必须与复核结果一致（`owner` 或 `member`），不得沿用旧清单。已配置的本机所有者及每个保留账号的个人空间须复核。`pnpm admin resume <复核文件路径> --confirm` 会核销凭据并禁用未复核的访问。重启后重新登录；旧会话、未用邀请和原代次事件不再生效。
+
+恢复人工访问不等于恢复执行和付费。另保管数据根的 `journal/orders.jsonl`，不得从旧备份覆盖它。在停服状态运行 `pnpm admin review-charges`，比对报告、留存旧库和服务商原单。对每笔不确定订单，在独立 JSON 文件中填写 `installationId`、`generation`、`orderId`（报告中的 id）、原 `operationId`、`revision`、`resolution`（`settled` 或 `released`）、`actualMicros`（微美元；未收费为 0）和 `proof`，执行 `pnpm admin settle-order <文件路径> --confirm`。无可信流水时整条付费通道保持冻结，不按快照余额放行。
+
+重新获取报告，核对所有未决动作和缺失的行动范围。确认无其他费用或副作用后，提交本次 `installationId`、`generation`、`sequence`、`checksum`、`checkedActions`（逐项核实的 `recovery.outcome.heldActions` 编号）和 `proof`，执行 `pnpm admin approve-charges <文件路径> --confirm`。仍有运行待核对时，在原事项单独确认停止状态。新节点须重新签发，预算也须重新明确，原队列不再派发。

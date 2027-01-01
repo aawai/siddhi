@@ -67,6 +67,14 @@ test("S01: quick text result requires an exact baseline, one confirmation and no
         400,
         "INVALID_INPUT",
     );
+    await rejected(
+        await a.post(
+            path + "/commands",
+            command("submit", { body: "附带代码", gitRevisionId: id }),
+        ),
+        422,
+        "INVALID_TRANSITION",
+    );
     const submit = command("submit", { body: "已改为「保存」。" });
     await a.write(path + "/commands", submit);
     item = await load();

@@ -1,6 +1,6 @@
 # On a conflict, keep main's and run reylo migrate dev
 version: 1
-schema: 93d2fda1
+schema: e7ae7dca
 migrations:
   - name: 20261231123712_installation.sql
     checksum: 72e51cae
@@ -80,3 +80,19 @@ migrations:
     checksum: '704198e4'
   - name: 20270101012617_evidence_basis_2.sql
     checksum: 5312be7a
+  - name: 20270101015118_execution_and_git.sql
+    checksum: 18d851c9
+  - name: 20270101021229_candidate_git_manifest.sql
+    checksum: a6c1fa27
+  - name: 20270101021230_candidate_git_manifest_2.sql
+    checksum: c452fa37
+  - name: 20270101021231_candidate_git_manifest_3.sql
+    checksum: b2543b05
+  - name: 20270101021232_candidate_git_manifest_4.sql
+    checksum: e5057af7
+  - name: 20270101022147_durable_execution_revocations.sql
+    checksum: 32c1f5db
+  - name: 20270101023624_execution_approvals_and_orders.sql
+    checksum: 9be93d18
+  - name: 20270101030322_dispatch_and_recovery_basis.sql
+    checksum: 41b20b89

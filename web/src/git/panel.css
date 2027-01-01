@@ -1,0 +1,78 @@
+.git-panel,
+.git-workspace > *,
+.git-form > * {
+    min-width: 0;
+}
+.git-panel > summary {
+    font-weight: 600;
+}
+.git-panel > summary svg {
+    margin: 0 0.45rem 0.15rem 0.15rem;
+}
+.git-workspace {
+    gap: var(--panel-gap);
+    margin-top: var(--panel-gap);
+}
+.git-workspace > button {
+    align-self: start;
+}
+.git-workspace :is(select, code),
+.git-form :is(select, code) {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.git-form label[hidden] {
+    display: none;
+}
+.git-form .git-paths {
+    display: grid;
+    gap: var(--panel-gap);
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+.git-workspace .git-history {
+    border-top: 1px solid var(--border);
+    padding-top: 1rem;
+    margin-top: var(--panel-gap);
+}
+.git-facts,
+.git-files,
+.git-code {
+    font-size: max(var(--small), 0.8125rem);
+}
+.git-facts {
+    padding-inline-start: 0.8rem;
+    border-inline-start: 3px solid var(--control);
+}
+.git-facts p {
+    max-width: none;
+}
+.git-files {
+    max-height: 10rem;
+    overflow: auto;
+}
+.git-files span {
+    margin-right: 0.5rem;
+}
+.git-files [data-change="A"] {
+    color: var(--success);
+}
+.git-files [data-change="D"] {
+    color: var(--warn);
+}
+.git-code {
+    font-family: var(--font-mono, monospace);
+    tab-size: 4;
+}
+pre.git-code {
+    max-height: min(48vh, 32rem);
+    overflow: auto;
+    padding: 0.85rem;
+    background: var(--surface);
+    border-radius: var(--radius);
+    white-space: pre;
+    margin-bottom: var(--panel-gap);
+}
+.git-record {
+    padding-bottom: var(--panel-gap);
+    border-bottom: 1px solid var(--border);
+}

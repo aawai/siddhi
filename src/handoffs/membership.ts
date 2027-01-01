@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { revokeAssignments } from "../execution/revocation.ts";
 import { projectAccess, workspaceAccess } from "../identity/access.ts";
 import { applyOnce, forbidden, invalid, notFound } from "../write.ts";
 import { lockMembershipChange, requireTransferred } from "./departure.ts";
@@ -23,6 +24,7 @@ async function leave(client: PoolClient, workspaceId: string, actorId: string) {
         `update invitations set revoked_at=clock_timestamp() where workspace_id=$1 and issuer_id=$2 and used_by is null and revoked_at is null`,
         [workspaceId, actorId],
     );
+    await revokeAssignments(client, actorId, workspaceId, null);
     // Sign out every device without disabling login to other spaces.
     await client.query("delete from sessions where user_id=$1", [actorId]);
 }

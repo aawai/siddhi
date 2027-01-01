@@ -31,6 +31,9 @@ import { AgreementEditor, agreementSummary } from "./agreement.tsx";
 import { candidateSummary } from "../delivery/version.tsx";
 import { Delivery } from "../delivery/panel.tsx";
 import { ItemPlanning } from "../planning/panel.tsx";
+import { GitPanel } from "../git/panel.tsx";
+import { ExecutionPanel } from "../execution/panel.tsx";
+import { Approvals } from "../approvals/panel.tsx";
 import { HandoffPanel } from "../handoffs/panel.tsx";
 import { AttachmentPanel } from "../attachments/panel.tsx";
 import { Provenance } from "../imports/panel.tsx";
@@ -478,6 +481,7 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
     const [conflict, setConflict] = useState<ItemDetail>();
     const [resetKey, reset] = useState(0);
     const [revoked, setRevoked] = useState(false);
+    const [approvalVersion, refreshApprovals] = useState(0);
     const [refreshError, setRefreshError] = useState("");
     const [writing, setWriting] = useState(false);
     const check = useRef(0);
@@ -739,6 +743,20 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                     else if (!host) void checkUpdates();
                 }}
             />
+            <GitPanel item={item} reload={onChanged} />
+            <ExecutionPanel
+                {...team}
+                members={props.members}
+                onDenied={() => setRevoked(true)}
+                onRunChanged={() => refreshApprovals((n) => n + 1)}
+            />
+            {standard && (
+                <Approvals
+                    key={item.id}
+                    version={`${item.revision}:${approvalVersion}`}
+                    itemId={item.id}
+                />
+            )}
             <HandoffPanel {...team} />
             <details className="section activity">
                 <summary>

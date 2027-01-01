@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type pg from "pg";
 import { initialise, connect, verifyIdentity } from "./pool.ts";
 import { finishSwitch, beginSwitch } from "./switch.ts";
-import { prepareRestore } from "./isolation.ts";
+import { prepareRestore, reconcileStage } from "./isolation.ts";
 import { pinRetired } from "./retained.ts";
 import { migrateExisting } from "./migrations.ts";
 import { reclaimStages } from "./stages.ts";
@@ -174,6 +174,14 @@ export async function openDatabase(
                             const { pool: reader } = connect(host, port, keys);
                             try {
                                 await pinRetired(reader, root, id, next);
+                                await reconcileStage(
+                                    reader,
+                                    target,
+                                    keys,
+                                    stage,
+                                    replacement,
+                                    running.systemId,
+                                );
                             } finally {
                                 await reader.end();
                             }

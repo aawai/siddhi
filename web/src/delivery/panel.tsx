@@ -1,10 +1,6 @@
 import { useState } from "react";
 import { canCommand } from "../../../shared/transitions.ts";
-import {
-    basisMatches,
-    sourceCurrent,
-    type StandardProps,
-} from "../items/standard.ts";
+import { deliveryBlock, type StandardProps } from "../items/standard.ts";
 import { Form } from "../ui.tsx";
 import { Abandon, Sign, SubmitCandidate } from "./actions.tsx";
 import { Files, useCandidateFiles } from "./materials.tsx";
@@ -35,23 +31,7 @@ export function Delivery({
     const delivered = item.candidates.find((c) => c.id === item.deliveredId);
     const editable = canCommand(item.status, "submit");
     const waiting =
-        !active || !editable
-            ? null
-            : item.agreements.some(
-                    (a) => a.status === "pending" || a.status === "draft",
-                )
-              ? "新约定固定后再交稿。"
-              : !sourceCurrent(item) || !basisMatches(item, active.snapshot)
-                ? "验收依据已变化，请复核原文、决定和约定。"
-                : [
-                        active.snapshot.assigneeId,
-                        active.acceptorId,
-                        ...(active.snapshot.signerIds ?? []),
-                    ].some((id) => !members.some((m) => m.id === id))
-                  ? "执行人或签署人已无权限，请负责人重拟约定并重新派发。"
-                  : item.assigneeId !== active.snapshot.assigneeId
-                    ? `等待负责人指派 ${person(active.snapshot.assigneeId)}。`
-                    : null;
+        active && editable ? deliveryBlock(item, active, members) : null;
     const agreement = editable && !waiting ? active : undefined;
     const executor = agreement?.snapshot.assigneeId === userId;
     const signers = agreement

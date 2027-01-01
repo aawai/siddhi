@@ -55,6 +55,8 @@ select
         select json_build_object('id', c.id, 'version', c.version, 'body', c.body, 'authorId', c.author_id,
             'agreementId', c.agreement_id, 'parentId', c.parent_id, 'digest', c.digest, 'status', c.status,
             'implementations', c.implementations, 'createdAt', c.created_at,
+            'git',(select json_build_object('id',g.id,'baseline',g.baseline,'commit',g.commit_sha,'digest',g.digest)
+                    from git_revisions g where g.id=c.git_revision_id and g.item_id=c.item_id),
             'attachmentIds', array(select m.attachment_id from candidate_materials m where m.candidate_id=c.id order by m.attachment_id),
             'sources', array(
                 select case when s.document_id is not null then json_build_object('kind','document','documentId',s.document_id,'revision',s.revision,'digest',r.digest)

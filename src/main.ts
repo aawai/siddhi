@@ -1,4 +1,6 @@
+import { startLeaseClock } from "./execution-clock.ts";
 import { startInbox } from "./inbox/dispatch.ts";
+import { reconcileInterrupted } from "./metering/recovery.ts";
 import { rebuildMissing } from "./search/index.ts";
 import { startBackups } from "./backups/schedule.ts";
 import { listen } from "./server.ts";
@@ -24,12 +26,17 @@ const starting = openDatabase()
     .then(async (instance) => {
         if (!instance.safeMode) {
             try {
+                await reconcileInterrupted(instance);
                 await rebuildMissing(instance.pool);
             } catch (e) {
                 await instance.stop();
                 throw e;
             }
-            drains.push(startInbox(instance.pool), startBackups(instance));
+            drains.push(
+                startInbox(instance.pool),
+                startBackups(instance),
+                startLeaseClock(instance.pool),
+            );
         }
         database = instance;
         console.info(

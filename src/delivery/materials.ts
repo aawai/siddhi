@@ -1,22 +1,33 @@
 import type { PoolClient } from "pg";
 import type { ItemDetail } from "../../shared/items.ts";
 import type { Item } from "../items/store.ts";
+import { validatedRevision } from "../git/service.ts";
 import { fingerprint, invalid, notFound, sha256 } from "../write.ts";
 
 export type Materials = Pick<
     ItemDetail["candidates"][number],
     "attachmentIds" | "sources"
->;
+> & { gitRevisionId?: string };
 
 export async function prepareMaterials(
     client: PoolClient,
     item: Item,
     body: string,
-    { attachmentIds = [], sources = [] }: Materials,
+    { attachmentIds = [], sources = [], gitRevisionId }: Materials,
+    adoptionRunId?: string,
 ) {
     // The candidate ID freezes the entire manifest. For detecting unchanged
     // returns use content, not upload IDs, display order or unversioned URLs.
     const content = new Set<string>();
+    if (gitRevisionId) {
+        const git = await validatedRevision(
+            client,
+            item.id,
+            gitRevisionId,
+            adoptionRunId,
+        );
+        content.add("git:" + git.baseline + ":" + git.digest);
+    }
     if (attachmentIds.length) {
         if (new Set(attachmentIds).size !== attachmentIds.length)
             invalid("附件不能重复");
@@ -68,6 +79,7 @@ export async function prepareMaterials(
     return {
         attachmentIds,
         sources,
+        gitRevisionId: gitRevisionId ?? null,
         digest: content.size
             ? fingerprint({ body, materials: [...content].sort() })
             : sha256(body),
@@ -77,7 +89,10 @@ export async function prepareMaterials(
 export async function bindMaterials(
     client: PoolClient,
     item: Item,
-    { attachmentIds, sources }: Required<Materials>,
+    {
+        attachmentIds,
+        sources,
+    }: Required<Pick<Materials, "attachmentIds" | "sources">>,
 ) {
     if (attachmentIds.length)
         await client.query(

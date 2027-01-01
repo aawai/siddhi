@@ -24,12 +24,19 @@ export async function addCandidate(
     body: string,
     implementations: ItemDetail["candidates"][number]["implementations"],
     materials: Materials = {},
+    adoptionRunId?: string,
 ) {
-    const prepared = await prepareMaterials(client, item, body, materials);
+    const prepared = await prepareMaterials(
+        client,
+        item,
+        body,
+        materials,
+        adoptionRunId,
+    );
     await abandon(client, item);
     const { rows } = await client.query<{ id: string }>(
-        `insert into candidates(workspace_id,item_id,agreement_id,version,parent_id,author_id,body,digest,status,implementations)
-        select $1,$2,$3,coalesce(previous.version,0)+1,previous.id,$4,$5,$6,'submitted',$7
+        `insert into candidates(workspace_id,item_id,agreement_id,version,parent_id,author_id,body,digest,status,implementations,git_revision_id)
+        select $1,$2,$3,coalesce(previous.version,0)+1,previous.id,$4,$5,$6,'submitted',$7,$8
         from (values(1)) seed(n) left join lateral (
             select id,version from candidates where item_id=$2 order by version desc limit 1
         ) previous on true returning id`,
@@ -41,6 +48,7 @@ export async function addCandidate(
             body,
             prepared.digest,
             JSON.stringify(implementations),
+            prepared.gitRevisionId,
         ],
     );
     item.candidateId = rows[0].id;

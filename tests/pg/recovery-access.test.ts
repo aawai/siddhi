@@ -275,3 +275,26 @@ test("resume preserves history and only approved active accounts, roles and expl
     assert.ok(audit.rows.some((row) => row.command === "recovery.resume"));
     assert.ok(!JSON.stringify(audit.rows).includes(token));
 });
+
+test("S13 旧版安装在安全模式中尚未迁移也可复核和恢复人工访问", async (t) => {
+    const db = await database(t);
+    const restored = { ...db, generation: 2 };
+    await freezeAccess(db, point, 2);
+    await db.pool.query(
+        "update recoveries set switch_at=clock_timestamp(); alter table execution_recovery rename to unavailable_until_upgrade",
+    );
+    const old = await reviewAccess(restored);
+    assert.equal(old.execution, null);
+    assert.equal(old.backupId, point.id);
+    await issueRecoveryToken(restored);
+    await resumeAccess(
+        restored,
+        await readPrivate(join(db.root, "recovery-token")),
+        empty,
+    );
+    assert.equal(
+        (await db.pool.query("select safe_mode from installation")).rows[0]
+            .safe_mode,
+        false,
+    );
+});

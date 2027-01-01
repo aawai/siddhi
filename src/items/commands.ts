@@ -22,6 +22,7 @@ export async function executeItem(
     item: Item,
     actorId: string,
     command: ItemCommand,
+    adoptionRunId?: string,
 ) {
     const owner = actorId === item.ownerId;
     if (command.revision !== item.revision) {
@@ -75,12 +76,19 @@ export async function executeItem(
                     command.agreementId ||
                     command.implementations ||
                     command.attachmentIds ||
+                    command.gitRevisionId ||
                     command.sources
                 )
                     invalid("快速事项只接受本人结果说明");
                 return quickResult(client, item, command.body);
             }
-            return manualDelivery(client, item, actorId, command);
+            return manualDelivery(
+                client,
+                item,
+                actorId,
+                command,
+                adoptionRunId,
+            );
         case "abandon":
         case "requestReview":
         case "verify":
@@ -112,6 +120,8 @@ export async function commandItem(
     actorId: string,
     id: string,
     input: ItemCommand,
+    // Only the server's validated adoption path can provide this origin.
+    adoptionRunId?: string,
 ) {
     const item = await getItem(client, actorId, id, true);
     const { workspaceId } = item;
@@ -123,10 +133,16 @@ export async function commandItem(
             command: "item." + input.type,
             operationId: input.operationId,
         },
-        { id, ...input },
+        { id, ...input, adoptionRunId },
         (resource) => authorizeItem(client, actorId, resource, true),
         async () => {
-            const extra = await executeItem(client, item, actorId, input);
+            const extra = await executeItem(
+                client,
+                item,
+                actorId,
+                input,
+                adoptionRunId,
+            );
             const { rows } = await client.query<{ revision: number }>(
                 `update items set status=$2,kind=$3,assignee_id=$4,agreement_id=$5,candidate_id=$6,
                 round_id=$7,accepted_id=$8,delivered_id=$9,anchor_id=$10,revision=revision+1,updated_at=clock_timestamp()

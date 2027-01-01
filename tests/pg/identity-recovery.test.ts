@@ -55,7 +55,7 @@ test("S13: restoring an earlier shared installation revokes sessions, invitation
         assert.equal(await db.ready(), false);
         const review = await reviewAccess(db);
         assert.ok(
-            review.users.some((u) => u.userId === executorId && !u.disabled),
+            review.users.some((u) => u.userId === executorId && u.disabled),
         );
         await issueRecoveryToken(db);
         await resumeAccess(

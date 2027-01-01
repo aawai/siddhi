@@ -8,8 +8,8 @@ permissions:
 jobs:
     validate:
         name: Siddhi CI
-        runs-on: ubuntu-24.04
-        timeout-minutes: 15
+        runs-on: ubuntu-26.04
+        timeout-minutes: 25
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -21,6 +21,19 @@ jobs:
               with:
                   node-version: 26.11.1
                   cache: pnpm
+            - name: Install sandbox runtime
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y --no-install-recommends bubblewrap
+            - name: Check unprivileged sandbox namespaces and mounts
+              run: |
+                  bwrap --version
+                  bwrap --unshare-all --unshare-user --unshare-net --unshare-pid \
+                      --disable-userns --assert-userns-disabled --cap-drop ALL \
+                      --new-session --die-with-parent --clearenv --hostname sandbox \
+                      --proc /proc --remount-ro /proc --size 134217728 --tmpfs /tmp \
+                      --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /usr/lib /usr/lib \
+                      --ro-bind /usr/bin/true /bin/true --remount-ro / -- /bin/true
             - run: pnpm install --frozen-lockfile
             - run: pnpm pg:install
             - run: pnpm check

@@ -748,3 +748,214 @@ create table backup_schedule (
     last_error text,
     last_at timestamptz
 );
+create table git_checkouts (
+    id uuid primary key default uuidv7(),
+    item_id uuid not null references items,
+    actor_id uuid not null references accounts,
+    revision integer not null check (revision > 0),
+    repository text not null,
+    ref text not null,
+    baseline text not null check (baseline ~ '^([0-9a-f]{40}|[0-9a-f]{64})$'),
+    paths jsonb not null check (jsonb_typeof(paths) = 'object'),
+    digest text not null check (digest ~ '^[0-9a-f]{64}$'),
+    created_at timestamptz not null default clock_timestamp(),
+    unique (item_id,id,baseline)
+);
+create table git_revisions (
+    id uuid primary key default uuidv7(),
+    item_id uuid not null,
+    actor_id uuid not null references accounts,
+    revision integer not null check (revision > 0),
+    checkout_id uuid not null,
+    baseline text not null,
+    commit_sha text check (commit_sha ~ '^([0-9a-f]{40}|[0-9a-f]{64})$' and commit_sha <> baseline),
+    patch text not null check (length(patch) > 0),
+    files jsonb not null check (jsonb_array_length(files) > 0),
+    digest text not null check (digest ~ '^[0-9a-f]{64}$'),
+    created_at timestamptz not null default clock_timestamp(),
+    foreign key (item_id,checkout_id,baseline) references git_checkouts(item_id,id,baseline),
+    unique (item_id,id,commit_sha)
+);
+create table git_events (
+    id uuid primary key default uuidv7(),
+    item_id uuid not null,
+    actor_id uuid not null references accounts,
+    revision_id uuid not null,
+    commit_sha text not null,
+    source text not null check (source in ('manual','github')),
+    payload jsonb not null check (jsonb_typeof(payload) = 'object'),
+    created_at timestamptz not null default clock_timestamp(),
+    foreign key (item_id,revision_id,commit_sha) references git_revisions(item_id,id,commit_sha)
+);
+create index git_events_item on git_events(item_id,id);
+create table execution_capabilities (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null references workspaces,
+    actor_id uuid not null,
+    key text not null,
+    version integer not null check (version > 0),
+    definition jsonb not null,
+    disabled_at timestamptz,
+    created_at timestamptz not null default now(),
+    unique (workspace_id,key,version),
+    unique (workspace_id,id),
+    foreign key (workspace_id,actor_id) references members
+);
+create table execution_nodes (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null references workspaces,
+    project_id uuid,
+    actor_id uuid not null,
+    name text not null,
+    kind text not null check (kind in ('node','external')),
+    capabilities jsonb not null,
+    token_hash text not null unique,
+    epoch integer not null check (epoch > 0),
+    expires_at timestamptz not null,
+    disabled_at timestamptz,
+    created_at timestamptz not null default now(),
+    foreign key (workspace_id,actor_id) references members,
+    foreign key (workspace_id,project_id) references projects(workspace_id,id)
+);
+create index execution_node_scope on execution_nodes(workspace_id,project_id);
+create table execution_actions (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    item_id uuid not null,
+    actor_id uuid not null,
+    candidate_id uuid,
+    capability_id uuid not null,
+    epoch integer not null check (epoch > 0),
+    plan jsonb not null,
+    state text not null check (state in ('waiting','ready','active','submitted','failed','stopping','stopped','review')),
+    revision integer not null default 1 check (revision > 0),
+    created_at timestamptz not null default now(),
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (workspace_id,actor_id) references members,
+    foreign key (workspace_id,capability_id) references execution_capabilities(workspace_id,id),
+    foreign key (item_id,candidate_id) references candidates(item_id,id)
+);
+create index execution_item on execution_actions(item_id,id);
+create table execution_runs (
+    id uuid primary key default uuidv7(),
+    action_id uuid not null references execution_actions,
+    node_id uuid not null references execution_nodes,
+    generation integer not null check (generation > 0),
+    auth_generation integer not null check (auth_generation > 0),
+    state text not null check (state in ('queued','claimed','running','waiting','submitted','failed','stopping','stopped','review')),
+    revision integer not null default 1 check (revision > 0),
+    sequence integer not null default 0 check (sequence >= 0),
+    answered boolean not null default false,
+    expires_at timestamptz,
+    deadline timestamptz,
+    created_at timestamptz not null default now(),
+    unique (action_id,generation)
+);
+create unique index execution_one_attempt on execution_runs(action_id) where state in ('queued','claimed','running','waiting','stopping');
+create index execution_queue on execution_runs(node_id,state);
+create index execution_expiry on execution_runs(expires_at) where state in ('claimed','running','waiting');
+create table execution_events (
+    id uuid primary key default uuidv7(),
+    run_id uuid not null references execution_runs,
+    actor_id uuid references accounts,
+    node_id uuid references execution_nodes,
+    operation_id uuid,
+    revision integer not null check (revision > 0),
+    kind text not null,
+    payload jsonb not null,
+    isolated boolean not null default false,
+    created_at timestamptz not null default clock_timestamp()
+);
+create unique index execution_order on execution_events(run_id,revision) where not isolated;
+create table execution_receipts (
+    node_id uuid not null references execution_nodes,
+    operation_id uuid not null,
+    run_id uuid not null references execution_runs,
+    digest text not null,
+    result jsonb not null,
+    created_at timestamptz not null default now(),
+    primary key (node_id,operation_id)
+);
+create table execution_outputs (
+    run_id uuid not null references execution_runs,
+    attachment_id uuid primary key references attachments
+);
+create index execution_output_run on execution_outputs(run_id);
+alter table git_revisions add unique (item_id,id);
+alter table candidates add column git_revision_id uuid,
+    add foreign key (item_id,git_revision_id) references git_revisions(item_id,id);
+create table execution_revocations (
+    run_id uuid primary key references execution_runs,
+    revoked_at timestamptz not null default clock_timestamp()
+);
+create table execution_approvals (
+    id uuid primary key default uuidv7(),
+    run_id uuid not null references execution_runs,
+    actor_id uuid not null references accounts,
+    bounds jsonb not null check (jsonb_typeof(bounds) = 'object'),
+    description text not null,
+    fingerprint text not null,
+    state text not null default 'pending' check (state in ('pending','approved','denied','consumed')),
+    revision integer not null default 1 check (revision > 0),
+    decided_by uuid references accounts,
+    reason text,
+    created_at timestamptz not null default clock_timestamp(),
+    decided_at timestamptz,
+    consumed_at timestamptz,
+    consumption_id uuid unique
+);
+create index execution_approvals_run on execution_approvals(run_id,id);
+create table metering_journal (
+    singleton boolean primary key default true check (singleton),
+    sequence bigint not null default 0 check (sequence >= 0),
+    checksum text not null default repeat('0',64) check (checksum ~ '^[0-9a-f]{64}$'),
+    blocked text
+);
+create table execution_budgets (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null references workspaces,
+    project_id uuid,
+    revision integer not null default 1 check (revision > 0),
+    limit_micros bigint not null check (limit_micros between 0 and 1000000000000),
+    actor_id uuid not null references accounts,
+    epoch integer not null check (epoch > 0),
+    updated_at timestamptz not null default clock_timestamp(),
+    unique nulls not distinct (workspace_id,project_id),
+    foreign key (workspace_id,project_id) references projects(workspace_id,id)
+);
+create table execution_orders (
+    id uuid primary key default uuidv7(),
+    operation_id uuid not null unique,
+    workspace_id uuid not null,
+    project_id uuid,
+    action_id uuid not null,
+    run_id uuid not null,
+    epoch integer not null check (epoch > 0),
+    auth_generation integer not null check (auth_generation > 0),
+    provider_id uuid not null,
+    kind text not null check (kind in ('model','tool')),
+    actor_id uuid not null,
+    fingerprint text not null check (fingerprint ~ '^[0-9a-f]{64}$'),
+    request_digest text not null check (request_digest ~ '^[0-9a-f]{64}$'),
+    state text not null check (state in ('reserved','sent','unknown','settled','released')),
+    revision integer not null default 1 check (revision > 0),
+    reserved_micros bigint not null check (reserved_micros between 0 and 1000000000000),
+    actual_micros bigint check (actual_micros between 0 and 1000000000000),
+    proof text,
+    recovered boolean not null default false,
+    dispatched_at timestamptz,
+    created_at timestamptz not null default clock_timestamp(),
+    updated_at timestamptz not null default clock_timestamp(),
+    check ((state in ('settled','released')) = (actual_micros is not null)),
+    check (state <> 'released' or actual_micros = 0)
+);
+create index execution_orders_workspace on execution_orders(workspace_id,project_id);
+create index execution_orders_action on execution_orders(action_id,run_id);
+create table execution_recovery (
+    epoch integer primary key check (epoch > 1),
+    verified boolean not null,
+    outcome jsonb not null,
+    authority jsonb,
+    reviewed_at timestamptz,
+    review text
+);

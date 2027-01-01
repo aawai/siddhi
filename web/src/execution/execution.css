@@ -1,0 +1,60 @@
+.execution-pane {
+    margin-block-start: 1rem;
+    overflow-wrap: anywhere;
+}
+.execution-pane h3,
+.execution-pane p {
+    margin: 0;
+}
+.execution-pane .line > div {
+    min-width: 0;
+}
+.exec-action {
+    border-top: 1px solid var(--border);
+    padding-block: 1rem;
+}
+.exec-action h3 {
+    font-weight: 600;
+    font-size: 1.1rem;
+}
+.exec-event {
+    padding: 0.35rem 0 0.35rem 1rem;
+    border-inline-start: 2px solid var(--control);
+    display: grid;
+    gap: 0.35rem;
+    overflow-wrap: anywhere;
+}
+.exec-event pre {
+    white-space: pre-wrap;
+    max-height: 24rem;
+    overflow: auto;
+    padding: 0.75rem;
+    background: var(--surface);
+}
+.exec-text {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.exec-warning {
+    color: var(--warn);
+}
+.exec-route {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    flex-wrap: wrap;
+    color: var(--accent);
+}
+.exec-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 0.8rem;
+}
+.exec-history {
+    gap: 0.7rem;
+}
+@media (max-width: 460px) {
+    .exec-pair {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

@@ -1,0 +1,1 @@
+alter table candidates validate constraint candidates_item_id_git_revision_id_fkey;

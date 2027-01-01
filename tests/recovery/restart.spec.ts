@@ -140,7 +140,7 @@ test("S13: restart and restore signed V2 in isolation; an old tab cannot resend 
             });
             expect(
                 review.users.find((u) => u.userId === outsiderId)?.disabled,
-            ).toBe(false);
+            ).toBe(true);
             // Only these two synthetic actors retain access. Never copy all snapshot grants.
             const userIds = [actorId, executorId];
             const memberships = review.memberships

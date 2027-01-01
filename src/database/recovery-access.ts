@@ -1,3 +1,5 @@
+import { freezeExecution } from "../metering/restore.ts";
+import { executionReview } from "../metering/recovery.ts";
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -39,6 +41,7 @@ export async function freezeAccess(
         );
         if (!result.rowCount) throw failure("INVALID_RECOVERY_GENERATION");
         await client.query("delete from sessions");
+        await freezeExecution(client);
         await client.query(
             "update invitations set revoked_at=now() where used_by is null and revoked_at is null",
         );
@@ -123,6 +126,7 @@ export async function reviewAccess(db: DatabaseTarget) {
                 users: users.rows,
                 memberships: memberships.rows,
                 projects: projects.rows,
+                execution: await executionReview(client, db.generation),
             };
         },
         true,
@@ -198,6 +202,17 @@ export async function resumeAccess(
             "insert into audit(command,resource_id,details) values ('recovery.resume',$1,$2)",
             [id, { ...parsed.data, hostUid: process.getuid?.() }],
         );
+        if (
+            (
+                await client.query(
+                    "select from information_schema.columns where table_schema='public' and table_name='execution_recovery' and column_name='authority'",
+                )
+            ).rowCount
+        )
+            await client.query(
+                "update execution_recovery set authority=null where epoch=$1",
+                [db.generation],
+            );
         await client.query(
             "update installation set safe_mode=false where id=$1",
             [db.id],
