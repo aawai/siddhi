@@ -31,7 +31,12 @@ test("协作命令不接受额外授权、伪造游标或没有唯一目标的�
     );
     assert.equal(chunkOffset.safeParse("01").success, false);
     assert.equal(chunkOffset.parse("524288000"), 524288000);
-    assert.equal(notificationCursor.safeParse("-1").success, false);
+    for (const value of ["-1", "abc", " ", "1.1", "00"])
+        assert.equal(notificationCursor.safeParse(value).success, false);
+    assert.equal(
+        notificationCursor.parse("9223372036854775807"),
+        "9223372036854775807",
+    );
     assert.equal(
         notificationCursor.safeParse("9223372036854775808").success,
         false,
@@ -68,6 +73,12 @@ test("协作命令不接受额外授权、伪造游标或没有唯一目标的�
         evidence: [],
     };
     assert.equal(legacyEntry.parse(old).state, "withdrawn");
+    const snapshot = "    example\n";
+    assert.equal(legacyEntry.parse({ ...old, snapshot }).snapshot, snapshot);
+    assert.equal(
+        legacyEntry.safeParse({ ...old, snapshot: "  " }).success,
+        false,
+    );
     assert.equal(
         legacyEntry.safeParse({ ...old, signerId: itemId }).success,
         false,
@@ -126,6 +137,76 @@ test("协作数据禁止跨空间连边、错配交接对象、越界续传和�
         ),
         { code: "23503" },
     );
+    await pool.query("insert into members values($1,$2,'member',true)", [
+        first,
+        recipient,
+    ]);
+    const question = await insert(
+        "insert into questions(workspace_id,item_id,author_id,respondent_id,body,blocking) values($1,$2,$3,$3,'问题',true)",
+        [first, source, owner],
+    );
+    const decision = await insert(
+        "insert into decisions(workspace_id,question_id,body,author_id) values($1,$2,'决定',$3)",
+        [first, question, owner],
+    );
+    const entry = (workspace: string, item: string) =>
+        pool.query(
+            "insert into search_entries(workspace_id,item_id,question_id,decision_id,revision,part,plain_text,terms) values($1,$2,$3,$4,1,0,'决定','决定')",
+            [workspace, item, question, decision],
+        );
+    await assert.rejects(entry(second, target), { code: "23503" });
+    await assert.rejects(entry(first, await addItem(first)), { code: "23503" });
+    await entry(first, source);
+    const documentId = (
+        await pool.query<{ id: string }>(
+            `with doc as (
+        insert into documents(workspace_id,author_id,revision) values($1,$2,2) returning id
+    ), rev as (insert into document_revisions(workspace_id,document_id,revision,title,body,digest,author_id)
+        select $1,id,n,'文档','{"type":"doc"}','abc',$2 from doc cross join generate_series(1,2) n)
+        select id from doc`,
+            [first, owner],
+        )
+    ).rows[0].id;
+    const block = crypto.randomUUID();
+    await pool.query(
+        "insert into document_blocks values ($1,1,$2,0,'旧'),($1,2,$2,0,'新')",
+        [documentId, block],
+    );
+    const clause = await insert(
+        "insert into clauses(workspace_id,document_id,revision,block_id,decider_id,author_id) values ($1,$2,1,$3,$4,$5)",
+        [first, documentId, block, owner, recipient],
+    );
+    const agreement = await insert(
+        "insert into agreements(workspace_id,item_id,version,status,snapshot,acceptor_id,author_id) values ($1,$2,1,'active','{}',$3,$3)",
+        [first, source, owner],
+    );
+    const condition = await insert(
+        "insert into conditions(agreement_id,ordinal,body) values ($1,0,'AC2')",
+        [agreement],
+    );
+    await pool.query("insert into condition_clauses values ($1,$2,$3,$4,$5)", [
+        first,
+        source,
+        agreement,
+        condition,
+        clause,
+    ]);
+    const assess = (decider: string) =>
+        pool.query(
+            "insert into clause_assessments(workspace_id,item_id,agreement_id,condition_id,clause_id,document_id,old_revision,new_revision,applicant_id,decider_id,difference,reason) values ($1,$2,$3,$4,$5,$6,1,2,$7,$8,'{}','复核')",
+            [
+                first,
+                source,
+                agreement,
+                condition,
+                clause,
+                documentId,
+                recipient,
+                decider,
+            ],
+        );
+    await assert.rejects(assess(recipient), { code: "23503" });
+    await assess(owner);
     await pool.query(
         "insert into storage_objects(digest,bytes) values(repeat('a',64),31)",
     );

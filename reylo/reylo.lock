@@ -1,6 +1,6 @@
 # On a conflict, keep main's and run reylo migrate dev
 version: 1
-schema: 596e9d49
+schema: '12768963'
 migrations:
   - name: 20261231123712_installation.sql
     checksum: 72e51cae
@@ -54,3 +54,15 @@ migrations:
     checksum: 7e14990f
   - name: 20270101004103_scheduled_backup_2.sql
     checksum: 75041ced
+  - name: 20270101005006_bind_sources.sql
+    checksum: 5c43c81c
+  - name: 20270101005007_bind_sources_2.sql
+    checksum: 3d93855c
+  - name: 20270101005008_bind_sources_3.sql
+    checksum: a7b973c6
+  - name: 20270101005009_bind_sources_4.sql
+    checksum: 927b25e9
+  - name: 20270101005010_bind_sources_5.sql
+    checksum: e87a8df1
+  - name: 20270101005011_bind_sources_6.sql
+    checksum: 8e1681f0

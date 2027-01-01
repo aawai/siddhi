@@ -1,0 +1,4 @@
+alter table clause_assessments drop constraint clause_assessments_clause_id_document_id_old_revision_fkey;
+alter table clauses drop constraint clauses_id_document_id_revision_key;
+alter table clauses add constraint clauses_id_document_id_revision_decider_id_key unique using index clauses_id_document_id_revision_decider_id_key;
+alter table clause_assessments add constraint clause_assessments_clause_id_document_id_old_revision_deci_fkey foreign key (clause_id, document_id, old_revision, decider_id) references clauses(id, document_id, revision, decider_id) not valid;

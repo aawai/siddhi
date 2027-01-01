@@ -605,7 +605,7 @@ create table clauses (
     author_id uuid not null,
     created_at timestamptz not null default now(),
     unique(workspace_id,id),
-    unique(id,document_id,revision),
+    unique(id,document_id,revision,decider_id),
     foreign key (workspace_id,document_id) references documents(workspace_id,id),
     foreign key (document_id,revision,block_id) references document_blocks,
     foreign key (workspace_id,decider_id) references members,
@@ -647,7 +647,7 @@ create table clause_assessments (
     foreign key (workspace_id,item_id) references items(workspace_id,id),
     foreign key (item_id,agreement_id) references agreements(item_id,id),
     foreign key (agreement_id,condition_id,clause_id) references condition_clauses,
-    foreign key (clause_id,document_id,old_revision) references clauses(id,document_id,revision),
+    foreign key (clause_id,document_id,old_revision,decider_id) references clauses(id,document_id,revision,decider_id),
     foreign key (document_id,new_revision) references document_revisions,
     foreign key (workspace_id,applicant_id) references members,
     foreign key (workspace_id,decider_id) references members
@@ -679,12 +679,14 @@ create table handoffs (
     foreign key (item_id,accepted_id) references candidates(item_id,id)
 );
 create index handoffs_to on handoffs(to_id,workspace_id,created_at desc);
+alter table questions add constraint item_question_owner unique(item_id,id);
 create table search_entries (
     id uuid primary key default uuidv7(),
     workspace_id uuid not null,
     document_id uuid,
     item_id uuid,
-    decision_id uuid references decisions,
+    question_id uuid,
+    decision_id uuid,
     revision integer not null check (revision > 0),
     block_id uuid,
     part integer not null check (part >= 0),
@@ -692,6 +694,10 @@ create table search_entries (
     terms tsvector not null,
     check ((document_id is null) <> (item_id is null)),
     check (decision_id is null or item_id is not null),
+    check ((question_id is null) = (decision_id is null)),
+    foreign key (item_id,question_id) references questions(item_id,id),
+    foreign key (question_id,decision_id) references decisions(question_id,id),
+    foreign key (document_id,revision) references document_revisions,
     check (block_id is null or document_id is not null),
     foreign key (workspace_id,document_id) references documents(workspace_id,id),
     foreign key (workspace_id,item_id) references items(workspace_id,id),

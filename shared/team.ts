@@ -56,7 +56,7 @@ export const handoffRecord = z.strictObject({
 export const notificationCursor = z
     .string()
     .regex(/^(0|[1-9]\d{0,18})$/)
-    .refine((value) => BigInt(value) <= 9223372036854775807n);
+    .refine((value) => value.length < 19 || value <= "9223372036854775807");
 export const inboxSignal = z.strictObject({
     epoch: z.string().min(1),
     cursor: notificationCursor,
@@ -72,7 +72,10 @@ export const searchHit = z.strictObject({
 });
 export const legacyEntry = z.strictObject({
     externalId: z.string().trim().min(1).max(300),
-    snapshot: text,
+    snapshot: z
+        .string()
+        .max(100000)
+        .refine((value) => value.trim().length > 0),
     digest,
     state: z.enum([
         "open",

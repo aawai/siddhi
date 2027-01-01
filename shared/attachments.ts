@@ -60,6 +60,7 @@ export const attachmentList = z.strictObject({
 });
 export const attachmentPath = (fileId: string) =>
     "/api/v1/attachments/" + id.parse(fileId) + "/content";
-export const imagePath = /^\/api\/v1\/attachments\/([\da-f-]{36})\/content$/;
+export const imagePath =
+    /^\/api\/v1\/attachments\/([\da-f]{8}-[\da-f]{4}-7[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})\/content$/;
 export type AttachmentStart = z.infer<typeof attachmentStart>;
 export type AttachmentInfo = z.infer<typeof attachmentInfo>;
