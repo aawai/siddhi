@@ -71,8 +71,12 @@ test("S02: an authorized selection opens the original revision, returns to its q
         await expect(body).toContainText(
             "核对 A+B，保留 A+B 字面值，再检查 A+B。",
         );
-        await page.once("dialog", (dialog) => dialog.accept()).reload();
+        await expect(
+            page.getByText("修订 1 · 已保存", { exact: true }),
+        ).toBeVisible();
+        await page.reload();
         await expect(body).toContainText(heading);
+        await expect(page.getByText(/发现本机草稿/)).toHaveCount(0);
         await page
             .getByRole("navigation")
             .getByRole("link", { name: "工作台", exact: true })
@@ -86,7 +90,9 @@ test("S02: an authorized selection opens the original revision, returns to its q
         await expect
             .poll(() => page.evaluate<string>("getSelection().toString()"))
             .toBe(heading);
-        await page.getByRole("button", { name: "选区提问" }).click();
+        const ask = page.getByRole("button", { name: "选区提问" });
+        await expect(ask).toBeEnabled();
+        await ask.click();
         const question = page.getByRole("dialog", { name: "从选区创建事项" });
         await question
             .getByLabel("指定答复人")

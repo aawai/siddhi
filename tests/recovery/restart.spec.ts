@@ -179,6 +179,13 @@ test("S13: restart and restore signed V2 in isolation; an old tab cannot resend 
                 generation: 2,
                 manualAccess: true,
             });
+            // The old editor must make the first authenticated request after
+            // sign-in here. Otherwise a live inbox retry could correctly sign
+            // the tab out before it exercises the document epoch fence.
+            const snapshots = /\/api\/v1\/workspaces\/[^/]+\/inbox\?/;
+            await page.route(snapshots, (route) =>
+                route.abort("internetdisconnected"),
+            );
             await serve("database_ready", async (origin) => {
                 await rejected(
                     await a.send("/items/" + signed.id),
@@ -216,8 +223,13 @@ test("S13: restart and restore signed V2 in isolation; an old tab cannot resend 
                     error: { code: "EPOCH_CHANGED" },
                 });
                 await blankWriter(page);
+                await page.unroute(snapshots);
+                const inbox = page.waitForResponse(
+                    (r) => snapshots.test(r.url()) && r.ok(),
+                );
                 await page.reload();
                 await blankWriter(page);
+                await inbox;
                 expect(await documents(page, original.workspaceId)).toEqual([]);
                 expect(checks).toEqual([checks[0], checks[0]]);
                 expect(writes).toEqual(["/api/v1/documents"]);

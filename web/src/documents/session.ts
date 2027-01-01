@@ -16,6 +16,7 @@ import { uuid } from "../uuid.ts";
 import {
     authorize,
     basis,
+    matchesHead,
     rebase,
     saveMarker,
     type Entry,
@@ -106,11 +107,14 @@ export function useDocumentSession(
     const [manual, setManual] = useState(!!recovery?.warning);
     const [composing, updateComposition] = useState(false);
     const [requiresEdit, setRequiresEdit] = useState(false);
-    const composition = useRef(false);
+    // Keep the last complete input, not the IME preedit or an older save snapshot.
+    const composition = useRef<Draft | null>(null);
     const deferredInput = useRef(false);
     const conflictBasis = useRef<Entry["base"]>(null);
     function setComposing(value: boolean) {
-        composition.current = value;
+        composition.current = value
+            ? (composition.current ?? latest.current)
+            : null;
         updateComposition(value);
         if (!value && deferredInput.current) {
             deferredInput.current = false;
@@ -229,6 +233,23 @@ export function useDocumentSession(
         else persistInput();
     }
     function persistInput() {
+        // The IME may briefly replace a selection with the saved text. Only
+        // compare settled input; leave the last durable branch intact meanwhile.
+        if (
+            base &&
+            !manual &&
+            phase === "idle" &&
+            !flight.current &&
+            !pending.current &&
+            !conflict &&
+            !conflictBasis.current &&
+            matchesHead(latest.current, base)
+        ) {
+            setDirty(false);
+            void journal.clear();
+            if (!initial && created.current) void openCreated(base.id);
+            return;
+        }
         const operation = pending.current;
         void journal.persist(
             latest.current,
@@ -406,25 +427,35 @@ export function useDocumentSession(
         saved: Receipt,
         signal: AbortSignal,
     ) {
-        const remote = await readLatest(saved.id, signal);
+        let remote = await readLatest(saved.id, signal);
         // Until we leave /write, a reload must recover this exact create,
         // even while a later revision save is in flight.
         if (attempt.command === "document.create") {
-            if (edits.current !== attempt.edits && journal.vault.current) {
+            if (
+                (composition.current || edits.current !== attempt.edits) &&
+                journal.vault.current
+            ) {
                 const scope = {
                     ...journal.vault.current.scope,
                     documentId: saved.id,
                 };
-                journal.vault.current = {
-                    scope,
-                    key: await authorize(api, scope, signal),
-                };
+                const generation = sourceGeneration.current;
+                const key = await authorize(api, scope, signal);
+                if (sourceGeneration.current !== generation)
+                    remote = await readLatest(saved.id, signal);
+                journal.vault.current = { scope, key };
             }
             created.current = attempt.operationId;
         }
         finish(attempt);
         setBase(remote);
-        if (edits.current !== attempt.edits) {
+        if (
+            composition.current ||
+            (edits.current !== attempt.edits &&
+                (remote.revision !== saved.revision ||
+                    !matchesHead(latest.current, remote)))
+        ) {
+            if (composition.current) deferredInput.current = true;
             const version = remote.versions.find(
                 (v) => v.revision === saved.revision,
             );
@@ -473,7 +504,10 @@ export function useDocumentSession(
                 }
                 finish(attempt);
                 setManual(true);
-                void journal.persist(latest.current, basis(base));
+                void journal.persist(
+                    composition.current ?? latest.current,
+                    basis(base),
+                );
                 setRequiresEdit(edits.current === attempt.edits);
                 setError(lostSnapshot);
                 return;
@@ -511,7 +545,10 @@ export function useDocumentSession(
                     throw reason;
                 finish(attempt);
                 setManual(true);
-                void journal.persist(latest.current, basis(base));
+                void journal.persist(
+                    composition.current ?? latest.current,
+                    basis(base),
+                );
                 if (!creating && reason.code === "DOCUMENT_STALE")
                     return readConflict(attempt.target, signal);
                 setError(message(reason));
@@ -570,7 +607,17 @@ export function useDocumentSession(
                 ) {
                     pending.current = null;
                     setPhase("idle");
-                    void journal.persist(latest.current, basis(base));
+                    if (composition.current) {
+                        deferredInput.current = true;
+                        void journal.persist(composition.current, basis(base));
+                    } else if (base && matchesHead(latest.current, base)) {
+                        setDirty(false);
+                        void journal.clear();
+                    } else
+                        void journal.persist(
+                            composition.current ?? latest.current,
+                            basis(base),
+                        );
                     return;
                 }
                 const fallback =

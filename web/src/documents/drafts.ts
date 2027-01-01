@@ -1,3 +1,4 @@
+import { deepEqual } from "@tanstack/react-router";
 import { z } from "zod";
 import {
     baseDocument,
@@ -51,6 +52,15 @@ export function namespace(scope: Scope) {
 }
 export function basis(doc?: DocumentDetail) {
     return doc ? { revision: doc.revision, digest: doc.digest } : null;
+}
+// A text match is not enough: selections depend on block IDs, and edits
+// to marks, links or attachments can leave the displayed text unchanged.
+export function matchesHead(draft: Draft, head: DocumentDetail) {
+    return (
+        draft.title === head.title &&
+        draft.private === head.private &&
+        deepEqual(draft.body, head.body)
+    );
 }
 export function rebase(draft: Draft, head: DocumentDetail): Draft {
     const live = new Set(head.body.content.map((b) => b.attrs.blockId));

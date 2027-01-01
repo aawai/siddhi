@@ -100,6 +100,9 @@ export function createApp(options: AppOptions = {}) {
         c.header("Referrer-Policy", "same-origin");
         c.header("X-Content-Type-Options", "nosniff");
         c.header("X-Frame-Options", "DENY");
+        // An open event stream can become an idle keep-alive socket after
+        // server.close(). Do not let reconnects keep that socket alive.
+        if (shuttingDown.aborted) c.header("Connection", "close");
         await next();
         log({
             requestId,

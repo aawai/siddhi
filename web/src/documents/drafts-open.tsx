@@ -17,6 +17,7 @@ import {
     branch,
     decode,
     inactive,
+    matchesHead,
     namespace,
     saveMarker,
     type Entry,
@@ -72,6 +73,7 @@ async function recover(
     api: ApiClient,
     scope: Scope,
     signal: AbortSignal,
+    initial?: DocumentDetail,
     marker?: string,
 ) {
     const prior = marker && markerValue(marker);
@@ -100,7 +102,16 @@ async function recover(
     if (prior) operations.add(prior);
     for (const item of items) {
         if (item.pending) operations.add(item.pending.operationId);
-        else recovery.entries.push(item);
+        else if (
+            !item.requiresEdit &&
+            initial &&
+            item.base?.revision === initial.revision &&
+            item.base.digest === initial.digest &&
+            matchesHead(item.draft, initial)
+        ) {
+            // A previous tab may have closed after undoing back to this exact head.
+            await replace(item);
+        } else recovery.entries.push(item);
     }
     for (const operationId of operations) {
         const item = items.find((e) => e.pending?.operationId === operationId);
@@ -127,7 +138,10 @@ async function recover(
             AbortSignal.any([signal, AbortSignal.timeout(15000)]),
         );
         signal.throwIfAborted();
-        if (item?.pending?.later) {
+        if (
+            item?.pending?.later &&
+            (head.revision !== revision || !matchesHead(item.draft, head))
+        ) {
             const destination = { ...scope, documentId };
             const key = scope.documentId
                 ? vault.key
@@ -183,6 +197,7 @@ export function OpenDrafts({
             api,
             { epoch, userId, workspaceId, projectId, documentId },
             controller.signal,
+            initial,
             marker,
         )
             .then(async (result) => {
@@ -214,6 +229,7 @@ export function OpenDrafts({
         workspaceId,
         projectId,
         documentId,
+        initial,
         navigate,
         attempt,
     ]);
