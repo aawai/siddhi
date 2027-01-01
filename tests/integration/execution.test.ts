@@ -1,21 +1,13 @@
 import assert from "node:assert/strict";
-import { test, type TestContext } from "node:test";
-import type { PoolClient } from "pg";
+import { test } from "node:test";
 import { disable } from "../../src/execution/control.ts";
 import {
     executionDirectory,
-    executionOverview,
     nodeRegistration,
     runEvent,
-    type ActionPlan,
-    type Capability,
-    type NodeRegistration,
-    type RunEvent,
 } from "../../shared/execution.ts";
 import type { Receipt } from "../../shared/items.ts";
-import type { DocumentDetail } from "../../shared/documents.ts";
 import {
-    authenticateExecutor,
     cancelRun,
     claimAction,
     expireRuns,
@@ -24,159 +16,107 @@ import {
     getRun,
     listActions,
     pollNode,
-    sendEvent,
-    type ExecutionPrincipal,
 } from "../../src/execution/service.ts";
 import { transaction } from "../../src/write.ts";
-import { database } from "../support/database.ts";
-import { threePeople, rejected } from "../support/identity.ts";
-import { selection, firstDraft, secondDraft } from "../support/delivery.ts";
+import { rejected } from "../support/identity.ts";
+import { firstDraft, secondDraft } from "../support/delivery.ts";
+import { executionFixture as fixture } from "../support/execution.ts";
 
 const id = () => crypto.randomUUID();
-async function fixture(t: TestContext, memberPlans = false) {
-    const db = await database(t);
-    const people = await threePeople(t, db);
-    const { a, projectId, workspaceId } = people;
-    const roles = memberPlans
-        ? {
-              ...people,
-              a: people.b,
-              b: a,
-              actorId: people.executorId,
-              executorId: people.actorId,
-          }
-        : people;
-    const flow = await selection(roles, "AC1 保存丢响应与 AC2 新编辑冲突");
-    const item = await flow.agree();
-    const root = `/workspaces/${workspaceId}/execution`;
-    const path = flow.path + "/execution";
+
+test("S09 付费行动新建、依赖排队和领取分别核对空间与项目余额", async (t) => {
     const limits = {
-        budgetMicros: 0,
-        maxCalls: 0,
-        maxParallel: 1,
+        budgetMicros: 10,
+        maxCalls: 2,
         maxSeconds: 600,
+        maxParallel: 1,
         retries: 1,
     };
-    const ref = { key: "docs.save", version: 1 };
-    const capability: Capability = {
-        ...ref,
-        name: "核对保存策略",
-        inputs: ["document"],
-        outputs: ["text"],
-        permissions: ["read", "checkpoint", "submit"],
-        prerequisites: [],
-        executors: ["node"],
-        estimateMicros: 0,
-        limits,
-        interruptible: true,
-        reversible: false,
-        checkpoint: "snapshot",
-        unit: "paragraph",
-        dependencies: [],
-        verification: "人工核对原文",
-        preview: "text",
-        metering: "free",
-        lookup: "byOperation",
-    };
-    const registration = await a.write<Receipt>(root + "/capabilities", {
-        operationId: id(),
-        capability,
-    });
-    const grant = {
-        operationId: id(),
-        name: "本地核对",
-        projectId,
-        kind: "node",
-        capabilities: [ref],
-        expiresAt: new Date(Date.now() + 3600000).toISOString(),
-    };
-    const issue = async (data: typeof grant) =>
-        nodeRegistration.parse(await a.write(root + "/nodes", data));
-    const node = await issue(grant);
-    assert.ok(node.token);
-    assert.deepEqual(await issue(grant), { ...node, token: null });
-    const second = await issue({
-        ...grant,
-        name: "离线替代",
-        operationId: id(),
-    });
-    const doc = await a.read<DocumentDetail>(
-        "/documents/" + flow.source.documentId,
-    );
-    const plan: ActionPlan = {
-        revision: item.revision,
-        operationId: id(),
-        agreementId: item.agreementId!,
-        title: "处理规范",
-        task: "保留新编辑",
-        stop: "不清楚先询问",
-        paths: { allow: [], deny: [] },
-        capability: ref,
-        executor: "node",
-        nodeId: node.id,
-        mode: 0,
-        control: "manual",
-        shadow: false,
-        model: null,
-        dependsOn: [],
-        limits,
-        materials: [
-            {
-                type: "document",
-                id: doc.id,
-                revision: doc.revision,
-                digest: doc.digest,
-            },
-        ],
-    };
-    const action = await roles.a.write<Receipt>(path + "/actions", plan);
-    function as<T>(
-        identity: NodeRegistration,
-        fn: (client: PoolClient, p: ExecutionPrincipal) => Promise<T>,
-    ) {
-        return executionTransaction(db.pool, async (client) =>
-            fn(client, await authenticateExecutor(client, identity.token!)),
-        );
-    }
-    const available = async (identity = node) => {
-        const [{ actionId, runId, generation, authGeneration }] = await as(
-            identity,
-            listActions,
-        );
-        return {
-            actionId,
-            runId,
-            generation,
-            authGeneration,
-            operationId: id(),
-        };
-    };
-    const send = (event: RunEvent, identity = node) =>
-        as(identity, (client, p) => sendEvent(client, p, event));
-    const overview = async () => executionOverview.parse(await a.read(path));
-    const runPath = (runId: string) => path + "/runs/" + runId;
-    return {
-        ...people,
-        db,
-        flow,
-        plan,
-        item,
+    const {
+        a,
         node,
-        second,
-        registration,
-        grant,
-        doc,
-        capability,
-        action,
-        as,
-        send,
         available,
-        overview,
-        runPath,
-        root,
+        as,
+        plan,
+        action,
         path,
+        workspaceId,
+        projectId,
+        send,
+        overview,
+        flow,
+    } = await fixture(t, false, {
+        capability: {
+            permissions: ["read", "tool", "submit"],
+            metering: "gateway",
+            estimateMicros: 4,
+            limits,
+        },
+        plan: { limits },
+    });
+    const change = (
+        scope: string | null,
+        revision: number,
+        limitMicros: number,
+    ) =>
+        a.write(`/workspaces/${workspaceId}/metering/budgets`, {
+            operationId: id(),
+            projectId: scope,
+            revision,
+            limitMicros,
+        });
+    const first = await available();
+    const dependent = {
+        ...plan,
+        operationId: id(),
+        dependsOn: [action.id],
     };
-}
+    await change(null, 1, 3);
+    await rejected(
+        await a.post(path + "/actions", dependent),
+        422,
+        "BUDGET_EXHAUSTED",
+    );
+    await change(null, 2, 4);
+    const waiting = await a.write(path + "/actions", dependent);
+    await change(projectId, 1, 3);
+    assert.deepEqual(await as(node, listActions), []);
+    await assert.rejects(
+        as(node, (c, p) => claimAction(c, p, first)),
+        {
+            code: "BUDGET_EXHAUSTED",
+        },
+    );
+    await change(projectId, 2, 4);
+    const { lease } = await as(node, (c, p) => claimAction(c, p, first));
+    await change(projectId, 3, 0);
+    await send({
+        ...lease,
+        ...flow.candidate(secondDraft),
+        sequence: 1,
+        eventId: id(),
+        attachmentIds: [],
+    });
+    const next = (await overview()).actions.find((v) => v.id === waiting.id)!;
+    assert.equal(next.state, "waiting");
+    assert.deepEqual(next.runs, []);
+    const recheck = path + "/actions/" + waiting.id + "/recheck";
+    await rejected(
+        await a.post(recheck, { operationId: id() }),
+        422,
+        "BUDGET_EXHAUSTED",
+    );
+    await change(projectId, 4, 4);
+    const input = { operationId: id() };
+    const receipt = await a.write(recheck, input);
+    assert.deepEqual(await a.write(recheck, input), receipt);
+    assert.equal((await available()).actionId, waiting.id);
+    assert.equal(
+        (await overview()).actions.find((v) => v.id === waiting.id)?.runs
+            .length,
+        1,
+    );
+});
 
 test("S09 同一待办并发领取、丢响应重放、乱序、问答、依赖转就绪与人工采纳", async (t) => {
     const {

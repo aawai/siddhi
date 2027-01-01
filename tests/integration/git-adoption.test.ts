@@ -22,6 +22,7 @@ import {
     sendEvent,
     type ExecutionPrincipal,
 } from "../../src/execution/service.ts";
+import { storeRunPatch } from "../../src/git/run-patch.ts";
 import { database } from "../support/database.ts";
 import { threePeople, rejected } from "../support/identity.ts";
 import { selection, firstDraft, baseline } from "../support/delivery.ts";
@@ -247,4 +248,74 @@ test("S07/S08 · 采纳固定被核对的 Git 版本；同补丁退回不能换 
     assert.equal(final.candidates[0].status, "returned");
     assert.notEqual(v2.digest, final.candidates[0].digest);
     assert.equal(final.acceptedId, null);
+
+    // The same commit, staged by another run, is not the manual revision.
+    await a.write(path + "/actions", {
+        ...plan,
+        operationId: id(),
+        revision: final.revision,
+    });
+    const [next] = await as(listActions);
+    const { lease: nextLease } = await as((client, p) =>
+        claimAction(client, p, {
+            actionId: next.actionId,
+            runId: next.runId,
+            generation: next.generation,
+            authGeneration: next.authGeneration,
+            operationId: id(),
+        }),
+    );
+    const staged = await storeRunPatch(
+        db.pool,
+        await as(async (_, p) => p),
+        nextLease,
+        id(),
+        { checkoutId, baseline: sample.baseline, commit },
+    );
+    const submission = {
+        ...content,
+        body: "补充说明：已核对保存结果",
+        gitRevisionId: staged.id,
+        attachmentIds: [],
+    };
+    await as((client, p) =>
+        sendEvent(client, p, {
+            ...nextLease,
+            ...submission,
+            sequence: 1,
+            eventId: id(),
+        }),
+    );
+    assert.deepEqual(gitReferences.parse(await b.read(revisions)), refs);
+    await rejected(
+        await b.post(flow.path + "/commands", {
+            ...submission,
+            revision: final.revision,
+            operationId: id(),
+        }),
+        404,
+        "NOT_FOUND",
+    );
+    await b.write(path + "/runs/" + next.runId + "/adopt", {
+        operationId: id(),
+        revision: final.revision,
+    });
+    const adopted = itemDetail.parse(await flow.read());
+    assert.equal(adopted.candidates.at(-1)!.git?.id, staged.id);
+    assert.equal(adopted.candidates.at(-2)!.git?.id, repair);
+    const available = gitReferences.parse(await b.read(revisions));
+    assert.deepEqual(
+        available.find((r) => r.id === staged.id),
+        {
+            ...actual,
+            id: staged.id,
+        },
+    );
+    await b.write(flow.path + "/commands", {
+        ...submission,
+        body: "人工补充冲突处理说明",
+        revision: adopted.revision,
+        operationId: id(),
+    });
+    assert.equal((await flow.read()).candidates.at(-1)!.git?.id, staged.id);
 });

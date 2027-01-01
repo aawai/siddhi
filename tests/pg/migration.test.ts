@@ -1,3 +1,9 @@
+import {
+    reconcileInterrupted,
+    chargeReview,
+} from "../../src/metering/recovery.ts";
+import { paymentBlocked } from "../../src/metering/budgets.ts";
+import { transaction } from "../../src/write.ts";
 import assert from "node:assert/strict";
 import {
     chmod,
@@ -8,8 +14,10 @@ import {
     readFile,
 } from "node:fs/promises";
 import { join } from "node:path";
-import { test } from "node:test";
-import { dataRoot } from "../support/database.ts";
+import { test, type TestContext } from "node:test";
+import { createBackup } from "../../src/database/backup.ts";
+import { reviewAccess } from "../../src/database/recovery-access.ts";
+import { dataRoot, rootForRecovery } from "../support/database.ts";
 import { openDatabase } from "../../src/database/instance.ts";
 import { migrate } from "reylo";
 import { installation, markInstalled } from "../../src/database/storage.ts";
@@ -19,8 +27,8 @@ import { readBackup } from "../../src/database/archive.ts";
 
 // Reylo fingerprints the last migration in a deployment. Run the real
 // previous release's lock in this isolated test process, not a doctored history.
-test("legacy migration waits for a verified backup, a failed attempt leaves the prior database usable", async (t) => {
-    const root = await dataRoot(t);
+async function legacyInstallation(t: TestContext) {
+    const root = await rootForRecovery(t);
     const legacy = await dataRoot(t);
     const dir = join(legacy, "reylo");
     const name = "20261231123712_installation.sql";
@@ -74,6 +82,26 @@ test("legacy migration waits for a verified backup, a failed attempt leaves the 
         process.chdir(cwd);
     }
     await mkdir(join(root, "pgdata.before-7"), { mode: 0o700 });
+    return { root, installationId };
+}
+
+test("S13 计量上线前的安装从迁移备份直接恢复，以物理空流水为起点", async (t) => {
+    const { root } = await legacyInstallation(t);
+    let db = await openDatabase(root, "admin");
+    try {
+        const snapshot = await createBackup(db, "migration");
+        await db.restore(snapshot.id, true);
+        db = await openDatabase(root);
+        assert.equal((await reviewAccess(db)).execution?.verified, true);
+        assert.equal((await chargeReview(db)).sequence, 0);
+        assert.equal(await transaction(db.pool, paymentBlocked, true), true);
+    } finally {
+        await db.stop();
+    }
+});
+
+test("legacy migration waits for a verified backup, a failed attempt leaves the prior database usable", async (t) => {
+    const { root, installationId } = await legacyInstallation(t);
     const backups = join(root, "backups");
     try {
         await chmod(backups, 0o500);
@@ -86,6 +114,12 @@ test("legacy migration waits for a verified backup, a failed attempt leaves the 
     try {
         assert.equal(updated.id, installationId);
         assert.equal(updated.generation, 7);
+        await reconcileInterrupted(updated);
+        assert.equal((await chargeReview(updated)).verified, true);
+        assert.equal(
+            await transaction(updated.pool, paymentBlocked, true),
+            false,
+        );
         const inventory = JSON.parse(
             await readFile(join(root, "journal", "retained-7.json"), "utf8"),
         );

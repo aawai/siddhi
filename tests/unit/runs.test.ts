@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { intersects, requireFree } from "../../src/execution/policy.ts";
+import { intersects, checkDelegation } from "../../src/execution/policy.ts";
 import type { ActionPlan, Capability } from "../../shared/execution.ts";
 
 test("AC2 并行只允许彼此独立的修订范围，禁止路径优先", () => {
@@ -72,17 +72,17 @@ test("节点自报免费或严格隔离不能开启模型、工具或托管", ()
         paths: { allow: [], deny: [] },
         stop: "不确定则停止",
     };
-    requireFree(plan, cap);
+    checkDelegation(plan, cap);
     for (const change of [
         { mode: 1 },
         { executor: "omp" as const },
         { control: "strict" as const },
         { limits: { ...limits, budgetMicros: 1 } },
     ])
-        assert.throws(() => requireFree({ ...plan, ...change }, cap));
+        assert.throws(() => checkDelegation({ ...plan, ...change }, cap));
     for (const permission of ["model", "tool"] as const)
         assert.throws(() =>
-            requireFree(plan, {
+            checkDelegation(plan, {
                 ...cap,
                 permissions: [...cap.permissions, permission],
             }),

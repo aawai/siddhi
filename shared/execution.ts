@@ -287,7 +287,7 @@ const actionView = z.strictObject({
     candidateId: id.nullable(),
     missing: z.string().array(),
     runs: runHistory.array(),
-    usedMicros: micros,
+    usedMicros: z.int().nonnegative(),
     remainingMicros: micros,
 });
 export const executionOverview = z.strictObject({
