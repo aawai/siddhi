@@ -122,6 +122,9 @@ const tables = {
     publication_approvals: `select p.id,p.item_id,p.candidate_id,p.round_id,p.author_id,p.target,p.digest,p.expires_at,p.created_at,p.withdrawn_at,
         case when p.status='pending' and (p.expires_at<=clock_timestamp() or p.generation<>t.generation) then 'unknown' else p.status end as status
         from publication_approvals p cross join installation t where p.item_id in (select id from vi) order by p.id`,
+    recovered_publications: `select approval_id,round_id,receipt_id,outcome,recorded_at from recovered_publications h
+        where h.outcome<>'unknown' and not exists(select from publication_receipts r where r.approval_id=h.approval_id and r.outcome<>'unknown')
+        and h.approval_id in (select id from publication_approvals where item_id in (select id from vi)) order by approval_id`,
     publication_receipts: `select id,approval_id,author_id,identifier,evidence,outcome,reconciled,created_at from publication_receipts
         where approval_id in (select id from publication_approvals where item_id in (select id from vi)) order by id`,
     signatures: `select id,item_id,round_id,signer_id,verdict,reason,created_at from signatures where item_id in (select id from vi) order by id`,

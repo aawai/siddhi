@@ -1,6 +1,6 @@
 # M4-01 · 委托、验证与发布契约（v1）
 
-衔接 [M1 人工签署](M1-manual.md)、[M2 团队](M2-team.md) 和 [M3 执行](M3-execution.md)。[模式](../../shared/delegation.ts)、[托管](../../shared/hosted.ts)、[事项](../../shared/items.ts) 是严格输入契约。下文路径均相对 `/api/v1`。迁移按 [锁文件](../../reylo/reylo.lock) 中 20270101073238～20270101080646 的顺序应用；结构见 [schema.sql](../../reylo/schema.sql)。
+衔接 [M1 人工签署](M1-manual.md)、[M2 团队](M2-team.md) 和 [M3 执行](M3-execution.md)。[模式](../../shared/delegation.ts)、[托管](../../shared/hosted.ts)、[事项](../../shared/items.ts) 是严格输入契约。下文路径均相对 `/api/v1`。迁移按 [锁文件](../../reylo/reylo.lock) 中 20270101073238～20270101081827 的顺序应用；结构见 [schema.sql](../../reylo/schema.sql)。
 
 ## 从辅助到交稿
 
@@ -20,3 +20,7 @@
 | 项目负责人或直属空间所有者 approvePublish；原授权人记录结果，有权者核对原单 recordPublish | publication_approvals 绑定轮次、候选、摘要、目标、代次和期限；每事项最多一笔 pending/unknown；publication_receipts 每单最多一次未知、一次最终结果 | 只登记人工发布，不代调用外部服务。未知先按原标识核对；撤权、超期后只记历史。仅当前有效成功结果更新 delivered_id、published_id 并完成。失败或新稿不动原交付指针；handoffs 冻结交接当时四个版本。 |
 
 [服务端验收与撤权反例](../../tests/integration/formal-delivery.test.ts) · [限定修改](../../tests/integration/revision-scope.test.ts) · [多身份浏览器](../../tests/e2e/m4-acceptance.spec.ts) · [历史数据升级](../../tests/pg/evidence-upgrade.test.ts)
+
+## 恢复旧备份
+
+授权扣减、撤权后重新加入与恢复管理员手工移除都要留下撤权边界。尚无对应约定的撤权编号随最近一次 execution_recovery.outcome.missingAgreements 保留。recovered_publications 按原授权 ID 去重，保留轮次、回执 ID、时间和结果；原单、原作者可能晚于恢复点，故不建指向早期业务行的外键，不复制私有备注。已知结果只关闭旧单，不推进交付。已出现成功或未决发布却没有原单的签署轮次不得重新授权。缺少原授权记录且外部结果仍未知时，publication_holds 按原单 ID 唯一冻结事项和私有项目移交，宿主只能凭代次、轮次、原单与证据逐项核对，不能恢复发布授权。冲突的轮次或终局结果中止切换。[跨空快照、项目移交与提前回退](../../tests/pg/delivery-recovery.test.ts)。

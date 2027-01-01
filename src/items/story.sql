@@ -95,6 +95,7 @@ select
             )
         ) from review_rounds r where r.item_id = i.id order by r.item_revision, r.id
     ) as rounds,
+    exists(select from publication_holds b where b.item_id=i.id) as "publicationHold",
     case when not exists(select from agreements g where g.id=i.agreement_id and g.snapshot->>'endpoint'='publish') then false
     when i.project_id is null then exists(
         select from members m where m.workspace_id=i.workspace_id and m.user_id=:userId::uuid and m.role='owner' and m.active
@@ -118,6 +119,9 @@ select
                     where re.round_id=p.round_id and (x.expires_at<=clock_timestamp() or x.generation<>t.generation)))),
             'status', case when p.status='pending' and (p.expires_at<=clock_timestamp() or p.generation<>t.generation)
                 then 'unknown' else p.status end,
+            'recovered', (select json_build_object('receiptId', h.receipt_id, 'outcome', h.outcome,'recordedAt', h.recorded_at)
+                from recovered_publications h where h.approval_id=p.id and h.outcome<>'unknown'
+                and not exists(select from publication_receipts r where r.approval_id=p.id and r.outcome<>'unknown')),
             'receipts', array(select json_build_object('identifier', r.identifier, 'outcome', r.outcome,
                 'authorId', r.author_id, 'createdAt', r.created_at, 'reconciled', r.reconciled, 'evidence', r.evidence)
                 from publication_receipts r where r.approval_id=p.id order by r.id))

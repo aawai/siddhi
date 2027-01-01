@@ -96,6 +96,8 @@ pnpm start
 3. 恢复后默认安全模式，业务返回 503。如恢复点选错，仍可在停服后用宿主管理命令核对并改选另一份备份，新代次仍需复核。`pnpm admin recovery-token` 在数据根写入权限 0600 的一次性文件（15 分钟有效）。`pnpm admin review` 查看账号、角色、项目授权与恢复时间差；对照保留资料核实之前的停用和撤权，不能确认的不要列入批准范围。
 4. 在受保护的本地文件中填写本次恢复的代次、备份 ID 和逐项复核通过的三份清单，格式为 `{"generation":2,"backupId":"备份 UUID","userIds":["账号 UUID"],"memberships":[{"workspaceId":"空间 UUID","userId":"账号 UUID","role":"owner"}],"projects":[{"projectId":"项目 UUID","userId":"账号 UUID"}]}`。空安装的三份清单均为空数组。角色必须与复核结果一致（`owner` 或 `member`），不得沿用旧清单。已配置的本机所有者及每个保留账号的个人空间须复核。`pnpm admin resume <复核文件路径> --confirm` 会核销凭据并禁用未复核的访问。重启后重新登录；旧会话、未用邀请和原代次事件不再生效。
 
+恢复点后若出现私有发布，不能通过移交绕过未决原单。已知结果仅补记，不自动标成交付。快照有原授权单时由仍有权的负责人在事项中核对；若快照早于授权，停服后用 `pnpm admin review-publications` 列出未决编号。核对只读旧库和外部回执后，按返回的 installationId、generation、approvalId、roundId 加上 outcome（success 或 failed）和 proof（核对依据），用受保护的 JSON 文件执行 `pnpm admin settle-publication <文件路径> --confirm`。无法确认时保持冻结，不另发一单。
+
 恢复人工访问不等于恢复执行和付费。另保管数据根的 `journal/orders.jsonl`，不得从旧备份覆盖它。在停服状态运行 `pnpm admin review-charges`，比对报告、留存旧库和服务商原单。对每笔不确定订单，在独立 JSON 文件中填写 `installationId`、`generation`、`orderId`（报告中的 id）、原 `operationId`、`revision`、`resolution`（`settled` 或 `released`）、`actualMicros`（微美元；未收费为 0）和 `proof`，执行 `pnpm admin settle-order <文件路径> --confirm`。无可信流水时整条付费通道保持冻结，不按快照余额放行。
 
 重新获取报告，核对所有未决动作和缺失的行动范围。确认无其他费用或副作用后，提交本次 `installationId`、`generation`、`sequence`、`checksum`、`checkedActions`（逐项核实的 `recovery.outcome.heldActions` 编号）和 `proof`，执行 `pnpm admin approve-charges <文件路径> --confirm`。仍有运行待核对时，在原事项单独确认停止状态。新节点须重新签发，预算也须重新明确，原队列不再派发。

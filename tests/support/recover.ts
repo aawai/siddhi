@@ -1,3 +1,5 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { join } from "node:path";
 import type { Database } from "../../src/database/instance.ts";
 import {
@@ -26,4 +28,19 @@ export async function resumeReviewed(db: Database) {
             .filter((p) => users.includes(p.userId))
             .map(({ projectId, userId }) => ({ projectId, userId })),
     });
+}
+
+export function admin(root: string, ...args: string[]) {
+    return promisify(execFile)(
+        process.execPath,
+        [
+            "--import",
+            "./scripts/offline.ts",
+            "--import",
+            "reylo/register",
+            "scripts/admin.ts",
+            ...args,
+        ],
+        { env: { ...process.env, SIDDHI_DATA: root } },
+    );
 }

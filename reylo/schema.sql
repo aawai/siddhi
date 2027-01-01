@@ -1143,3 +1143,24 @@ alter table publication_approvals add column withdrawn_at timestamptz,
 
 alter table candidates add column restored_from uuid;
 alter table candidates add constraint candidate_restoration_source_ref foreign key (agreement_id,restored_from) references candidates(agreement_id,id);
+
+-- Results can postdate the selected restore point. Keep opaque identities,
+-- never post-snapshot member grants, private notes or fabricated authors.
+create table recovered_publications (
+    approval_id uuid primary key,
+    round_id uuid not null,
+    receipt_id uuid unique,
+    outcome text not null check (outcome in ('unknown','success','failed')),
+    recorded_at timestamptz not null,
+    check (outcome='unknown' or receipt_id is not null)
+);
+create index recovered_publication_round on recovered_publications(round_id);
+
+-- A restore point may lack the entire project, item or signed round.
+create table publication_holds (
+    approval_id uuid primary key references recovered_publications,
+    item_id uuid not null,
+    project_id uuid,
+    private boolean not null
+);
+create index publication_hold_item on publication_holds(item_id);

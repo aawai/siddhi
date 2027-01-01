@@ -227,6 +227,13 @@ function Publication({
                     </p>
                 </div>
             ))}
+            {grant.recovered && (
+                <p className="prose-text">
+                    恢复前已核对：{outcomes[grant.recovered.outcome]} ·{" "}
+                    {when(grant.recovered.recordedAt)} · 回执{" "}
+                    {grant.recovered.receiptId}
+                </p>
+            )}
             {open && reconcile && (
                 <p className="notice">
                     请先核对原操作，不能重复发布。仅可补录已查明的成功或失败结果。
@@ -345,7 +352,10 @@ export function Publications(
         item.publications.some(
             (p) =>
                 p.roundId === signed.roundId &&
-                p.receipts.some((receipt) => receipt.outcome === "success"),
+                (p.recovered?.outcome === "success" ||
+                    p.receipts.some(
+                        (receipt) => receipt.outcome === "success",
+                    )),
         );
     const recognized =
         !pending &&

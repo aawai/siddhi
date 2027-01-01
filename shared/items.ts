@@ -351,6 +351,7 @@ export const itemDetail = itemSummary.extend({
     deliveredId: id.nullable(),
     publishedId: id.nullable(),
     canPublish: z.boolean(),
+    publicationHold: z.boolean(),
     exceptions: exception
         .extend({
             id,
@@ -366,6 +367,13 @@ export const itemDetail = itemSummary.extend({
             ...provenance,
             expiresAt: z.string(),
             stale: z.boolean(),
+            recovered: z
+                .strictObject({
+                    receiptId: id,
+                    outcome: z.enum(["success", "failed"]),
+                    recordedAt: z.string(),
+                })
+                .nullable(),
             status: z.enum([
                 "pending",
                 "unknown",

@@ -36,6 +36,7 @@ export function deliveryBlock(
     active: ItemDetail["agreements"][number],
     members: StandardProps["members"],
 ) {
+    if (item.publicationHold) return "请先核对恢复点后未决的发布。";
     if (
         item.agreements.some(
             (a) => a.status === "pending" || a.status === "draft",

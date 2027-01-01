@@ -574,11 +574,18 @@ test("S12 · 项目移交再转回不复活未知原单；已成功的历史回�
     const { approve, receipt } = release(await sign(await review()));
     const pending = await flow.send(a, approve);
     await flow.send(a, receipt(pending, "unknown"));
+    const stamp = async (actor: typeof a) =>
+        inboxSnapshot.parse(await actor.read(workspace + "/inbox?view=review"))
+            .stamp;
+    const beforeA = await stamp(a),
+        beforeB = await stamp(b);
     await a.write(workspace + "/transfer-project", {
         operationId: crypto.randomUUID(),
         projectId,
         toId: executorId,
     });
+    assert.notEqual(await stamp(a), beforeA);
+    assert.notEqual(await stamp(b), beforeB);
     await b.write(workspace + "/transfer-project", {
         operationId: crypto.randomUUID(),
         projectId,

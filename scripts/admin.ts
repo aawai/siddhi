@@ -3,6 +3,10 @@ import {
     confirmCharges,
     settleRecovered,
 } from "../src/metering/recovery.ts";
+import {
+    publicationReview,
+    settlePublication,
+} from "../src/delivery/recovered-approvals.ts";
 import { join } from "node:path";
 import { z } from "zod";
 import { readFile } from "node:fs/promises";
@@ -27,6 +31,8 @@ async function run() {
             "review",
             "resume",
             "review-charges",
+            "review-publications",
+            "settle-publication",
             "approve-charges",
             "settle-order",
         ].includes(command)
@@ -37,6 +43,7 @@ async function run() {
         "resume",
         "approve-charges",
         "settle-order",
+        "settle-publication",
     ].includes(command);
     const needsInput = confirmed || command === "verify";
     if (confirmed && (!argument || confirmation !== "--confirm"))
@@ -64,9 +71,13 @@ async function run() {
         }
         if (command === "review") return await reviewAccess(db);
         if (command === "review-charges") return await chargeReview(db);
+        if (command === "review-publications")
+            return await publicationReview(db);
         const selection = JSON.parse(await readFile(argument!, "utf8"));
         if (command === "approve-charges")
             return await confirmCharges(db, selection);
+        if (command === "settle-publication")
+            return await settlePublication(db, selection);
         if (command === "settle-order")
             return await settleRecovered(db, selection);
         await resumeAccess(

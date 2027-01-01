@@ -52,7 +52,8 @@ async function moveProject(
     // before reconciliation would leave no authorized receipt recorder.
     const unsettled = await client.query(
         `select from publication_approvals p join items i on i.id=p.item_id
-        where i.project_id=$1 and i.private and p.status in ('pending','unknown') limit 1`,
+        where i.project_id=$1 and i.private and p.status in ('pending','unknown')
+        union all select from publication_holds where project_id=$1 and private limit 1`,
         [projectId],
     );
     if (unsettled.rowCount)

@@ -719,10 +719,15 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                     </button>
                 </div>
             )}
+            {item.publicationHold && (
+                <p className="notice" role="status">
+                    恢复点后有未决发布。请宿主管理员核对原操作，核销前不能变更事项或移交私有发布。
+                </p>
+            )}
             <div
                 key={resetKey}
                 ref={forms}
-                inert={writing}
+                inert={writing || item.publicationHold}
                 onSubmitCapture={(event) => {
                     const form = event.target;
                     if (
@@ -814,7 +819,7 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                     itemId={item.id}
                 />
             )}
-            <HandoffPanel {...team} />
+            {!item.publicationHold && <HandoffPanel {...team} />}
             <details className="section activity">
                 <summary>
                     <History />

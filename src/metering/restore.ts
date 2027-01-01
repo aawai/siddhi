@@ -5,6 +5,8 @@ import { Rejection, transaction } from "../write.ts";
 import { failure } from "../database/storage.ts";
 import { verifyJournal } from "./journal.ts";
 import type { Meter } from "./budgets.ts";
+import { revokeDeliveries } from "../execution/revocation.ts";
+import { matchDeliveries } from "../delivery/recovery.ts";
 
 type FrozenVersion = {
     id: string;
@@ -19,6 +21,9 @@ export type RecoveryOutcome = {
     disabledNodes: string[];
     disabledCapabilities: string[];
     registeredVersions?: FrozenVersion[];
+    missingAgreements?: string[];
+    closedPublications?: number;
+    heldPublications?: number;
     roleChanges?: { workspaceId: string; userId: string; role: string }[];
     revokedUsers: string[];
     previousGeneration: number;
@@ -251,9 +256,9 @@ async function applyAuthority(stage: PoolClient, authority: Authority) {
     // A later transfer to a snapshot member is not a membership revocation.
     // Only current roles on existing memberships are eligible for approval.
     const roles = JSON.stringify(authority.roles);
-    await stage.query(
+    const removed = await stage.query<{ workspaceId: string; userId: string }>(
         `update members m set active=false where active and (exists(select from accounts a where a.id=m.user_id and a.disabled_at is not null)
-        or not exists(select from jsonb_to_recordset($1::jsonb) g(workspace_id uuid,user_id uuid) where g.workspace_id=m.workspace_id and g.user_id=m.user_id))`,
+        or not exists(select from jsonb_to_recordset($1::jsonb) g(workspace_id uuid,user_id uuid) where g.workspace_id=m.workspace_id and g.user_id=m.user_id)) returning workspace_id as "workspaceId", user_id as "userId"`,
         [roles],
     );
     const changed = await stage.query<{
@@ -266,11 +271,20 @@ async function applyAuthority(stage: PoolClient, authority: Authority) {
         returning m.workspace_id as "workspaceId",m.user_id as "userId",m.role`,
         [roles],
     );
-    await stage.query(
+    const grants = await stage.query<{
+        workspaceId: string;
+        projectId: string;
+        userId: string;
+    }>(
         `delete from project_members m where not exists(select from jsonb_to_recordset($1::jsonb) g(project_id uuid,user_id uuid) where g.project_id=m.project_id and g.user_id=m.user_id)
-        or not exists(select from members x where x.user_id=m.user_id and x.workspace_id=m.workspace_id and x.active)`,
+        or not exists(select from members x where x.user_id=m.user_id and x.workspace_id=m.workspace_id and x.active) returning workspace_id as "workspaceId",project_id as "projectId",user_id as "userId"`,
         [JSON.stringify(authority.projects)],
     );
+    await revokeDeliveries(stage, [
+        ...dropped.rows.map((row) => ({ userId: row.id })),
+        ...removed.rows,
+        ...grants.rows,
+    ]);
     // If the private project changed hands after the backup, only the
     // verified successor's new grant is eligible for explicit CLI approval.
     const added = await stage.query<{ projectId: string; userId: string }>(
@@ -486,6 +500,7 @@ export async function matchRetired(
                     disabledCapabilities: authority?.disabledCapabilities ?? [],
                     roleChanges,
                     ...(await holdLateActions(stage, authority)),
+                    ...(await matchDeliveries(old, stage, db.generation)),
                     successorGrants,
                     revokedUsers,
                     registeredVersions: authority?.registeredVersions ?? [],

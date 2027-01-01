@@ -60,7 +60,7 @@ async function watermark(
         `${visibility} select coalesce((select e.seq from inbox_events e join outbox o on o.id=e.outbox_id
             join installation using (generation) join audit a on a.id=o.audit_id
             where ${relevant} order by e.seq desc limit 1),0) as cursor,
-        array(select p.id from projects p where p.workspace_id=$1 and p.archived_at is null
+        array(select p.id::text||':'||(p.owner_id=$2)::text from projects p where p.workspace_id=$1 and p.archived_at is null
              and (not p.private or exists(select from project_members pm where pm.project_id=p.id and pm.user_id=$2)) order by p.id) grants,
         (select bit_xor(hashtextextended(id::text,0)) from visible_items) visible,
         (select bit_xor(hashtextextended(e.id::text,0)) from visible_items i ${pendingRequest}) requests,

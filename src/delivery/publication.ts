@@ -14,9 +14,9 @@ type Publish = Extract<
 // A pending approval may already have caused an external effect. Never
 // replace the candidate, even on timeout, until a human reconciles it.
 export async function requireSettled(client: PoolClient, item: Item) {
-    if (!item.acceptedId) return;
     const pending = await client.query(
-        `select from publication_approvals where item_id=$1 and status in ('pending','unknown')`,
+        `select from publication_approvals where item_id=$1 and status in ('pending','unknown')
+        union all select from publication_holds where item_id=$1 limit 1`,
         [item.id],
     );
     if (pending.rowCount)
@@ -77,6 +77,7 @@ export async function publication(
              where not safe_mode and $8::timestamptz>clock_timestamp() and $8::timestamptz<=clock_timestamp()+interval '24 hours'
                 and not exists(select from publication_approvals p join publication_receipts r on r.approval_id=p.id
                     where p.round_id=$4 and r.outcome='success')
+                and not exists(select from recovered_publications where round_id=$4 and outcome='success')
              returning id`,
             [
                 item.workspaceId,
