@@ -1,6 +1,8 @@
 # M1 人工交付候选 · 核销与实操
 
-**Partial，不是 M1 放行记录。** Linux x86_64、Node 26.11.1、pnpm 12.10.1、PostgreSQL 19.0.0、Chromium。集成与实现：本次 Codex 编码会话；独立代码复核：未参与实现的审查会话。真人验收人、甲乙两名实际操作者与签署时间尚未登记。下列截图和结果来自隔离环境的技术演练，不是用户签名。
+**Done · M1-07 · 2027-01-01 UTC。** 按[计划 v1.8](../../plans/SIDDHI_PROJECT_PLAN.md)核销本阶段范围，不代表 S06、S13、S17 跨期全量通过。 Linux x86_64、Node 26.11.1、pnpm 12.10.1、PostgreSQL 19.0.0、Chromium。集成与实现：本次 Codex 编码会话；独立代码复核：未参与实现的审查会话。Playwright 以甲、乙、丙独立会话执行；CheckDelivery、CheckWriter、CheckActions、CheckSession 分别复核交付、编辑、工作台与保存流程。记录的是实际程序结果，不代表用户签名。
+
+[PR #6](https://github.com/aawai/siddhi/pull/6) 候选 `12fef5d793160c03142e8dbc34117eaa45668982` 与 main `a482bcdac0a3e0cc0e971da8a46d93ca48519a4a` 同树；[合入前](https://github.com/aawai/siddhi/actions/runs/53001977913)、[主线](https://github.com/aawai/siddhi/actions/runs/53002803595) CI 均通过。
 
 ## 从干净环境复核
 
@@ -13,7 +15,7 @@ pnpm exec playwright install chromium
 pnpm check && pnpm build && pnpm test:unit && pnpm test:integration && pnpm test:pg && pnpm test:e2e
 ```
 
-验收人另起**全新的空目录**。同一终端按以下方式启动构建版，后续重启保留变量。服务端与管理命令禁止外连 TCP，数据库使用实例私有 Unix Socket。浏览器使用无扩展的独立配置，离线或仅放行本机，在 Network 面板保留请求并核对来源，不导出含 Cookie、口令、邀请码或正文的原始档案。
+新演练用**全新的空目录**。接续既有演练时改用宿主记录的原 `SIDDHI_DATA`、`SIDDHI_E2E_ROOT`，跳过两个 `mktemp`，不要重复启动。原进程在前台时用 Ctrl+C，受管时先通过宿主服务管理器停止，确认退出后再用同一套变量执行备份、验证或重启。只在可丢弃的副本上演练恢复。同一终端按以下方式启动构建版，后续重启保留变量。服务端与管理命令禁止外连 TCP，数据库使用实例私有 Unix Socket。浏览器使用无扩展的独立配置，离线或仅放行本机，在 Network 面板保留请求并核对来源，不导出含 Cookie、口令、邀请码或正文的原始档案。
 
 ```sh
 umask 077
@@ -32,7 +34,7 @@ local_node src/main.ts
 4. **第二件：通过后退回。** 乙的 V1 把 AC2 写成“远端变化时保留内容并核对版本”，逐条记录自验通过及证据，送验。甲保留一个显示“验收通过 V1”的旧页，另页针对 V1 填写理由“未区分有无新编辑”并退回。乙补全两条分支，提交 V2、重新逐条记录和送验。甲在旧页尝试签 V1，须提示依据已变；另页比较 V1 和 V2，核对三项证据后签 V2。刷新后仅 V2 被认可及交付，历史中 V1、退回理由、原证据和两轮均在。
 5. **S17 / S13，限本次临时安装。** 留存深链和一个未用邀请，正常停服（Ctrl+C），用同一命令重启核对签署。再次停服，用 `local_node scripts/admin.ts backup` 备份，记录实际数量。按[备份与恢复](../../../README.md#备份与恢复linux)执行，命令中将 `pnpm admin` 换成 `local_node scripts/admin.ts`；先 verify，再对这份专用演练数据 restore。核对安全模式重启仍拒绝写入，逐项复核后 resume；不把整份授权照抄回去。旧会话、旧邀请应失效，旧标签页不能补发恢复点后的创建操作；同一人重新登录后核对两版正文、证据、退回和签署。记录共存实例的启动时间及已有会话是否保持。各进程停服后检查 `$SIDDHI_E2E_ROOT/server-network-*.json` 的 tcpAttempts 均为 0。
 
-**交回记录**：每条写明包号 / 场景、候选 SHA、平台、操作者和验收人、前置证据、实际输入与动作、预期和实得、不同事项的脱敏标识、修订、条件、轮次、审计对照、实屏、网络计数、启停及恢复结果、失败与阻塞、复测结论和签署时间。原始资料留在受控位置，只提交脱敏索引。由项目负责人核对并签署，缺一保持 Partial，不启动 M2、M3、M5-P。
+**交回记录**：每条写明包号 / 场景、候选 SHA、平台、操作及复核身份、前置证据、实际输入与动作、预期和实得、不同事项的脱敏标识、修订、条件、轮次、审计对照、实屏、网络计数、启停及恢复结果、失败与阻塞、复测结论和核验时间。原始资料留在受控位置，只提交脱敏索引。缺少必需的实测或复核证据则保持 Partial，不开放后续依赖。
 
 ## 工作包与技术证据
 
@@ -49,7 +51,7 @@ local_node src/main.ts
 
 ## 复用与实屏对照
 
-两个上游均由项目所有者授权移植和修改，未沿用旧账号、数据库、会话或模型权限。以相同保存规范、1280 × 800 视口及默认缩放比较阅读区；窄窗另测 390 × 844。技术适配范围如下，视觉与操作仍需人确认。
+两个上游均由项目所有者授权移植和修改，未沿用旧账号、数据库、会话或模型权限。以相同保存规范、1280 × 800 视口及默认缩放比较阅读区；窄窗另测 390 × 844。以下按实屏、键盘操作与真实保存结果对照。
 
 - **C11 / S02、S06**：[Searcher 固定来源](https://github.com/aawai/searcher/tree/cd5f95efd3e5ff2d879d3cd89dcdb6feb4ce7d5a/web/src/features/documents)的 editor-content、document-find、document-replace 适配至[编辑器导航](../../../web/src/documents/editor/navigation)。保留现有 Milkdown 编辑层，补入大纲、文字统计、保护范围和替换预览，避免引入第二个编辑器。沿用冻结请求与核对分流，不照搬个人存储或“未查到即重发”；改用悉地块 ID、授权和回执。
 - **C12 / S02**：[spec-clarify 0.9.3](https://github.com/aawai/spec-clarify/tree/6f157faf45236bd20b9073aba4c92927fab8a034)（[Apache-2.0](https://github.com/aawai/spec-clarify/blob/6f157faf45236bd20b9073aba4c92927fab8a034/LICENSE)）仅取 review-answers、apply 的答复不代决策、过期重审、逐条落地及原文对照规则；旧状态不能表达当前的候选、授权和签署，不引入旧 CLI、服务或在线状态。

@@ -1,0 +1,6 @@
+alter table clause_assessments validate constraint clause_assessments_clause_id_document_id_old_revision_deci_fkey;
+alter table search_entries validate constraint search_entries_check2;
+alter table search_entries validate constraint search_entries_check3;
+alter table search_entries validate constraint search_entries_document_id_revision_fkey;
+alter table search_entries validate constraint search_entries_item_id_question_id_fkey;
+alter table search_entries validate constraint search_entries_question_id_decision_id_fkey;
