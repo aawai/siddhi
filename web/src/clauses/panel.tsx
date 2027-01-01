@@ -20,6 +20,7 @@ import { useLogin } from "../identity/session.tsx";
 import { ApiError, message } from "../api.ts";
 import { Form, Notice } from "../ui.tsx";
 import { when, type Place } from "../resource.tsx";
+import { ConditionPanel } from "../reviews/conditions.tsx";
 import "./panel.css";
 
 type PickerProps = {
@@ -271,15 +272,19 @@ type PanelProps = {
 export function ImpactPanel(props: PanelProps) {
     const [open, setOpen] = useState(false);
     return (
-        <details
-            className="clause-panel"
-            onToggle={(e) => {
-                if (e.currentTarget === e.target) setOpen(e.currentTarget.open);
-            }}
-        >
-            <summary>条款与影响</summary>
-            {open && <Report key={props.item.revision} {...props} />}
-        </details>
+        <>
+            <ConditionPanel {...props} />
+            <details
+                className="clause-panel"
+                onToggle={(e) => {
+                    if (e.currentTarget === e.target)
+                        setOpen(e.currentTarget.open);
+                }}
+            >
+                <summary>条款与影响</summary>
+                {open && <Report key={props.item.revision} {...props} />}
+            </details>
+        </>
     );
 }
 function Report({ item, place, onChanged }: PanelProps) {

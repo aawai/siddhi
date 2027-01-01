@@ -132,7 +132,13 @@ const tables = {
     attachments: `select * from vf order by id`,
     receipts: `select id,actor_id,command,operation_id,resource_id,result->'revision' as revision,created_at from receipts
         where workspace_id=$1 and actor_id=$2 and resource_id in (
-        select id from vd union all select id from vi union all select id from vf union all select id from vm union all select id from vc) order by id`,
+        select id from vd union all select id from vi union all select id from vf union all select id from vm union all select id from vc)
+        and (command <> 'item.propose' or not exists (
+            select from knowledge_instances k join agreements a on a.id=k.agreement_id
+            join knowledge_templates t on t.id=k.template_id
+            where k.operation_id=receipts.operation_id and a.item_id=receipts.resource_id and a.author_id=receipts.actor_id
+            and not exists (select from vd where vd.id=t.document_id)
+        )) order by id`,
     history: `select id,actor_id,command,resource_id,created_at,details->'revision' as revision from audit
         where workspace_id=$1 and resource_id in (select id from vd union all select id from vi union all select id from vf)
         and (command not in ('item.handoff','item.transferOwner') or details->>'handoffId' in (select id::text from vh)) order by id`,

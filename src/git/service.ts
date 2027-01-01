@@ -115,11 +115,14 @@ export async function validatedRevision(
     client: PoolClient,
     itemId: string,
     revisionId: string,
-    runId?: string,
-    paths?: GitPaths,
+    {
+        runId,
+        paths,
+        lock = true,
+    }: { runId?: string; paths?: GitPaths; lock?: boolean } = {},
 ): Promise<GitRevision> {
     const { rows } = await client.query<GitRevision>(
-        `select ${revisionFields} from git_revisions where item_id=$1 and id=$2 for share`,
+        `select ${revisionFields} from git_revisions where item_id=$1 and id=$2 ${lock ? "for share" : ""}`,
         [itemId, revisionId],
     );
     const parsed = gitRevision.safeParse(rows[0] ?? notFound());
@@ -128,7 +131,7 @@ export async function validatedRevision(
     const { checkoutId, baseline, commit, digest, patch, files, actorId } =
         revision;
     if (sha256(patch) !== digest) corrupt();
-    const checkout = await loadCheckout(client, itemId, checkoutId, true);
+    const checkout = await loadCheckout(client, itemId, checkoutId, lock);
     if (paths) requireRemote(checkout.repository);
     if (checkout.baseline !== baseline) corrupt();
     const proof = await client.query<{ allowed: boolean }>(
@@ -137,7 +140,7 @@ export async function validatedRevision(
          from audit source
          where workspace_id=(select workspace_id from items where id=$1)
            and resource_id=$2 and actor_id=$3 and command in ('git.write','execution.git')
-           and details @> $4::jsonb for share`,
+           and details @> $4::jsonb ${lock ? "for share" : ""}`,
         [
             itemId,
             revisionId,
@@ -170,7 +173,7 @@ export async function validateGitRevision(
     runId?: string,
 ): Promise<GitRevision> {
     await authorizeItem(client, actorId, itemId, true);
-    return validatedRevision(client, itemId, revisionId, runId, paths);
+    return validatedRevision(client, itemId, revisionId, { runId, paths });
 }
 export async function overview(
     client: PoolClient,

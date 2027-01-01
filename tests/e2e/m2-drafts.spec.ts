@@ -309,6 +309,8 @@ test("S06 历史恢复保留在用块，退役块换新编号，比较后竞写�
     context,
 }) => {
     await ownerLogin(page);
+    // Miss invalidations to exercise a real compare/write race.
+    await page.route("**/documents/*/live?*", (route) => route.abort());
     const path = await create(page);
     await editor(page).click();
     await page.keyboard.press("Control+End");

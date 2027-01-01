@@ -1,8 +1,15 @@
 import { useRef, useState } from "react";
+import { useLogin } from "../identity/session.tsx";
+import { useKnowledgeDenial } from "../knowledge/disclosure.tsx";
 import { canCommand } from "../../../shared/transitions.ts";
 import { when } from "../resource.tsx";
 import { Form } from "../ui.tsx";
 import { ClausePicker } from "../clauses/panel.tsx";
+import {
+    AgreementTemplate,
+    TemplateChooser,
+    type Selection,
+} from "../knowledge/templates.tsx";
 import {
     DeliveryTerms,
     RuleEditor,
@@ -119,6 +126,10 @@ function Snapshot({
                 </p>
                 {s.verifierId && <p>独立验证人：{person(s.verifierId)}</p>}
                 <p className="prose-text">交付终点：{endpointLabel(s)}</p>
+                <AgreementTemplate
+                    itemId={item.id}
+                    agreementId={agreement.id}
+                />
                 {!!s.signerIds?.length && (
                     <p>
                         会签人：{s.signerIds.map(person).join("、")}
@@ -205,7 +216,9 @@ function Draft({
     members,
     base,
     active,
+    selection,
 }: Pick<StandardProps, "item" | "send" | "members"> & {
+    selection?: Selection;
     base?: Agreement;
     active?: Agreement;
 }) {
@@ -213,11 +226,14 @@ function Draft({
         key: number;
         clauseIds?: string[];
         condition?: Agreement["conditions"][number];
+        check?: string;
     };
     const [rows, setRows] = useState<Row[]>(() =>
-        base
-            ? base.conditions.map((condition, key) => ({ key, condition }))
-            : [{ key: 0 }],
+        selection
+            ? selection.rules.checks.map((check, key) => ({ check, key }))
+            : base
+              ? base.conditions.map((condition, key) => ({ key, condition }))
+              : [{ key: 0 }],
     );
     const [signers, setSigners] = useState(() =>
         (base?.snapshot.signerIds ?? []).map((id, key) => ({ id, key })),
@@ -238,6 +254,12 @@ function Draft({
             onSubmit={(data) =>
                 send({
                     type: "propose",
+                    template: selection
+                        ? {
+                              templateId: selection.templateId,
+                              version: selection.version,
+                          }
+                        : undefined,
                     sourceRevision: item.source?.revision ?? null,
                     assigneeId: String(data.get("执行人")),
                     acceptorId: String(data.get("验收人")),
@@ -249,16 +271,20 @@ function Draft({
                     scope: String(data.get("scope")),
                     exclusions: String(data.get("exclusions")),
                     preserve: String(data.get("preserve")),
-                    conditions: rows.map(({ key, condition, clauseIds }) => ({
-                        ...readRule(data, key),
-                        clauseIds: clauseIds ?? condition?.clauseIds ?? [],
-                        ...(condition &&
-                        active?.conditions.some((c) => c.id === condition.id)
-                            ? { id: condition.id }
-                            : {}),
-                        body: String(data.get(`body-${key}`)),
-                        required: data.has(`required-${key}`),
-                    })),
+                    conditions: rows.map(
+                        ({ key, condition, clauseIds, check }) => ({
+                            ...(!check ? readRule(data, key) : {}),
+                            clauseIds: clauseIds ?? condition?.clauseIds ?? [],
+                            ...(condition &&
+                            active?.conditions.some(
+                                (c) => c.id === condition.id,
+                            )
+                                ? { id: condition.id }
+                                : {}),
+                            body: String(data.get(`body-${key}`)),
+                            required: !!check || data.has(`required-${key}`),
+                        }),
+                    ),
                 })
             }
         >
@@ -343,20 +369,23 @@ function Draft({
                     {labels[field]}
                     <textarea
                         name={field}
+                        readOnly={!!selection}
                         maxLength={10000}
                         rows={2}
-                        defaultValue={base?.snapshot[field]}
+                        defaultValue={
+                            selection?.rules[field] ?? base?.snapshot[field]
+                        }
                     />
                 </label>
             ))}
             <p className="meta">
                 每条条件写明检查方法和所需证据，至少保留一条必需条件。
             </p>
-            {rows.map(({ key, condition, clauseIds }, i) => (
+            {rows.map(({ key, condition, clauseIds, check }, i) => (
                 <div key={key}>
                     <div className="row wrap between">
                         <label htmlFor={`condition-${key}`}>AC{i + 1}</label>
-                        {rows.length > 1 && (
+                        {!check && rows.length > 1 && (
                             <button
                                 type="button"
                                 className="quiet meta"
@@ -376,14 +405,19 @@ function Draft({
                         required
                         rows={2}
                         maxLength={100000}
-                        defaultValue={condition?.body}
+                        defaultValue={check ?? condition?.body}
+                        readOnly={!!check}
                     />
-                    <RuleEditor
-                        row={key}
-                        index={i + 1}
-                        condition={condition}
-                        members={members}
-                    />
+                    {check ? (
+                        <p className="meta">模板检查 · 必需 · 不可豁免</p>
+                    ) : (
+                        <RuleEditor
+                            row={key}
+                            index={i + 1}
+                            condition={condition}
+                            members={members}
+                        />
+                    )}
                     <ClausePicker
                         item={item}
                         value={clauseIds ?? condition?.clauseIds ?? []}
@@ -402,6 +436,7 @@ function Draft({
             <button
                 type="button"
                 data-conditions-changed={
+                    !!selection ||
                     (!!base && base.status === "superseded") ||
                     rows.length !== (base?.conditions.length ?? 1) ||
                     rows.some((row, i) => row.key !== i || !!row.clauseIds) ||
@@ -431,6 +466,18 @@ export function AgreementEditor({
         (a) => a.status === "draft" || a.status === "pending",
     );
     const [reuse, setReuse] = useState<string>();
+    const [selection, setSelection] = useState<Selection>();
+    const { session } = useLogin();
+    const deny = useKnowledgeDenial();
+    if (
+        selection?.projectId &&
+        !session.workspaces
+            .find((w) => w.id === item.workspaceId)
+            ?.projects.some((project) => project.id === selection.projectId)
+    ) {
+        setSelection(undefined);
+        setEditing(false);
+    }
     const base = proposal ?? active;
     const draftBase =
         item.agreements.find((a) => a.id === reuse) ??
@@ -541,6 +588,15 @@ export function AgreementEditor({
                 ))}
             {open && !blocked && owner && (
                 <>
+                    {!editing && (
+                        <TemplateChooser
+                            itemId={item.id}
+                            choose={(entry) => {
+                                setSelection(entry);
+                                setEditing(true);
+                            }}
+                        />
+                    )}
                     {!editing && previous.length > 0 && (
                         <details className="extra">
                             <summary>沿用旧约定文稿</summary>
@@ -565,6 +621,7 @@ export function AgreementEditor({
                         aria-expanded={editing}
                         onClick={() => {
                             setReuse(undefined);
+                            setSelection(undefined);
                             setEditing(!editing);
                         }}
                     >
@@ -574,7 +631,13 @@ export function AgreementEditor({
                               ? "重拟约定"
                               : "起草约定"}
                     </button>
-                    {editing && draftBase && (
+                    {editing && selection && (
+                        <p role="status" className="meta">
+                            已带入模板 V{selection.version}
+                            。保留原有范围和必需检查，可添加补充条件。请核对角色后保存草案。
+                        </p>
+                    )}
+                    {editing && !selection && draftBase && (
                         <p className="meta">
                             沿用 A{draftBase.version}{" "}
                             的文稿。请核对当前执行人、签署人和条款，保存后生成新版。
@@ -582,12 +645,19 @@ export function AgreementEditor({
                     )}
                     {editing && (
                         <Draft
-                            base={draftBase}
+                            base={selection ? undefined : draftBase}
+                            selection={selection}
                             active={active}
                             item={item}
                             members={members}
                             send={async (intent) => {
-                                await send(intent);
+                                try {
+                                    await send(intent);
+                                } catch (error) {
+                                    if (selection) await deny(error);
+                                    throw error;
+                                }
+                                setSelection(undefined);
                                 setReuse(undefined);
                                 setEditing(false);
                             }}

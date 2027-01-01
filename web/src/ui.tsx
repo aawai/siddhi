@@ -105,6 +105,7 @@ export function Form({
     submit,
     children,
     danger = false,
+    submitDisabled = false,
     replacesForms = false,
     className = "stack",
 }: {
@@ -112,6 +113,7 @@ export function Form({
     submit: string;
     children?: ReactNode;
     danger?: boolean;
+    submitDisabled?: boolean;
     replacesForms?: boolean;
     className?: string;
 }) {
@@ -120,7 +122,7 @@ export function Form({
     const setDialogBusy = useContext(DialogBusy);
     async function handle(event: SubmitEvent<HTMLFormElement>) {
         event.preventDefault();
-        if (pending) return;
+        if (pending || submitDisabled) return;
         setPending(true);
         setDialogBusy?.(true);
         setError("");
@@ -146,7 +148,7 @@ export function Form({
             <button
                 className={danger ? "danger" : "primary"}
                 type="submit"
-                disabled={pending}
+                disabled={pending || submitDisabled}
             >
                 {pending ? "处理中…" : submit}
             </button>

@@ -155,14 +155,16 @@ function Draft({ board }: { board: StudioBoard }) {
     );
 }
 
-function Sources({
+export function Sources({
     board,
     shot,
     media,
+    version,
 }: {
     board: StudioBoard;
     shot: StudioShot;
     media: References;
+    version?: string;
 }) {
     const comic = board.kind === "comic";
     const source = media.input(
@@ -173,7 +175,9 @@ function Sources({
     const [show, setShow] = useState(false);
     return (
         <details onToggle={(e) => setShow(e.currentTarget.open)}>
-            <summary>核对原稿、图层与配音 · {shot.id}</summary>
+            <summary>
+                {version && version + " · "}核对原稿、图层与配音 · {shot.id}
+            </summary>
             {show && (
                 <div className="cut-section">
                     <p>

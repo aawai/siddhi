@@ -1,0 +1,38 @@
+.signal-panel,
+.signal-filters {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--panel-gap);
+    margin-block-start: var(--panel-gap);
+    overflow-wrap: anywhere;
+}
+.signal-panel p,
+.signal-panel .mail-list,
+.signal-filters {
+    margin: 0;
+}
+.signal-filters {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+.signal-panel label,
+.signal-panel select,
+.signal-panel input {
+    min-width: 0;
+    max-width: 100%;
+}
+.signal-options {
+    padding-block: var(--panel-gap);
+    border-block: 1px solid var(--border);
+}
+.signal-options pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    background: var(--tint);
+    padding: var(--panel-gap);
+}
+.signal-options summary {
+    cursor: pointer;
+}
+.signal-panel .mail-list {
+    max-height: 36dvh;
+}

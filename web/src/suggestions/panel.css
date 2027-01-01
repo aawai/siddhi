@@ -1,0 +1,22 @@
+.suggestion-panel,
+.suggestion-panel :is(section, .stack, label, input) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.suggestion-panel summary {
+    cursor: pointer;
+    padding-block: 0.6rem;
+}
+.suggestion-panel section {
+    border-block-start: 1px solid currentColor;
+    padding-block: 0.85rem;
+}
+.suggestion-panel .prose-text {
+    white-space: pre-wrap;
+    max-height: 14rem;
+    overflow: auto;
+}
+.suggestion-panel :is(ins, del) {
+    text-decoration-thickness: 0.08em;
+}

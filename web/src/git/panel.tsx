@@ -12,6 +12,7 @@ import { planningScope, ReadResult, useRead } from "../planning/read.tsx";
 import { when } from "../resource.tsx";
 import { Notice } from "../ui.tsx";
 import { GitEditor, statuses, type Editor } from "./editor.tsx";
+import { RecoveredBranches, SourceTools } from "./source.tsx";
 import "./panel.css";
 
 type Props = {
@@ -194,7 +195,13 @@ function Review({
     );
 }
 
-function Workspace({ item, reload, onCheckout }: Props) {
+function Workspace({
+    item,
+    reload,
+    onCheckout,
+    recoveryDenied,
+    denyRecovery,
+}: Props & { recoveryDenied: boolean; denyRecovery: () => void }) {
     const path = `/items/${item.id}/git`;
     const [editor, edit] = useState<Editor>();
     const [checkoutId, selectBase] = useState<string>();
@@ -289,6 +296,20 @@ function Workspace({ item, reload, onCheckout }: Props) {
                                     </button>
                                 )}
                             </div>
+                            {recoveryDenied ? (
+                                <p role="status">
+                                    恢复记录访问权限已变化，请先核对最新事项。
+                                </p>
+                            ) : (
+                                <RecoveredBranches
+                                    key={item.revision}
+                                    item={item}
+                                    denied={() => {
+                                        denyRecovery();
+                                        void refreshItem();
+                                    }}
+                                />
+                            )}
                             {base ? (
                                 <>
                                     <label>
@@ -331,6 +352,21 @@ function Workspace({ item, reload, onCheckout }: Props) {
                                             {base.paths.deny.join("、") || "无"}
                                         </p>
                                     </div>
+                                    <SourceTools
+                                        key={base.id + ":" + item.revision}
+                                        item={item}
+                                        base={base}
+                                        canCheckout={
+                                            canWrite &&
+                                            repositories.includes(
+                                                base.repository,
+                                            )
+                                        }
+                                        denied={() => {
+                                            load.reload();
+                                            void refreshItem();
+                                        }}
+                                    />
                                     {canWrite &&
                                         base.paths.allow.length > 0 &&
                                         repositories.includes(
@@ -445,6 +481,10 @@ function Workspace({ item, reload, onCheckout }: Props) {
 
 export function GitPanel(props: Props) {
     const [open, setOpen] = useState(false);
+    // A draft can keep the stale owner revision mounted after a handoff.
+    // Keep the denial outside both the overview request and the disclosure.
+    const [deniedFor, setDeniedFor] = useState<string>();
+    const version = props.item.id + ":" + props.item.revision;
     const { session } = useLogin();
     const workspace =
         open &&
@@ -461,6 +501,8 @@ export function GitPanel(props: Props) {
             {workspace && (
                 <Workspace
                     key={props.item.id + planningScope(workspace)}
+                    recoveryDenied={deniedFor === version}
+                    denyRecovery={() => setDeniedFor(version)}
                     {...props}
                 />
             )}

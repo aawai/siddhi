@@ -33,6 +33,7 @@ import { materials, validateOutput } from "./materials.ts";
 import { requireCurrentGrant } from "./revocation.ts";
 import { checkAdmission, requireSettled } from "./orders.ts";
 import { stale } from "./policy.ts";
+import { requireMethod, requireMethodDispatch } from "../methods/policy.ts";
 import {
     actionFields,
     active,
@@ -44,6 +45,25 @@ import {
     type Action,
 } from "./store.ts";
 
+// The queue clock and history must agree with requireMethod, including
+// the direct dependencies that ready() validates again before every claim.
+function methodIssue(alias: "a" | "prior") {
+    return `case when ${alias}.plan ? 'method' then (
+    select case
+        when exists(select from execution_method_revocations v where v.action_id=${alias}.id) then '原方法行动授权已撤销，请重新创建行动'
+        when m.epoch<>s.generation then '恢复后请重新核准方法并创建行动'
+        when m.source_revision<>d.revision then '方法来源修订已变化，请核准新版并重新创建行动'
+        when exists(select from execution_methods newer where newer.document_id=m.document_id and newer.version>m.version and newer.approved_at is not null) then '方法已有新核准版，请按新版重新创建行动'
+        when cap.disabled_at is not null then '方法绑定的能力已停用，请重新选择能力'
+    end from execution_methods m join documents d on d.id=m.document_id
+    join execution_capabilities cap on cap.id=m.capability_id cross join installation s
+    where m.id=(${alias}.plan->'method'->>'id')::uuid
+ ) end`;
+}
+const methodProblem = methodIssue("a");
+const dependencyProblem = `exists(select from jsonb_array_elements_text(a.plan->'dependsOn') dep(id)
+    join execution_actions prior on prior.id=dep.id::uuid and prior.item_id=a.item_id
+    where ${methodIssue("prior")} is not null)`;
 export async function overview(
     client: PoolClient,
     actorId: string,
@@ -51,14 +71,19 @@ export async function overview(
 ): Promise<ExecutionOverview> {
     const item = await getItem(client, actorId, itemId);
     const handoffs = await itemHandoffs(client, actorId, itemId);
-    const { rows } = await client.query<Action>(
-        `select ${actionFields} from execution_actions a where a.item_id=$1 order by a.id desc`,
+    const { rows } = await client.query<
+        Action & { problem: string | null; dependency: boolean }
+    >(
+        `select ${actionFields},${methodProblem} as problem,${dependencyProblem} as dependency from execution_actions a where a.item_id=$1 order by a.id desc`,
         [itemId],
     );
     const actions: ActionView[] = [];
     for (const action of rows) {
         const { id, revision, state, candidateId, plan } = action;
         const missing: string[] = [];
+        if (action.problem) missing.push(action.problem);
+        if (action.dependency)
+            missing.push("前置行动的方法已失效，请重新核对前置成果并创建行动");
         let readable = true;
         try {
             await materials(client, actorId, item, plan, false);
@@ -131,12 +156,11 @@ export async function overview(
 }
 // External reassignments and internal corrections consume the same attempt,
 // deadline, scope and budget envelope. No resume after an unresolved effect.
-export async function queueRetry(
+export async function retryTarget(
     client: PoolClient,
     item: Item,
     action: Action,
     run: RunView,
-    entry: Parameters<typeof queue>[4],
     target?: Pick<RunCommand, "executor" | "nodeId">,
 ) {
     if (
@@ -152,14 +176,26 @@ export async function queueRetry(
     );
     if (latest.rowCount) stale();
     await validateBase(client, item, action);
-    const plan = await assignedPlan(client, action, run);
+    let plan = await assignedPlan(client, action, run);
     if (target) {
         if (!target.nodeId || target.nodeId === run.nodeId)
             invalid("请选择其他节点");
-        plan.nodeId = target.nodeId;
-        plan.executor = target.executor ?? plan.executor;
+        plan = {
+            ...plan,
+            nodeId: target.nodeId,
+            executor: target.executor ?? plan.executor,
+        };
     }
     const cap = await assignment(client, item, plan);
+    if (plan.method)
+        await requireMethodDispatch(
+            client,
+            item,
+            plan,
+            action.epoch,
+            cap.definition,
+            action.id,
+        );
     if (!(await ready(client, item, plan))) stale();
     await checkScope(client, item, plan);
     await checkAdmission(
@@ -170,6 +206,17 @@ export async function queueRetry(
         action.epoch,
         action.id,
     );
+    return plan;
+}
+export async function queueRetry(
+    client: PoolClient,
+    item: Item,
+    action: Action,
+    run: RunView,
+    entry: Parameters<typeof queue>[4],
+    target?: Pick<RunCommand, "executor" | "nodeId">,
+) {
+    const plan = await retryTarget(client, item, action, run, target);
     return queue(client, action, plan.nodeId!, run.generation + 1, entry);
 }
 export async function control(
@@ -191,6 +238,19 @@ export async function control(
         { runId, itemId, input },
         async (id) => {
             if ((await load(client, id)).action.itemId !== item.id) notFound();
+            if (
+                action.plan.method &&
+                (type === "reassign" || type === "retry" || type === "answer")
+            ) {
+                await requireMethod(
+                    client,
+                    item,
+                    action.plan,
+                    action.plan.method,
+                    action.id,
+                );
+                await materials(client, actorId, item, action.plan, true);
+            }
         },
         async () => {
             if (run.revision !== input.revision) {
@@ -218,6 +278,7 @@ export async function control(
                     if (run.state !== "waiting" || run.answered)
                         invalid("当前没有待答问题");
                     await validateBase(client, item, action);
+                    if (!(await ready(client, item, action.plan))) stale();
                     await assignment(
                         client,
                         item,
@@ -315,6 +376,7 @@ export async function adopt(
                 invalid("只能人工采纳正式提交的待核对成果");
             if (item.revision !== input.revision) stale();
             await validateBase(client, item, action);
+            if (!(await ready(client, item, plan))) stale();
             const cap =
                 plan.capability.key === studioCapability.key
                     ? await assignment(client, item, plan)
@@ -462,7 +524,7 @@ export async function expireRuns(client: PoolClient) {
     const { rows } = await client.query<{
         id: string;
     }>(`select r.id from execution_runs r join execution_actions a on a.id=r.action_id join items i on i.id=a.item_id join execution_nodes n on n.id=r.node_id join execution_capabilities c on c.id=a.capability_id cross join installation s
-      where r.state in ('queued','claimed','running','waiting') and (exists(select from execution_revocations v where v.run_id=r.id) or r.deadline<=clock_timestamp() or r.expires_at<=clock_timestamp() or c.disabled_at is not null or not (${issuerAccess}) or n.expires_at<=clock_timestamp() or a.epoch<>s.generation or n.disabled_at is not null or i.archived_at is not null or i.revision<>(a.plan->>'revision')::integer)
+      where r.state in ('queued','claimed','running','waiting') and (${methodProblem} is not null or ${dependencyProblem} or exists(select from execution_revocations v where v.run_id=r.id) or r.deadline<=clock_timestamp() or r.expires_at<=clock_timestamp() or c.disabled_at is not null or not (${issuerAccess}) or n.expires_at<=clock_timestamp() or a.epoch<>s.generation or n.disabled_at is not null or i.archived_at is not null or i.revision<>(a.plan->>'revision')::integer)
       order by i.id,r.id limit 100 for no key update of i,r skip locked`);
     for (const row of rows) {
         const { run, action } = await load(client, row.id);

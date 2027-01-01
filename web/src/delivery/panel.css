@@ -8,6 +8,12 @@
 .delivery-panel .stack {
     gap: var(--panel-gap);
 }
+.delivery-patches .prose-text {
+    font:
+        var(--small)/1.6 ui-monospace,
+        monospace;
+    tab-size: 4;
+}
 .delivery-facts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));

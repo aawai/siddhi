@@ -17,7 +17,7 @@ jobs:
         if: >-
             github.event_name == 'workflow_dispatch' ||
             (github.event.pull_request.head.repo.full_name == github.repository &&
-            (github.head_ref == 'feat/m4-usability' || github.head_ref == 'feat/m5-studio') &&
+            (github.head_ref == 'feat/m4-usability' || github.head_ref == 'feat/m5-studio' || github.head_ref == 'feat/m6-collaboration') &&
             (github.event.pull_request.draft || github.event.action == 'ready_for_review'))
         runs-on: ubuntu-26.04
         timeout-minutes: 85

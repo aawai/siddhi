@@ -204,11 +204,15 @@ export async function requireDependencies(
     item: Item,
     actorId: string,
     signed: string[] = [],
+    conditionId?: string,
+    lock = true,
 ) {
     const snapshot: Dependency[] = [];
     const { rows } = await client.query<{ id: string }>(
-        "select target_id as id from item_edges where item_id=$1 and required",
-        [item.id],
+        `select e.target_id as id from item_edges e where e.item_id=$1 and e.required
+         and not exists (select from condition_exclusions x where x.agreement_id=$2 and x.condition_id=$3
+          and x.item_id=e.item_id and x.target_id=e.target_id and x.edge_created_at=e.created_at)`,
+        [item.id, item.agreementId, conditionId],
     );
     if (
         rows.length &&
@@ -216,7 +220,7 @@ export async function requireDependencies(
             client,
             actorId,
             rows.map((r) => r.id),
-            true,
+            lock,
             new Set(),
             snapshot,
             signed,

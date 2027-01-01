@@ -142,12 +142,14 @@ function ImageDialog({
 }
 
 export function RichTools({
+    onDialog,
     editor,
     documentId,
     accessError,
 }: {
     editor: Editor;
     documentId?: string;
+    onDialog: (open: boolean) => void;
     accessError: (reason: unknown, host: boolean) => void;
 }) {
     const { ctx } = editor;
@@ -157,7 +159,13 @@ export function RichTools({
     const { $from } = selection;
     const code = $from.parent.type.name === "code_block";
     const table = isInTable(state) ? selectedRect(state) : undefined;
-    const [dialog, setDialog] = useState<"image" | "code">();
+    const [dialog, setDialog] = useState<
+        "image" | { node: typeof state.doc; pos: number }
+    >();
+    function closeDialog() {
+        setDialog(undefined);
+        onDialog(false);
+    }
     const [hasMeta, setHasMeta] = useState(false);
     function run(action: () => void) {
         if (view.composing || !view.editable) return;
@@ -246,7 +254,11 @@ export function RichTools({
                     run(() => {
                         if (code) {
                             setHasMeta(!!$from.parent.attrs.meta);
-                            setDialog("code");
+                            onDialog(true);
+                            setDialog({
+                                node: $from.parent,
+                                pos: $from.before(),
+                            });
                         } else insert("code_block");
                     })
                 }
@@ -266,7 +278,10 @@ export function RichTools({
                 }
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
-                    if (!view.composing) setDialog("image");
+                    if (!view.composing) {
+                        onDialog(true);
+                        setDialog("image");
+                    }
                 }}
             >
                 <ImagePlus />
@@ -323,15 +338,25 @@ export function RichTools({
                     accessError={accessError}
                     documentId={documentId}
                     editor={editor}
-                    close={() => setDialog(undefined)}
+                    close={closeDialog}
                 />
             )}
-            {dialog === "code" && code && (
-                <Dialog title="编辑代码块" onClose={() => setDialog(undefined)}>
+            {dialog && dialog !== "image" && (
+                <Dialog title="编辑代码块" onClose={closeDialog}>
+                    {state.doc.nodeAt(dialog.pos) !== dialog.node && (
+                        <Notice>代码块已变化，请保留输入并重新选择。</Notice>
+                    )}
                     <form
                         className="stack"
                         onSubmit={(event) => {
                             event.preventDefault();
+                            if (
+                                view.state.doc.nodeAt(dialog.pos) !==
+                                    dialog.node ||
+                                !view.editable ||
+                                view.composing
+                            )
+                                return;
                             const data = new FormData(event.currentTarget);
                             const language = String(
                                 data.get("language"),
@@ -341,24 +366,24 @@ export function RichTools({
                             run(() =>
                                 view.dispatch(
                                     view.state.tr.setNodeMarkup(
-                                        $from.before(),
+                                        dialog.pos,
                                         undefined,
                                         {
-                                            ...$from.parent.attrs,
+                                            ...dialog.node.attrs,
                                             language,
                                             meta,
                                         },
                                     ),
                                 ),
                             );
-                            setDialog(undefined);
+                            closeDialog();
                         }}
                     >
                         <label>
                             代码语言
                             <input
                                 name="language"
-                                defaultValue={$from.parent.attrs.language}
+                                defaultValue={dialog.node.attrs.language}
                                 pattern="\S*"
                                 required={hasMeta}
                                 placeholder="例如 ts"
@@ -368,7 +393,7 @@ export function RichTools({
                             附加信息
                             <input
                                 name="meta"
-                                defaultValue={$from.parent.attrs.meta ?? ""}
+                                defaultValue={dialog.node.attrs.meta ?? ""}
                                 placeholder="例如 title=example.ts"
                                 onChange={(e) =>
                                     setHasMeta(!!e.currentTarget.value.trim())

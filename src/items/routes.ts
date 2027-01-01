@@ -5,6 +5,7 @@ import type { Environment } from "../app.ts";
 import { authorizeDocument } from "../documents/anchors.ts";
 import { notFound, replay } from "../write.ts";
 import { commandItem } from "./commands.ts";
+import { authorizeInstance } from "../knowledge/instances.ts";
 import { authorizeItem, create, detail, listItems } from "./store.ts";
 
 export const itemRoutes = new Hono<Environment>();
@@ -68,7 +69,16 @@ itemRoutes.get("/workspaces/:id/receipts/:command/:operationId", async (c) => {
                 (await replay(
                     client,
                     { actorId: actor.id, workspaceId, command, operationId },
-                    (id) => authorize(client, actor.id, id),
+                    async (id) => {
+                        await authorize(client, actor.id, id);
+                        if (command === "item.propose")
+                            await authorizeInstance(
+                                client,
+                                actor.id,
+                                id,
+                                operationId,
+                            );
+                    },
                 )) ?? notFound()
             );
         }),

@@ -43,9 +43,10 @@ export async function currentSource(
     client: PoolClient,
     item: Item,
     actorId: string,
+    { readOnly = false }: { readOnly?: boolean } = {},
 ) {
     if (!item.anchorId) return null;
-    const anchor = await readAnchor(client, actorId, item.anchorId, true);
+    const anchor = await readAnchor(client, actorId, item.anchorId, !readOnly);
     if (anchor.sourceStatus === "hidden") notFound();
     return anchor.sourceStatus === "current"
         ? anchor.source!.revision
@@ -150,8 +151,9 @@ export async function currentBasis(
     client: PoolClient,
     item: Item,
     actorId: string,
+    options?: { readOnly?: boolean },
 ) {
-    const sourceRevision = await currentSource(client, item, actorId);
+    const sourceRevision = await currentSource(client, item, actorId, options);
     if (
         sourceRevision === undefined ||
         !(await questionsReady(client, item.id))

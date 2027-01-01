@@ -14,6 +14,7 @@ import { message } from "../../api.ts";
 import { Notice } from "../../ui.tsx";
 import { markdown, parse, unsupported } from "./markdown.ts";
 import { raster } from "./rich-tools.tsx";
+import { patchTransaction } from "./remote.ts";
 
 function images(doc: Node) {
     const paths = new Set<string>();
@@ -191,14 +192,8 @@ export function MarkdownSource({
             )
                 return setError("正文已变化，请重新打开 Markdown。");
             if (!next.eq(doc)) {
-                const tr = view.state.tr.replaceWith(
-                    0,
-                    doc.content.size,
-                    next.content,
-                );
-                view.dispatch(
-                    closeHistory(tr.setSelection(remap(selection, tr.doc))),
-                );
+                const tr = patchTransaction(view.state, next);
+                view.dispatch(tr.setSelection(remap(selection, tr.doc)));
                 view.dispatch(closeHistory(view.state.tr));
             }
         }

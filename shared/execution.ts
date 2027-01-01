@@ -105,6 +105,7 @@ export const pathScope = z.strictObject({
     deny: z.array(pathRule).max(100),
 });
 export const actionPlan = operation.extend({
+    method: z.strictObject({ id, version: revision }).optional(),
     revision,
     agreementId: id,
     capability: capabilityRef,

@@ -8,6 +8,7 @@ import {
 } from "../../../shared/documents.ts";
 import { plainText } from "../../../shared/plain.ts";
 import { Provenance } from "../imports/panel.tsx";
+import { DocumentTools } from "../collaboration/document-tools.tsx";
 import { AttachmentPanel } from "../attachments/panel.tsx";
 import { Compare } from "../compare.tsx";
 import { NotFound } from "../identity/workspace.tsx";
@@ -68,11 +69,15 @@ function Writer({
     recovery?: Recovery;
 }) {
     const { workspace, project } = place;
+    const [asking, setAsking] = useState<Source>();
     const {
         base,
         draft,
         dirty,
         editorKey,
+        incoming,
+        offline,
+        merged,
         sourceOpen,
         loadDocument,
         checkAccess,
@@ -98,7 +103,7 @@ function Writer({
         setComposing,
         sourceEditing,
         storage,
-    } = useDocumentSession(place, initial, recovery);
+    } = useDocumentSession(place, initial, recovery, !!asking);
     const { blockId, start, end } = search;
     const focus = useMemo(
         () => focusRange(initial, { blockId, start, end }),
@@ -108,8 +113,7 @@ function Writer({
         key: number;
         range: SelectionRange;
     } | null>(null);
-    const selection = selected?.key === editorKey ? selected.range : null;
-    const [asking, setAsking] = useState<Source>();
+    const selection = selected?.key === editorKey ? selected.range : undefined;
     const [heldQuestion, holdQuestion] = useState<FormData>();
     const [reviewRevision, setReviewRevision] = useState(
         search.reviewItemRevision,
@@ -280,6 +284,16 @@ function Writer({
                     首次保存前仅在本机编辑。请确认保存位置和可见范围，点击「保存文档」或按快捷键保存后才会创建。
                 </p>
             )}
+            {offline && (
+                <p role="status" className="save-hint">
+                    暂时无法同步。连接恢复后将核对最新修订。
+                </p>
+            )}
+            {merged && dirty && !conflict && (
+                <p role="status" className="save-hint">
+                    已合并修订 {base?.revision}，本地修改仍在编辑器中。
+                </p>
+            )}
             {requiresEdit && (
                 <Notice>上次请求已结束。请先重新编辑，再手动保存。</Notice>
             )}
@@ -358,12 +372,14 @@ function Writer({
                     <div className="row wrap">
                         <button
                             type="button"
+                            disabled={composing || sourceEditing}
                             onClick={() => resolve(conflict, true)}
                         >
                             保留草稿，基于新版继续编辑
                         </button>
                         <button
                             type="button"
+                            disabled={composing || sourceEditing}
                             onClick={() => resolve(conflict, false)}
                         >
                             放弃草稿，读取新版
@@ -374,6 +390,7 @@ function Writer({
             <DocumentEditor
                 key={editorKey}
                 initial={draft.body}
+                incoming={incoming}
                 saved={base?.body}
                 title={draft.title}
                 documentId={base?.id}
@@ -399,6 +416,14 @@ function Writer({
                 }
             />
             {base && <Provenance documentId={base.id} />}
+            {base && (
+                <DocumentTools
+                    doc={base}
+                    clean={clean}
+                    selection={selection}
+                    readOnly={readOnly}
+                />
+            )}
             {base && (
                 <AttachmentPanel
                     accessError={accessError}

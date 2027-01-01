@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import type { Method } from "../../../shared/methods.ts";
 import { approvalRequest } from "../../../shared/approvals.ts";
 import type {
     CapabilityView,
@@ -23,6 +24,7 @@ import { Dialog, Form, Notice } from "../ui.tsx";
 import { lines, PathFields } from "./plan.tsx";
 
 type Props = {
+    method?: Method;
     item: ItemDetail;
     done: () => void;
     recheck: () => Promise<void>;
@@ -37,7 +39,10 @@ export function HostedAction({
     ...props
 }: Props & { directory: ExecutionDirectory }) {
     const capabilities = directory.capabilities.filter(
-        ({ definition, disabled }) => !disabled && canHostPatch(definition),
+        ({ id, definition, disabled }) =>
+            (!props.method || id === props.method.capabilityId) &&
+            !disabled &&
+            canHostPatch(definition),
     );
     return capabilities.length ? (
         <Availability {...props} capabilities={capabilities} />
@@ -58,12 +63,24 @@ function Availability({
         !value.models.length ||
         !value.delegation.effectiveCeiling
     )
-        return null;
+        return props.method ? (
+            <p>
+                {!value
+                    ? "尚未取得托管配置，暂不推荐"
+                    : !value.enabled
+                      ? "AI 已关闭，可由执行人按步骤处理"
+                      : !value.models.length
+                        ? "没有已核价且资质齐全的零报价模型"
+                        : "当前委托上限只允许人工处理"}
+            </p>
+        ) : null;
     const available = capabilities.filter(({ definition }) =>
         value.executors.some((k) => definition.executors.includes(k)),
     );
     return available.length ? (
         <CheckoutAction {...props} capabilities={available} options={value} />
+    ) : props.method ? (
+        <p>没有可用的托管执行器</p>
     ) : null;
 }
 type Available = Props & {
@@ -79,11 +96,25 @@ function CheckoutAction(props: Available) {
     );
     const [open, show] = useState(false);
     const checkouts = value?.checkouts.filter((c) => c.paths.allow.length);
-    if (!checkouts?.length) return null;
+    if (!checkouts?.length)
+        return props.method ? <p>尚未取得可修改的检出授权，暂不推荐</p> : null;
     return (
         <>
+            {props.method && (
+                <p>
+                    可选：
+                    {props.options.executors
+                        .filter((k) =>
+                            props.capabilities[0].definition.executors.includes(
+                                k,
+                            ),
+                        )
+                        .join("、")}{" "}
+                    · 模型报价 0，提交前还要检查隔离环境和审批。
+                </p>
+            )}
             <button type="button" onClick={() => show(true)}>
-                托管代码修订
+                {props.method ? "按方法核对托管委托" : "托管代码修订"}
             </button>
             {open && (
                 <HostedDialog
@@ -115,6 +146,7 @@ function ModelInfo({ model }: { model: HostedOptions["models"][number] }) {
     );
 }
 function HostedDialog({
+    method,
     item,
     options,
     capabilities,
@@ -190,7 +222,12 @@ function HostedDialog({
             agreementId: item.agreementId,
             capability: { key: cap.key, version: cap.version },
             title: data.get("title"),
-            task: data.get("task"),
+            ...(method
+                ? { method: { id: method.id, version: method.version } }
+                : {}),
+            task: [method?.instructions, String(data.get("task")).trim()]
+                .filter(Boolean)
+                .join("\n\n"),
             stop: data.get("stop"),
             dependsOn: [],
             materials: [
@@ -244,6 +281,15 @@ function HostedDialog({
         <Dialog title={stage ? "核对委托范围" : "托管代码修订"} onClose={close}>
             <div hidden={!!stage}>
                 <Form submit="核对委托范围" onSubmit={preview}>
+                    {method && (
+                        <>
+                            <strong>
+                                {method.title} · 方法 v{method.version}
+                            </strong>
+                            <p className="exec-text">{method.instructions}</p>
+                            <p>方法步骤将发送给模型，不自动发送来源文档。</p>
+                        </>
+                    )}
                     <label>
                         行动名称
                         <input
@@ -338,8 +384,12 @@ function HostedDialog({
                         任务说明
                         <textarea
                             name="task"
-                            required
-                            maxLength={10000}
+                            required={!method}
+                            maxLength={
+                                method
+                                    ? 9998 - method.instructions.length
+                                    : 10000
+                            }
                             placeholder="只填写可发送给模型的内容"
                         />
                     </label>
@@ -563,6 +613,12 @@ function HostedDialog({
                                 </>
                             )}
                         </>
+                    )}
+                    {method && (
+                        <p>
+                            {method.title} · 方法 v{method.version} · 来源修订{" "}
+                            {method.sourceRevision}
+                        </p>
                     )}
                     <p className="exec-text">{stage.task}</p>
                     <p className="exec-text">停止条件：{stage.stop}</p>

@@ -29,7 +29,7 @@
         "limitBytes": 134217728
     },
     "files": {
-        ".github/workflows/scale.yml": "3d1d1d7f4cc50cd81a79ad36f8b6974a82498672eb7bf8c50fcb8de496359e76",
+        ".github/workflows/scale.yml": "620d05ea66e71046d2d6192a8e3b12b3d99adbe7a41be96dc4a6b97fe661b809",
         "package.json": "3ae57ce4e76d9599fd6fbe8175944b7551a4764ef6529baec412078e05a1b719",
         "pnpm-lock.yaml": "cb96b691757577f65ef7af95abb30ed619da456f2123a445b808c496a04aadde",
         "scripts/install-pg.ts": "7e99faedad2893711a0bb82db9cd1d411b6e63c26e67e085b8f31dfe56f598af",

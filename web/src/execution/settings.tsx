@@ -41,6 +41,8 @@ function capabilityInput(data: FormData): Capability {
     ];
     if (files) permissions.push("files");
     if (git) permissions.push("git");
+    const tool = data.has("tool");
+    if (tool) permissions.push("tool");
     return {
         key: words(data, "key"),
         version: Number(data.get("version")),
@@ -54,10 +56,10 @@ function capabilityInput(data: FormData): Capability {
         permissions,
         prerequisites: ["当前交付约定有效且已指派执行人"],
         executors: ["external", "node"],
-        estimateMicros: 0,
+        estimateMicros: Number(data.get("estimate") ?? 0),
         limits: {
-            budgetMicros: 0,
-            maxCalls: 0,
+            budgetMicros: Number(data.get("budget") ?? 0),
+            maxCalls: Number(data.get("calls") ?? 0),
             maxSeconds: seconds,
             maxParallel: 1,
             retries: Number(data.get("retries")),
@@ -69,12 +71,13 @@ function capabilityInput(data: FormData): Capability {
         dependencies: git ? ["git"] : [],
         verification: words(data, "verification"),
         preview: preview as keyof typeof formats,
-        metering: "free",
-        lookup: "manual",
+        metering: tool ? "gateway" : "free",
+        lookup: tool ? "byOperation" : "manual",
     };
 }
 function CapabilityFields() {
     const [hosted, setHosted] = useState(false);
+    const [tool, setTool] = useState(false);
     return (
         <>
             <label>
@@ -175,9 +178,57 @@ function CapabilityFields() {
                             />
                         </label>
                     </div>
+                    <label className="check">
+                        <input
+                            type="checkbox"
+                            name="tool"
+                            checked={tool}
+                            onChange={(event) => setTool(event.target.checked)}
+                        />
+                        登记计量工具声明（暂不可派发）
+                    </label>
+                    {tool && (
+                        <>
+                            <label>
+                                单次估价（微单位）
+                                <input
+                                    type="number"
+                                    required
+                                    name="estimate"
+                                    min={0}
+                                    max={1000000000000}
+                                />
+                            </label>
+                            <label>
+                                行动费用硬上限（微单位）
+                                <input
+                                    type="number"
+                                    required
+                                    name="budget"
+                                    min={0}
+                                    max={1000000000000}
+                                />
+                            </label>
+                            <label>
+                                最多调用次数
+                                <input
+                                    type="number"
+                                    required
+                                    name="calls"
+                                    min={1}
+                                    max={1000}
+                                />
+                            </label>
+                            <p>
+                                费用上限不得低于估价；零表示明确零报价，不代表未知。登记不授予付款权限。
+                            </p>
+                        </>
+                    )}
                     <p className="meta">
-                        仅用于免费、非 AI
-                        执行。登记后本版本不可改写；变更请登记新版本。
+                        {tool
+                            ? "未接入受控适配器时，不能通过团队方法派发工具。"
+                            : "仅用于免费、非 AI 执行。"}
+                        登记后本版本不可改写；变更请登记新版本。
                     </p>
                 </>
             )}
@@ -380,6 +431,17 @@ function Directory({ workspace }: { workspace: Workspace }) {
                                                     {d.key} ·{" "}
                                                     {d.limits.maxSeconds} 秒 ·{" "}
                                                     {d.verification}
+                                                    {d.permissions.includes(
+                                                        "tool",
+                                                    ) &&
+                                                        " · 单次估价 " +
+                                                            d.estimateMicros +
+                                                            " 微单位 · 最多 " +
+                                                            d.limits.maxCalls +
+                                                            " 次 · 上限 " +
+                                                            d.limits
+                                                                .budgetMicros +
+                                                            " 微单位"}
                                                 </p>
                                             </div>
                                             {disabled ? (

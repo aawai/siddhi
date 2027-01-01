@@ -79,12 +79,14 @@ export function Exceptions({
     condition,
     latest,
     approve,
+    submitDisabled,
     label,
 }: Pick<StandardProps, "item" | "person"> & {
     candidate: Candidate;
     condition: Agreement["conditions"][number];
     latest?: Item["evidence"][number];
     approve?: StandardProps["send"];
+    submitDisabled: boolean;
     label: string;
 }) {
     const records = item.exceptions.filter(
@@ -112,6 +114,7 @@ export function Exceptions({
                         <Form
                             className="stack"
                             submit={`确认例外 V${candidate.version} · ${label}`}
+                            submitDisabled={submitDisabled}
                             onSubmit={(data) =>
                                 approve({
                                     type: "approveException",
@@ -130,6 +133,11 @@ export function Exceptions({
                             <p>
                                 仅适用于本版的这条失败证据，不改变核对结果。到期后不得据此签署或发布。
                             </p>
+                            {submitDisabled && (
+                                <p className="notice">
+                                    尚未确认本条失败证据有效，暂不能批准。已保留填写内容。
+                                </p>
+                            )}
                             <label>
                                 例外原因
                                 <textarea

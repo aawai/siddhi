@@ -18,7 +18,7 @@ type Candidate = ItemDetail["candidates"][number];
 export type Manifest = Required<Pick<Candidate, "attachmentIds" | "sources">> &
     Pick<Candidate, "git">;
 const documents = documentSummary.array();
-function useMaterials<T>(
+export function useMaterials<T>(
     path: string | undefined,
     schema: ZodType<T>,
     generation?: string,
@@ -33,16 +33,25 @@ function useMaterials<T>(
     useEffect(() => {
         if (!path) return;
         const controller = new AbortController();
-        void api.get(path, schema, controller.signal).then(
-            (data) => {
-                if (!controller.signal.aborted)
-                    setResult({ path, generation, data });
-            },
-            (e) => {
-                if (!controller.signal.aborted)
-                    setResult({ path, generation, error: message(e) });
-            },
-        );
+        void api
+            .get(
+                path,
+                schema,
+                AbortSignal.any([
+                    controller.signal,
+                    AbortSignal.timeout(15000),
+                ]),
+            )
+            .then(
+                (data) => {
+                    if (!controller.signal.aborted)
+                        setResult({ path, generation, data });
+                },
+                (e) => {
+                    if (!controller.signal.aborted)
+                        setResult({ path, generation, error: message(e) });
+                },
+            );
         return () => controller.abort();
     }, [api, path, schema, generation]);
     return result?.path === path && result?.generation === generation

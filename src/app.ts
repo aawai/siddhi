@@ -26,6 +26,12 @@ import { exportRoutes } from "./exports/routes.ts";
 import { gitRoutes } from "./git/routes.ts";
 import { executionRoutes } from "./execution/routes.ts";
 import { registerExternal } from "./external/routes.ts";
+import { registerMessages, signalRoutes } from "./signals/routes.ts";
+import { suggestionRoutes } from "./suggestions/routes.ts";
+import { knowledgeRoutes } from "./knowledge/routes.ts";
+import { branchRoutes } from "./git/branches.ts";
+import { methodRoutes } from "./methods/routes.ts";
+import { collaborationRoutes } from "./documents/live.ts";
 import { delegationRoutes } from "./delegation/routes.ts";
 import { hostedRoutes } from "./hosted/routes.ts";
 import { approvalRoutes } from "./approvals/routes.ts";
@@ -147,6 +153,7 @@ export function createApp(options: AppOptions = {}) {
     if (options.database) {
         const current = options.database;
         registerExternal(app, policy, current);
+        registerMessages(app, policy, current);
         app.use("/api/v1/*", async (c, next) => {
             const db = current();
             if (!db || db.safeMode)
@@ -190,6 +197,12 @@ export function createApp(options: AppOptions = {}) {
         app.route("/api/v1", approvalRoutes);
         app.route("/api/v1", meteringRoutes);
         app.route("/api/v1", modelRoutes);
+        app.route("/api/v1", signalRoutes);
+        app.route("/api/v1", suggestionRoutes);
+        app.route("/api/v1", knowledgeRoutes);
+        app.route("/api/v1", branchRoutes);
+        app.route("/api/v1", methodRoutes);
+        app.route("/api/v1", collaborationRoutes);
     }
     app.all("/api/*", (c) => c.notFound());
     if (!options.apiOnly) {

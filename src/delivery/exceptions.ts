@@ -20,7 +20,13 @@ export async function approveException(
     );
     if (!policy.rowCount) invalid("此条件或修订不允许例外");
     if (policy.rows[0].owner !== actorId) forbidden();
-    const dependencies = await requireDependencies(client, item, actorId);
+    const dependencies = await requireDependencies(
+        client,
+        item,
+        actorId,
+        [],
+        input.conditionId,
+    );
     const { rows } = await client.query<{ id: string }>(
         `insert into quality_exceptions(workspace_id,item_id,agreement_id,candidate_id,
             condition_id,condition_revision,evidence_id,author_id,reason,follow_up,expires_at,generation)

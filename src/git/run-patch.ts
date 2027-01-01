@@ -129,8 +129,7 @@ export async function storeRunPatch(
                 client,
                 itemId,
                 row.result.id,
-                runId,
-                bound.plan.paths,
+                { runId, paths: bound.plan.paths },
             );
             if (
                 revision.digest !== row.result.digest ||

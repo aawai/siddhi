@@ -327,6 +327,9 @@ test("S06: stale writes wait for Markdown and failed conflict reads retry only t
     context,
 }) => {
     const { route, writes, checks } = await start(page, "过期读取");
+    // Miss invalidations so the save actually reaches a stale head. Only
+    // the subscription is down; the 409 and reads come from the API.
+    await page.route("**/documents/*/live?*", (route) => route.abort());
     const created = await route.fetch();
     const first = receipt.parse(await created.json());
     await route.fulfill({ response: created });

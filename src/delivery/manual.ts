@@ -2,7 +2,7 @@ import type { PoolClient } from "pg";
 import { requireDependencies } from "../graph/edges.ts";
 import type { ItemCommand } from "../../shared/items.ts";
 import type { Item } from "../items/store.ts";
-import { forbidden, invalid } from "../write.ts";
+import { fingerprint, forbidden, invalid, Rejection } from "../write.ts";
 import { activeAgreement } from "./agreements.ts";
 import { abandon, addCandidate } from "./candidates.ts";
 import { beginReview, currentScope, grantRevision } from "./review.ts";
@@ -136,9 +136,24 @@ export async function manualDelivery(
         !agreement.snapshot.signerIds?.includes(actorId)
     )
         forbidden();
-    const snapshot = JSON.stringify(
-        await requireDependencies(client, item, actorId),
+    // Older clients may omit the digest only for an empty condition scope.
+    const dependencies = await requireDependencies(
+        client,
+        item,
+        actorId,
+        [],
+        input.conditionId,
     );
+    if (
+        input.dependencyDigest !==
+        (dependencies.length ? fingerprint(dependencies) : undefined)
+    )
+        throw new Rejection(
+            422,
+            "DEPENDENCY_STALE",
+            "依赖版本已变化或尚未核对。请核对最新依赖后再提交本条证据。",
+        );
+    const snapshot = JSON.stringify(dependencies);
     const result = await client.query(
         `insert into evidence(workspace_id,item_id,agreement_id,candidate_id,condition_id,condition_revision,author_id,verdict,body,item_revision,dependency_snapshot,delegated_run_id)
       select $1,$2,agreement_id,$4,id,revision,$7,$8,$9,$10,$11,$12 from conditions where agreement_id=$3 and id=$5 and revision=$6

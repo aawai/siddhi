@@ -1,0 +1,27 @@
+.knowledge,
+.knowledge :is(.stack, .row, label, select, input, textarea, a, button) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.knowledge summary {
+    cursor: pointer;
+    padding-block: 0.6rem;
+}
+.knowledge > .stack {
+    padding-block: 0.5rem 1rem;
+}
+.knowledge select {
+    width: 100%;
+    text-overflow: ellipsis;
+}
+.knowledge ol {
+    margin: 0;
+    padding-inline-start: 1.5rem;
+}
+.knowledge li + li {
+    margin-block-start: 0.4rem;
+}
+.knowledge .check input {
+    flex: none;
+}

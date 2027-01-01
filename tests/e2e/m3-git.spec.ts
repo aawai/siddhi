@@ -4,6 +4,9 @@ import { isAbsolute } from "node:path";
 import { expect, test } from "@playwright/test";
 import { capture, ownerLogin } from "./session.ts";
 import { localTraffic } from "../support/traffic.ts";
+import { boundHeaders } from "../support/bound.ts";
+import { gitReferences } from "../../shared/git-reference.ts";
+import { itemDetail } from "../../shared/items.ts";
 
 function fixture() {
     const repository = process.env.SIDDHI_GIT_FIXTURE;
@@ -134,5 +137,78 @@ test("S07: 人工检出、提交、补丁交付和按提交保留外部回执", 
     await choice("查看候选").selectOption({ index: 0 });
     await expect(diff).toContainText("/* second */");
     await expect(ci).toHaveCount(0);
+    // Compare two deposited patches with an identical delivery description. The
+    // Git panel's selected revision must never stand in for either side.
+    const path = new URL(page.url()).pathname;
+    const headers = await boundHeaders(page, new URL(baseURL!).origin);
+    const read = async () =>
+        itemDetail.parse(
+            await (await page.request.get("/api/v1" + path)).json(),
+        );
+    const command = async (type: string, extra: object = {}) => {
+        const response = await page.request.post(
+            "/api/v1" + path + "/commands",
+            {
+                headers,
+                data: {
+                    operationId: crypto.randomUUID(),
+                    revision: (await read()).revision,
+                    type,
+                    ...extra,
+                },
+            },
+        );
+        expect(response.ok(), type + " " + response.status()).toBe(true);
+    };
+    await command("expand");
+    const { ownerId } = await read();
+    await command("propose", {
+        scope: "核验提交与退修补丁",
+        exclusions: "不改测试",
+        preserve: "保留草稿",
+        sourceRevision: null,
+        assigneeId: ownerId,
+        acceptorId: ownerId,
+        conditions: [{ body: "保存响应丢失时查原单", required: true }],
+    });
+    const agreementId = (await read()).agreements[0].id;
+    await command("requestConfirmation", { agreementId });
+    await command("activate", { agreementId });
+    await command("assign", { assigneeId: ownerId });
+    const route = "/api/v1" + path + "/git/revisions";
+    const [newer, older] = gitReferences.parse(
+        await (await page.request.get(route)).json(),
+    );
+    for (const version of [older, newer])
+        await command("submit", {
+            agreementId,
+            body: "修复保存",
+            implementations: [],
+            gitRevisionId: version.id,
+        });
+    const reads: string[] = [];
+    page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (url.pathname.startsWith(route + "/")) reads.push(url.pathname);
+    });
+    await page.reload();
+    await submit("比较 V1 与 V2");
+    expect(reads).toEqual([]);
+    await submit("比较代码补丁");
+    const comparison = page.getByRole("region", { name: "代码差异" });
+    await expect(
+        comparison.locator("ins").filter({ hasText: "/* second */" }),
+    ).toContainText("/* second */");
+    await expect(
+        comparison.locator("del").filter({ hasText: "/* second */" }),
+    ).toHaveCount(0);
+    await expect(comparison).toContainText("修改 · src/save.ts");
+    expect(reads.sort()).toEqual(
+        [route + "/" + older.id, route + "/" + newer.id].sort(),
+    );
+    await comparison.scrollIntoViewIfNeeded();
+    await capture(page, info, "patch-pair-narrow");
+    await submit("比较代码补丁");
+    await expect(comparison).not.toContainText("/* second */");
     await traffic(info);
 });
