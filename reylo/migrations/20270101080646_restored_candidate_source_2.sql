@@ -1,0 +1,1 @@
+alter table candidates validate constraint candidate_restoration_source_ref;

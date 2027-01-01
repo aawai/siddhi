@@ -48,6 +48,8 @@ export const handoffRecord = z.strictObject({
     agreementId: id.nullable(),
     candidateId: id.nullable(),
     acceptedId: id.nullable(),
+    deliveredId: id.nullable().optional(),
+    publishedId: id.nullable().optional(),
     progress: text,
     blockers: z.string(),
     next: text,

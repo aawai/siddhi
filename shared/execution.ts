@@ -98,11 +98,8 @@ export const modelRef = z.strictObject({
     modelId: id,
     modelRevision: revision,
 });
-export const pathRule = z
-    .string()
-    .min(1)
-    .max(1024)
-    .regex(/^(?!\/)(?!.*(?:^|\/)\.{1,2}(?:\/|$))(?!.*\/\/)[^\\\p{Cc}*?]+$/u);
+import { pathRule } from "./path.ts";
+export { pathRule };
 export const pathScope = z.strictObject({
     allow: z.array(pathRule).max(100),
     deny: z.array(pathRule).max(100),
@@ -118,6 +115,7 @@ export const actionPlan = operation.extend({
     executor,
     nodeId: id.nullable(),
     mode,
+    modeToken: digest.optional(),
     control,
     shadow: z.boolean(),
     model: modelRef.nullable(),
@@ -129,6 +127,11 @@ export const actionPlan = operation.extend({
             readOnly: pathRule.array().max(100),
             maxOutputTokens: z.int().min(1).max(32768),
             delivery: z.enum(["patch", "pull_request"]),
+            // Each mapping is chosen explicitly by the delegating assignee.
+            bindings: z
+                .array(z.strictObject({ decisionId: id, conditionId: id }))
+                .max(100)
+                .optional(),
         })
         .optional(),
     stop: text,

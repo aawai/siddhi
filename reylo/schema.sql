@@ -1026,3 +1026,120 @@ create table execution_hosts (
     executor text not null check (executor in ('omp','codex')),
     generation integer not null check (generation > 0)
 );
+
+create table delegation_policies (
+    workspace_id uuid not null references workspaces,
+    project_id uuid,
+    item_id uuid,
+    revision integer not null check (revision > 0),
+    ceiling integer check (ceiling between 0 and 4),
+    default_mode integer check (default_mode between 0 and ceiling),
+    unique nulls not distinct (workspace_id,project_id,item_id),
+    foreign key (workspace_id,project_id) references projects(workspace_id,id),
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    check (project_id is null or item_id is null),
+    check (item_id is not null or ceiling is not null),
+    check ((project_id is null) = (default_mode is null))
+);
+
+alter table conditions add column policy jsonb not null default '{}' check (jsonb_typeof(policy)='object');
+alter table evidence add column delegated_run_id uuid references execution_runs;
+alter table handoffs add column delivered_id uuid, add column published_id uuid,
+    add foreign key (item_id,delivered_id) references candidates(item_id,id),
+    add foreign key (item_id,published_id) references candidates(item_id,id);
+create table delivery_revocations (
+    agreement_id uuid primary key references agreements,
+    revoked_at timestamptz not null default clock_timestamp()
+);
+create table quality_exceptions (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    item_id uuid not null,
+    agreement_id uuid not null,
+    candidate_id uuid not null,
+    condition_id uuid not null,
+    condition_revision integer not null,
+    evidence_id uuid not null unique,
+    author_id uuid not null,
+    reason text not null,
+    follow_up text not null,
+    generation integer not null,
+    expires_at timestamptz not null,
+    created_at timestamptz not null default clock_timestamp(),
+    unique (evidence_id,id),
+    foreign key (workspace_id,author_id) references members,
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (item_id,agreement_id) references agreements(item_id,id),
+    foreign key (agreement_id,candidate_id) references candidates(agreement_id,id),
+    foreign key (agreement_id,condition_id,condition_revision) references conditions(agreement_id,id,revision),
+    foreign key (candidate_id,condition_id,evidence_id) references evidence(candidate_id,condition_id,id)
+);
+create index item_exceptions on quality_exceptions(item_id,id);
+alter table round_evidence add column exception_id uuid,
+    add foreign key (evidence_id,exception_id) references quality_exceptions(evidence_id,id);
+create table publication_approvals (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    item_id uuid not null,
+    candidate_id uuid not null,
+    round_id uuid not null,
+    author_id uuid not null,
+    target text not null,
+    digest text not null,
+    generation integer not null,
+    expires_at timestamptz not null,
+    created_at timestamptz not null default clock_timestamp(),
+    status text not null default 'pending' check (status in ('pending','unknown','success','failed','revoked')),
+    unique (workspace_id,id),
+    foreign key (workspace_id,author_id) references members,
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (item_id,round_id) references review_rounds(item_id,id),
+    foreign key (round_id,candidate_id) references review_rounds(id,candidate_id)
+);
+create index item_publications on publication_approvals(item_id,id);
+create unique index pending_publication on publication_approvals(item_id) where status in ('pending','unknown');
+create table publication_receipts (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    approval_id uuid not null,
+    author_id uuid not null,
+    identifier text not null,
+    evidence text not null,
+    outcome text not null check (outcome in ('success','failed','unknown')),
+    reconciled boolean not null,
+    created_at timestamptz not null default clock_timestamp(),
+    foreign key (workspace_id,author_id) references members,
+    foreign key (workspace_id,approval_id) references publication_approvals(workspace_id,id)
+);
+create unique index publication_unknown on publication_receipts(approval_id) where outcome='unknown';
+create unique index publication_final on publication_receipts(approval_id) where outcome<>'unknown';
+
+create table revision_scopes (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    item_id uuid not null,
+    agreement_id uuid not null,
+    source_id uuid not null,
+    item_revision integer not null check (item_revision > 0),
+    author_id uuid not null,
+    first_line integer,
+    last_line integer,
+    reason text not null check (length(reason)>0),
+    created_at timestamptz not null default now(),
+    check ((first_line is null and last_line is null) or
+        (first_line is not null and last_line is not null and first_line >= 1 and last_line between first_line and 100000)),
+    unique (item_id,item_revision),
+    unique (agreement_id,id),
+    foreign key (workspace_id,item_id) references items(workspace_id,id),
+    foreign key (workspace_id,author_id) references members,
+    foreign key (item_id,agreement_id) references agreements(item_id,id),
+    foreign key (agreement_id,source_id) references candidates(agreement_id,id)
+);
+alter table candidates add column revision_scope_id uuid;
+alter table candidates add constraint candidate_revision_scope_ref foreign key (agreement_id,revision_scope_id) references revision_scopes(agreement_id,id);
+
+alter table publication_approvals add column withdrawn_at timestamptz,
+    add constraint publication_withdrawn_state check (withdrawn_at is null or status in ('unknown','revoked'));
+
+alter table candidates add column restored_from uuid;
+alter table candidates add constraint candidate_restoration_source_ref foreign key (agreement_id,restored_from) references candidates(agreement_id,id);

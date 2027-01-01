@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { inboxSnapshot } from "../../shared/inbox.ts";
 import { disable } from "../../src/execution/control.ts";
 import {
     executionDirectory,
@@ -25,9 +26,20 @@ import { executionFixture as fixture } from "../support/execution.ts";
 const id = () => crypto.randomUUID();
 
 test("S08 · 长等待续租既不能绕过答复，也不能丢掉已确认的答复", async (t) => {
-    const { a, as, node, available, send, runPath } = await fixture(t);
+    const { a, b, item, as, node, available, send, runPath } = await fixture(t);
     const input = await available();
     const { lease } = await as(node, (c, p) => claimAction(c, p, input));
+    const inbox = "/workspaces/" + item.workspaceId + "/inbox";
+    async function subscribe() {
+        const { epoch, cursor, stamp } = inboxSnapshot.parse(
+            await a.read(inbox + "?view=questions"),
+        );
+        return a.send(
+            inbox + "/events?" + new URLSearchParams({ epoch, cursor, stamp }),
+            { signal: AbortSignal.timeout(5000) },
+        );
+    }
+    const newRequest = await subscribe();
     const ask = await send({
         ...lease,
         type: "ask",
@@ -42,6 +54,19 @@ test("S08 · 长等待续租既不能绕过答复，也不能丢掉已确认的�
         eventId: id(),
     });
     assert.equal(wait.state, "waiting");
+    const requests = async (user: typeof a) =>
+        inboxSnapshot
+            .parse(
+                await user.read(
+                    "/workspaces/" + item.workspaceId + "/inbox?view=questions",
+                ),
+            )
+            .entries.filter((row) => row.hash === "execution-" + item.id)
+            .map((row) => row.label);
+    assert.match(await newRequest.text(), /event: invalidate/);
+    assert.deepEqual(await requests(a), ["待答复执行者"]);
+    const removed = await subscribe();
+    assert.deepEqual(await requests(b), []);
     await assert.rejects(
         send({ ...lease, type: "continue", sequence: 3, eventId: id() }),
         { status: 422 },
@@ -53,6 +78,8 @@ test("S08 · 长等待续租既不能绕过答复，也不能丢掉已确认的�
         reason: "保留草稿",
     });
     await send({ ...lease, type: "heartbeat", sequence: 3, eventId: id() });
+    assert.match(await removed.text(), /event: invalidate/);
+    assert.deepEqual(await requests(a), []);
     const resumed = await send({
         ...lease,
         type: "continue",

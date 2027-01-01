@@ -1,0 +1,5 @@
+alter table conditions validate constraint conditions_policy_check;
+alter table evidence validate constraint evidence_delegated_run_id_fkey;
+alter table handoffs validate constraint handoffs_item_id_delivered_id_fkey;
+alter table handoffs validate constraint handoffs_item_id_published_id_fkey;
+alter table round_evidence validate constraint round_evidence_evidence_id_exception_id_fkey;

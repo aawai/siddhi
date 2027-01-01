@@ -18,6 +18,8 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "pg";
 import { launchCluster, type Endpoint } from "../../src/database/cluster.ts";
+import { pgBinary, pgRootFor } from "../../src/database/runtime.ts";
+import { systemIdentifier } from "../../src/database/system-id.ts";
 
 async function fixture(t: TestContext) {
     const root = await mkdtemp(join(tmpdir(), "siddhi-test-"));
@@ -109,6 +111,43 @@ test("拒绝复用缺失或版本不符的数据，不覆盖已有目录", async
     await writeFile(version, "18\n");
     await assert.rejects(launchCluster(reuse), /PG_INVALID_DATA/);
     assert.equal(await readFile(version, "utf8"), "18\n");
+});
+
+test("旧工具必须显式选择，不能回退到默认主版本或错开数据目录", async (t) => {
+    const { options } = await fixture(t);
+    const old = { ...options, pgMajor: 18 } as const;
+    if (!existsSync(pgRootFor(18))) {
+        assert.throws(() => pgBinary("pg_dump", 18), { code: "ENOENT" });
+        await assert.rejects(launchCluster(old), /PG_INIT_FAILED/);
+        assert.equal(existsSync(old.pgdata), false);
+        return;
+    }
+    const cluster = await launchCluster(old);
+    try {
+        assert.deepEqual(
+            await query(cluster, old.password, "SHOW server_version"),
+            [{ server_version: "18.7" }],
+        );
+        assert.equal(
+            await systemIdentifier(old.pgdata, undefined, 18),
+            cluster.systemId,
+        );
+        assert.equal(
+            pgBinary("pg_dump", 18),
+            join(pgRootFor(18), "bin", "pg_dump"),
+        );
+    } finally {
+        await cluster.stop();
+    }
+    await assert.rejects(
+        launchCluster({ ...options, initialize: false }),
+        /PG_INVALID_DATA/,
+    );
+    await assert.rejects(systemIdentifier(old.pgdata), /PG_INVALID_DATA/);
+    assert.equal(
+        await readFile(join(old.pgdata, "PG_VERSION"), "utf8"),
+        "18\n",
+    );
 });
 
 for (const signal of ["SIGTERM", "SIGKILL"] as const) {

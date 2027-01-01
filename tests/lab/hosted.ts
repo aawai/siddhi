@@ -38,6 +38,7 @@ import { dataRoot, rootForRecovery } from "../support/database.ts";
 import { openDatabase } from "../../src/database/instance.ts";
 import { channel } from "node:diagnostics_channel";
 import type { ClientRequest } from "node:http";
+import { delegationTrial } from "./delegation.ts";
 import { beginClosure } from "./node-closure.ts";
 import { selection } from "../support/delivery.ts";
 import { softwareFixture } from "../support/git.ts";
@@ -236,11 +237,16 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
             !process.env.SIDDHI_TRIAL_CASE ||
             s === process.env.SIDDHI_TRIAL_CASE,
     );
-    assert.ok(selected.length, "Invalid SIDDHI_TRIAL_CASE");
+    const delegated = process.env.SIDDHI_TRIAL_CASE === "delegation";
+    assert.ok(delegated || selected.length, "Invalid SIDDHI_TRIAL_CASE");
     const modelOrigin = process.env.SIDDHI_TRIAL_ORIGIN!;
     const remote = process.env.SIDDHI_TRIAL_REPOSITORY!;
     assert.match(modelOrigin, /^http:\/\/127\.0\.0\.1:\d+$/);
-    assert.match(remote, /^https:\/\/127\.0\.0\.1:\d+\/[\w-]+\/sample\.git$/);
+    if (!delegated)
+        assert.match(
+            remote,
+            /^https:\/\/127\.0\.0\.1:\d+\/[\w-]+\/sample\.git$/,
+        );
     const output = process.argv[2];
     assert.ok(output);
     await mkdir(output, { recursive: true, mode: 0o700 });
@@ -251,10 +257,9 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
     const root = await dataRoot(t);
     const sample = await softwareFixture(root);
     assert.equal(sample.baseline, baseline);
-    process.env.SIDDHI_GIT_REPOSITORIES = JSON.stringify([
-        sample.remote,
-        remote,
-    ]);
+    process.env.SIDDHI_GIT_REPOSITORIES = JSON.stringify(
+        delegated ? [sample.remote] : [sample.remote, remote],
+    );
     const { checks: original, publicApi } = await verify(
         root,
         sample.remote,
@@ -433,6 +438,20 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                     projectId,
             ),
         ).orders;
+    if (delegated) {
+        await delegationTrial(t, {
+            people,
+            remote: sample.remote,
+            origin,
+            output,
+            modelId,
+            page,
+            outbound,
+        });
+        await control(false);
+        assert.equal((await ledger()).length, outbound.length);
+        return;
+    }
     async function exercise(sampleCase: (typeof cases)[number]) {
         const pr = sampleCase === "codex";
         const decline = sampleCase === "decline";

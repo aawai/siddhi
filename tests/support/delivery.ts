@@ -5,9 +5,15 @@ import type {
     Receipt,
     Baseline,
 } from "../../shared/items.ts";
-import type { peopleAt, browserClient } from "./identity.ts";
+import type { browserClient } from "./identity.ts";
 
-type People = Awaited<ReturnType<typeof peopleAt>>;
+type People = {
+    a: Actor;
+    b: Actor;
+    actorId: string;
+    executorId: string;
+    scope: { workspaceId: string; projectId: string | null; private: boolean };
+};
 type Actor = ReturnType<typeof browserClient>;
 type Intent<T = ItemCommand> = T extends ItemCommand
     ? Omit<T, "revision" | "operationId">
