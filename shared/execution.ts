@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { digest, operation, revision } from "./documents.ts";
 import { id } from "./identity.ts";
+import { gitReference } from "./git-reference.ts";
+import { implementation, receipt } from "./items.ts";
+import { handoffRecord } from "./team.ts";
 
 // All money values are integral millionths of a single configured currency.
 // A zero limit means no paid request, never unlimited.
@@ -130,7 +133,12 @@ export const lease = z.strictObject({
     generation: revision,
     authGeneration: revision,
 });
-export const claim = operation.extend({ actionId: id });
+export const claim = operation.extend({
+    actionId: id,
+    runId: id,
+    generation: revision,
+    authGeneration: revision,
+});
 export const checkpoint = z.strictObject({
     progress: text,
     blockers: z.string().max(10000),
@@ -139,6 +147,9 @@ export const checkpoint = z.strictObject({
     attachmentIds: z.array(id).max(100).optional(),
 });
 const note = z.strictObject({ body: text });
+const outcome = note.extend({
+    effects: z.enum(["none", "unknown"]).optional(),
+});
 const eventBase = lease.extend({ eventId: id, sequence: revision });
 export const runEvent = z.discriminatedUnion("type", [
     eventBase.extend({ type: z.literal("heartbeat") }),
@@ -150,18 +161,10 @@ export const runEvent = z.discriminatedUnion("type", [
         body: z.string().trim().min(1).max(100000),
         attachmentIds: z.array(id).max(100),
         gitRevisionId: id.optional(),
-        implementations: z
-            .array(
-                z.strictObject({
-                    decisionId: id,
-                    change: text,
-                    evidence: text,
-                }),
-            )
-            .max(100),
+        implementations: z.array(implementation),
     }),
-    eventBase.extend({ type: z.literal("fail"), ...note.shape }),
-    eventBase.extend({ type: z.literal("stopped"), ...note.shape }),
+    eventBase.extend({ type: z.literal("fail"), ...outcome.shape }),
+    eventBase.extend({ type: z.literal("stopped"), ...outcome.shape }),
 ]);
 export const runCommand = operation.extend({
     revision,
@@ -199,7 +202,10 @@ export const restrictedTools = {
     get_run: actorQuery,
     send_event: runEvent,
     cancel_run: lease.extend({ operationId: id, reason: text }),
-    get_receipt: z.strictObject({ eventId: id }),
+    get_receipt: z.union([
+        z.strictObject({ eventId: id }),
+        z.strictObject({ operationId: id }),
+    ]),
 };
 export function executionSchemas() {
     return Object.fromEntries(
@@ -226,3 +232,94 @@ export type Checkpoint = z.infer<typeof checkpoint>;
 export type MaterialRef = z.infer<typeof materialRef>;
 export type PathScope = z.infer<typeof pathScope>;
 export type ModelRef = z.infer<typeof modelRef>;
+
+export const registerCapability = operation.extend({ capability });
+export const adoptResult = operation.extend({ revision });
+export type ExecutorGrant = z.infer<typeof executorGrant>;
+export const nodeRegistration = receipt.extend({
+    token: z.string().nullable(),
+});
+const capabilityView = z.strictObject({
+    id,
+    definition: capability,
+    disabled: z.boolean(),
+});
+const nodeView = executorGrant
+    .omit({ operationId: true })
+    .extend({ id, disabled: z.boolean(), revoked: z.boolean() });
+export const executionDirectory = z.strictObject({
+    canManage: z.boolean(),
+    capabilities: capabilityView.array(),
+    nodes: nodeView.array(),
+});
+const runView = z.strictObject({
+    id,
+    actionId: id,
+    nodeId: id,
+    state: runState,
+    revision,
+    sequence: z.int().nonnegative(),
+    generation: revision,
+    authGeneration: revision,
+    expiresAt: z.string().nullable(),
+    deadline: z.string().nullable(),
+    answered: z.boolean(),
+});
+const executionEvent = z.strictObject({
+    git: gitReference.nullish(),
+    id,
+    revision,
+    kind: z.string(),
+    payload: z.union([
+        runEvent,
+        runCommand,
+        z.strictObject({ reason: text.optional() }),
+    ]),
+    isolated: z.boolean(),
+    createdAt: z.string(),
+});
+const runHistory = runView.extend({ events: executionEvent.array() });
+const actionView = z.strictObject({
+    id,
+    revision,
+    state: actionState,
+    plan: actionPlan.nullable(),
+    candidateId: id.nullable(),
+    missing: z.string().array(),
+    runs: runHistory.array(),
+    usedMicros: micros,
+    remainingMicros: micros,
+});
+export const executionOverview = z.strictObject({
+    itemRevision: revision,
+    handoffs: handoffRecord.array(),
+    actions: actionView.array(),
+});
+export type NodeRegistration = z.infer<typeof nodeRegistration>;
+export type CapabilityView = z.infer<typeof capabilityView>;
+export type NodeView = z.infer<typeof nodeView>;
+export type ExecutionDirectory = z.infer<typeof executionDirectory>;
+export type ActionState = z.infer<typeof actionState>;
+export type RunView = z.infer<typeof runView>;
+export type ExecutionEvent = z.infer<typeof executionEvent>;
+export type RunHistory = z.infer<typeof runHistory>;
+export type ActionView = z.infer<typeof actionView>;
+export type ExecutionOverview = z.infer<typeof executionOverview>;
+export type AvailableAction = Pick<
+    ActionPlan,
+    "title" | "capability" | "limits"
+> &
+    Omit<z.infer<typeof claim>, "operationId">;
+export type ClaimReceipt = {
+    lease: Lease;
+    expiresAt: string;
+    plan: ActionPlan;
+};
+export type EventReceipt = {
+    eventId: string;
+    sequence: number;
+    state: RunState;
+    revision: number;
+    isolated: boolean;
+    expiresAt: string | null;
+};

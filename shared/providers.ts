@@ -4,7 +4,7 @@ import { operation, revision } from "./documents.ts";
 import { micros } from "./execution.ts";
 
 export const protocol = z.enum(["openai", "anthropic"]);
-export const modelPurpose = z.enum(["catalog", "generation"]);
+export const modelPurpose = z.enum(["catalog", "probe", "generation"]);
 export const sourceKind = z.enum(["public", "private", "loopback"]);
 export const settingOrigin = z.enum(["provider", "manual", "unknown"]);
 export const modelKey = z

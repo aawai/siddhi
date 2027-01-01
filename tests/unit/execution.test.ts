@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
     capability,
+    claim,
+    restrictedTools,
     executionSchemas,
     runEvent,
     pathRule,
@@ -75,6 +77,37 @@ test("S08/S09: immutable capability, nonzero ordered events and no signature esc
         { actorId: id },
     ])
         assert.ok(!runEvent.safeParse({ ...event, ...change }).success);
+    const request = {
+        operationId: id,
+        actionId: id,
+        runId: id,
+        generation: 1,
+        authGeneration: 1,
+    };
+    assert.ok(claim.safeParse(request).success);
+    assert.ok(!claim.safeParse({ operationId: id, actionId: id }).success);
+    assert.ok(
+        restrictedTools.get_receipt.safeParse({ operationId: id }).success,
+    );
+    assert.ok(restrictedTools.get_receipt.safeParse({ eventId: id }).success);
+    assert.ok(
+        !restrictedTools.get_receipt.safeParse({ operationId: id, eventId: id })
+            .success,
+    );
+    const implementations = Array.from({ length: 101 }, (_, i) => ({
+        decisionId:
+            "01988888-aabb-7000-8000-" + String(i + 1).padStart(12, "0"),
+        change: "采用",
+        evidence: "见修订",
+    }));
+    assert.ok(
+        runEvent.safeParse({
+            ...event,
+            type: "submit",
+            attachmentIds: [],
+            implementations,
+        }).success,
+    );
     const schemas = executionSchemas();
     assert.equal(schemas.claim_action.additionalProperties, false);
     assert.ok(!("accept" in schemas));
@@ -143,6 +176,10 @@ test("S10: forbid embedded credentials, query, fragment, wildcard grants and cre
         plaintext: true,
     };
     assert.ok(originGrant.safeParse(grant).success);
+    assert.equal(
+        originGrant.parse({ ...grant, purpose: "probe" }).purpose,
+        "probe",
+    );
     for (const origin of ["https://*.example.org", "http://localhost:4000/v1"])
         assert.ok(!originGrant.safeParse({ ...grant, origin }).success);
     const view = {

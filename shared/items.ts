@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { id } from "./identity.ts";
+import { gitReference } from "./git-reference.ts";
 import { operation, scope, revision, source, digest } from "./documents.ts";
 export const text = z.string().trim().min(1).max(100000);
 export const title = z.string().trim().min(1).max(300);
@@ -94,7 +95,7 @@ const materials = {
     attachmentIds: z.array(id).max(100).optional(),
     sources: z.array(candidateSource).max(100).optional(),
 };
-const implementation = z.strictObject({
+export const implementation = z.strictObject({
     decisionId: id,
     change: text,
     evidence: text,
@@ -120,6 +121,7 @@ export const itemCommand = z.discriminatedUnion("type", [
     command.extend({
         type: z.literal("submit"),
         ...materials,
+        gitRevisionId: id.optional(),
         body: text,
         agreementId: id.optional(),
         implementations: z.array(implementation).optional(),
@@ -187,6 +189,7 @@ const agreement = z.strictObject({
 });
 const candidate = record.extend({
     ...materials,
+    git: gitReference.nullish(),
     implementations: z.array(implementation),
     agreementId: id,
     version: revision,

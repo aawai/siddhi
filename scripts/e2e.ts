@@ -3,12 +3,19 @@ import { once } from "node:events";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { softwareFixture } from "../tests/support/git.ts";
 
 const root = await mkdtemp(join(tmpdir(), "siddhi-e2e-"));
 try {
+    const { remote } = await softwareFixture(root, true);
     const child = spawn("playwright", ["test", ...process.argv.slice(2)], {
         stdio: "inherit",
-        env: { ...process.env, SIDDHI_E2E_ROOT: root },
+        env: {
+            ...process.env,
+            SIDDHI_E2E_ROOT: root,
+            SIDDHI_GIT_FIXTURE: remote,
+            SIDDHI_GIT_REPOSITORIES: JSON.stringify([remote]),
+        },
     });
     const [status] = await once(child, "exit");
     process.exitCode = status ?? 1;
