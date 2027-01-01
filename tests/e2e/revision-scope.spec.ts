@@ -21,12 +21,15 @@ test("S12 · 退回范围固定正文，负责人明确扩大后才能修改首�
     try {
         await ownerLogin(page);
         await createTeam(page, "校对组", "纠错");
-        await inviteMember(page, writer, "校对乙");
+        const writerHandle = "局部修订乙";
+        await inviteMember(page, writer, writerHandle);
         const { user, workspaces } = session.parse(
             await (await page.request.get("/api/v1/session")).json(),
         );
         const team = workspaces.find((w) => w.name === "校对组")!;
-        const assigneeId = team.members.find((m) => m.handle === "校对乙")!.id;
+        const assigneeId = team.members.find(
+            (m) => m.handle === writerHandle,
+        )!.id;
         async function write(actor: Page, path: string, data: object) {
             const response = await actor.request.post("/api/v1" + path, {
                 headers: await boundHeaders(actor, origin),
