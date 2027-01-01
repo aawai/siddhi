@@ -98,6 +98,7 @@ test("S07 · 从只读裸库冻结保存修复，越界不留部分差异，CI �
         resolveGitInput(client, actorId, id, checkoutId, true),
     );
     assert.equal(source.baseline, baseline);
+    assert.equal(source.ref, "refs/heads/main");
     assert.equal(
         (await overview()).checkouts.find((row) => row.id === duplicate.id)
             ?.digest,
@@ -125,9 +126,14 @@ test("S07 · 从只读裸库冻结保存修复，越界不留部分差异，CI �
         409,
         "IDEMPOTENCY_CONFLICT",
     );
-    for (const ref of ["refs/tags/v1", baseline]) {
+    for (const ref of ["refs/tags/v1", "v1", baseline]) {
         await a.write(checkout, { ...input, operationId: op(), ref });
-        assert.equal((await overview()).checkouts[0].baseline, baseline);
+        const resolved = (await overview()).checkouts[0];
+        assert.equal(resolved.baseline, baseline);
+        assert.equal(
+            resolved.ref,
+            ref === baseline ? baseline : "refs/tags/v1",
+        );
     }
     const submit = (changes: object) => ({
         operationId: op(),

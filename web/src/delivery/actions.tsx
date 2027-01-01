@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { DecisionFields, readEvidence } from "./decision-fields.tsx";
 import type { StandardProps } from "../items/standard.ts";
 import { MaterialEditor, type Manifest } from "./materials.tsx";
 import { Dialog, Form } from "../ui.tsx";
@@ -39,11 +40,7 @@ export function SubmitCandidate({
                     gitRevisionId: materials.git?.id,
                     agreementId: agreement.id,
                     body: String(data.get("body")),
-                    implementations: decisionIds.map((decisionId) => ({
-                        decisionId,
-                        change: String(data.get(`change-${decisionId}`)),
-                        evidence: String(data.get(`proof-${decisionId}`)),
-                    })),
+                    implementations: readEvidence(data, decisionIds),
                 })
             }
         >
@@ -110,41 +107,11 @@ export function SubmitCandidate({
                         maxLength={100000}
                     />
                 </label>
-                {decisionIds.map((id, i) => (
-                    <div key={id} className="delivery-receipt">
-                        <p className="prose-text">
-                            <strong>决定 {i + 1}：</strong>
-                            {decisions.get(id)}
-                        </p>
-                        <label>
-                            改动位置 {i + 1}
-                            <input
-                                name={`change-${id}`}
-                                defaultValue={
-                                    base?.implementations.find(
-                                        (r) => r.decisionId === id,
-                                    )?.change
-                                }
-                                required
-                                maxLength={100000}
-                            />
-                        </label>
-                        <label>
-                            落地证据 {i + 1}
-                            <textarea
-                                name={`proof-${id}`}
-                                defaultValue={
-                                    base?.implementations.find(
-                                        (r) => r.decisionId === id,
-                                    )?.evidence
-                                }
-                                rows={2}
-                                required
-                                maxLength={100000}
-                            />
-                        </label>
-                    </div>
-                ))}
+                <DecisionFields
+                    ids={decisionIds}
+                    decisions={decisions}
+                    initial={base?.implementations}
+                />
                 {base && (
                     <button
                         type="button"

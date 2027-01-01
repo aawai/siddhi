@@ -1,0 +1,33 @@
+{
+    "sampleCase": "takeback",
+    "runId": "01a2d010-3435-7a11-b26a-3861cb3daf9d",
+    "started": "2027-01-01T07:04:11.051Z",
+    "ended": "2027-01-01T07:06:29.761Z",
+    "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+    "original": [false, true, false, false, false, false, true],
+    "orders": [
+        {
+            "state": "unknown",
+            "usage": null,
+            "actualMicros": null
+        },
+        {
+            "state": "settled",
+            "usage": {
+                "inputTokens": 1986,
+                "outputTokens": 319
+            },
+            "actualMicros": 0
+        }
+    ],
+    "history": [
+        {
+            "action": "model",
+            "state": "consumed"
+        }
+    ],
+    "state": "review",
+    "isolatedPatch": true,
+    "isolatedLateSubmit": true,
+    "retainedManualEdit": true
+}

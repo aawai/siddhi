@@ -25,6 +25,8 @@ import { importRoutes } from "./imports/routes.ts";
 import { exportRoutes } from "./exports/routes.ts";
 import { gitRoutes } from "./git/routes.ts";
 import { executionRoutes } from "./execution/routes.ts";
+import { registerExternal } from "./external/routes.ts";
+import { hostedRoutes } from "./hosted/routes.ts";
 import { approvalRoutes } from "./approvals/routes.ts";
 import { modelRoutes } from "./models/routes.ts";
 import { meteringRoutes } from "./metering/routes.ts";
@@ -140,6 +142,7 @@ export function createApp(options: AppOptions = {}) {
     });
     if (options.database) {
         const current = options.database;
+        registerExternal(app, policy, current);
         app.use("/api/v1/*", async (c, next) => {
             const db = current();
             if (!db || db.safeMode)
@@ -177,6 +180,7 @@ export function createApp(options: AppOptions = {}) {
         app.route("/api/v1", backupRoutes);
         app.route("/api/v1", gitRoutes);
         app.route("/api/v1", executionRoutes);
+        app.route("/api/v1", hostedRoutes);
         app.route("/api/v1", approvalRoutes);
         app.route("/api/v1", meteringRoutes);
         app.route("/api/v1", modelRoutes);

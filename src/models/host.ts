@@ -26,6 +26,7 @@ export async function enqueueHosted(
     if (plan.nodeId || !plan.model || !["omp", "codex"].includes(plan.executor))
         invalid("只允许由本站绑定已隔离的执行器");
     const generation = await requireGeneration(client, workspaceId);
+    let replayed = false;
     const node = await applyOnce(
         client,
         {
@@ -37,6 +38,7 @@ export async function enqueueHosted(
         { itemId, plan },
         async (id) => {
             await liveNode(client, id);
+            replayed = true;
         },
         async () => {
             const { rows } = await client.query<{ id: string }>(
@@ -66,7 +68,7 @@ export async function enqueueHosted(
         { ...plan, nodeId: node.id },
         true,
     );
-    return { action, principal: await liveNode(client, node.id) };
+    return { action, principal: await liveNode(client, node.id), replayed };
 }
 
 // Grants are held only in this installation process and never replayed at
@@ -78,7 +80,12 @@ export async function authorizeGateway(
     maxOutputTokens: number,
 ) {
     const { item, plan, run } = await activeLease(client, lease);
-    if (!plan.model || plan.control !== "strict" || !run.deadline)
+    if (
+        !plan.model ||
+        plan.control !== "strict" ||
+        !run.deadline ||
+        (plan.hosted && maxOutputTokens !== plan.hosted.maxOutputTokens)
+    )
         invalid("当前运行不支持受控模型");
     const generation = await requireGeneration(client, item.workspaceId);
     const { rows } = await client.query<{ bounds: ApprovalBounds }>(
@@ -105,6 +112,12 @@ export async function authorizeGateway(
         ).toISOString(),
     });
     await consumeApproval(client, approvalId, bounds, crypto.randomUUID());
-    return { grant, approvalId, workspaceId: item.workspaceId, generation };
+    return {
+        grant,
+        approvalId,
+        workspaceId: item.workspaceId,
+        generation,
+        toolRun: !!plan.hosted,
+    };
 }
 export type Permission = Awaited<ReturnType<typeof authorizeGateway>>;

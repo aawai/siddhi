@@ -1,0 +1,49 @@
+{
+    "sampleCase": "takeback",
+    "runId": "01a2d01f-9894-774e-9731-c49f2897c69e",
+    "started": "2027-01-01T07:21:00.371Z",
+    "ended": "2027-01-01T07:21:36.893Z",
+    "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+    "original": [false, true, false, false, false, false, true],
+    "orders": [
+        {
+            "state": "unknown",
+            "usage": null,
+            "actualMicros": null
+        },
+        {
+            "state": "settled",
+            "usage": {
+                "inputTokens": 1986,
+                "outputTokens": 319
+            },
+            "actualMicros": 0
+        }
+    ],
+    "history": [
+        {
+            "action": "model",
+            "state": "consumed"
+        }
+    ],
+    "state": "review",
+    "isolatedPatch": true,
+    "isolatedLateSubmit": true,
+    "retainedManualEdit": true,
+    "checkpointId": "01a2d020-2283-7615-953a-490fe544e81a",
+    "checkpointDigest": "ebd6614a098c45ce410125ebb52ecd64fdf28bb935982018de69d83de2715ead",
+    "manualCandidateId": "01a2d020-2404-7fc0-b225-7bb440da9b85",
+    "manualRevisionId": "01a2d020-23ed-7d78-8526-a79a19b24c2b",
+    "manualDigest": "de19289d778dd12d99ac4cfc74bdbb76f641ff6cb4139ca03ed0394fdea3e0e2",
+    "lateEventId": "ff36e74b-d23e-4bce-9eb4-a71bc0ac1465",
+    "interruption": {
+        "call": {
+            "op": "b3f348b3-e4b9-47c1-bf92-c69267e446d3",
+            "start": 44287.354686,
+            "end": 44411.07001,
+            "complete": false
+        },
+        "cutoff": 44395.084012
+    },
+    "verifiedAt": "2027-01-01T07:21:37.104Z"
+}

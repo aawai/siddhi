@@ -366,15 +366,7 @@ test("S06 历史恢复保留在用块，退役块换新编号，比较后竞写�
         1, 2, 3, 4, 5,
     ]);
 });
-test("S06 本机检查点落盘期间发生新编辑和组字，中断后恢复最后一次完整输入", async ({
-    page,
-    context,
-}) => {
-    await ownerLogin(page);
-    const path = await create(page);
-    const posts = writes(page);
-    await title(page).fill("自动保存的标题");
-    await expect(page.getByText(/已加密保留本机草稿/)).toBeVisible();
+async function holdNextCheckpoint(page: Page) {
     // Hold only the completion notification for the next real read/write
     // transaction. The editor can keep receiving input before the checkpoint returns.
     await page.evaluate(`(() => {
@@ -386,6 +378,59 @@ test("S06 本机检查点落盘期间发生新编辑和组字，中断后恢复�
             descriptor.set.call(this, function(event){ window.deliverCheckpoint=()=>callback.call(this,event); });
         }});
     })()`);
+}
+
+test("S06 撤销须等迟到的写入和清理完成，清理期间的新编辑仍能恢复", async ({
+    page,
+    context,
+}) => {
+    await ownerLogin(page);
+    const path = await create(page);
+    const posts = writes(page);
+    const saved = page.getByText("修订 1 · 已保存", { exact: true });
+    const clearing = page.getByText("正在清理本机草稿…", { exact: true });
+    await holdNextCheckpoint(page);
+    await title(page).fill("");
+    await page.waitForFunction(
+        "typeof window.deliverCheckpoint === 'function'",
+    );
+    await title(page).fill("操作规范");
+    await expect(clearing).toBeVisible();
+    await expect(saved).toHaveCount(0);
+    await page.evaluate("window.deliverCheckpoint()");
+    await expect(saved).toBeVisible();
+    await page.reload();
+    await expect(editor(page)).toHaveText("共同原文");
+    await expect(drafts(page)).toHaveCount(0);
+
+    await title(page).fill("");
+    await expect(page.getByText(/已加密保留本机草稿/)).toBeVisible();
+    await holdNextCheckpoint(page);
+    await title(page).fill("操作规范");
+    await page.waitForFunction(
+        "typeof window.deliverCheckpoint === 'function'",
+    );
+    await expect(clearing).toBeVisible();
+    await title(page).fill("");
+    await editor(page).fill("撤销后继续写入的段落");
+    await page.evaluate("window.deliverCheckpoint()");
+    await closeDraft(page);
+    expect(posts).toHaveLength(0);
+    const next = await context.newPage();
+    await next.goto(path);
+    await expect(drafts(next)).toContainText("撤销后继续写入的段落");
+    await expect(editor(next)).toHaveText("共同原文");
+});
+test("S06 本机检查点落盘期间发生新编辑和组字，中断后恢复最后一次完整输入", async ({
+    page,
+    context,
+}) => {
+    await ownerLogin(page);
+    const path = await create(page);
+    const posts = writes(page);
+    await title(page).fill("自动保存的标题");
+    await expect(page.getByText(/已加密保留本机草稿/)).toBeVisible();
+    await holdNextCheckpoint(page);
     await page.waitForFunction(
         "typeof window.deliverCheckpoint === 'function'",
     );

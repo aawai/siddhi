@@ -6,6 +6,7 @@ import {
     type AttachmentStart,
 } from "../../shared/attachments.ts";
 import type { Body, ProseNode } from "../../shared/documents.ts";
+import { errorCode } from "../database/storage.ts";
 import type { DatabaseTarget } from "../database/target.ts";
 import { openDocument } from "../documents/head.ts";
 import { getItem } from "../items/store.ts";
@@ -15,6 +16,8 @@ import {
     checkFile,
     checkImage,
     commitFile,
+    fileVersion,
+    verifyExisting,
     inlineImages,
     partPath,
     retainObjects,
@@ -43,24 +46,46 @@ async function host(
             .workspaceId;
     return (await getItem(client, actor, target.itemId!, lock)).workspaceId;
 }
+// A node upload belongs to the run, not the browser session of its issuer.
+// The caller has already authorized and locked the item for a run scope.
+type Uploader = string | { actorId: string; itemId: string; runId: string };
+const personal =
+    "not exists(select from execution_outputs o where o.attachment_id=attachments.id)";
 async function fileRow(
     client: PoolClient,
-    actor: string,
+    uploader: Uploader,
     id: string,
     writing = false,
 ) {
+    const output = typeof uploader !== "string";
+    const actor = output ? uploader.actorId : uploader;
+    // Lock the host before the attachment, like execution material validation.
+    if (writing && !output) {
+        const target = await client.query<Target>(
+            `select document_id as "documentId",item_id as "itemId" from attachments where id=$1 and owner_id=$2 and ${personal}`,
+            [id, actor],
+        );
+        await host(client, actor, target.rows[0] ?? notFound(), true);
+    }
+    const scope = output
+        ? `owner_id=$2 and item_id=$3 and exists(select from execution_outputs o where o.attachment_id=attachments.id and o.run_id=$4)`
+        : writing
+          ? `owner_id=$2 and ${personal}`
+          : `(digest is not null or (owner_id=$2 and ${personal}))`;
     const { rows } = await client.query<FileRow>(
         `select ${fields},workspace_id as "workspaceId",expected_digest as "expectedDigest"
-        from attachments where id=$1 and cancelled_at is null and
-        (digest is not null or (owner_id=$2 and generation=(select generation from installation))) ${writing ? "for update" : ""}`,
-        [id, actor],
+from attachments where id=$1 and cancelled_at is null and (digest is not null or generation=(select generation from installation)) and ${scope} ${writing ? "for update" : ""}`,
+        output ? [id, actor, uploader.itemId, uploader.runId] : [id, actor],
     );
     const row = rows[0] ?? notFound();
-    if (writing && row.ownerId !== actor) notFound();
-    await host(client, actor, row, writing);
+    if (!writing && !output) await host(client, actor, row, false);
     return row;
 }
-export async function metadata(client: PoolClient, actor: string, id: string) {
+export async function metadata(
+    client: PoolClient,
+    actor: Uploader,
+    id: string,
+) {
     return info(await fileRow(client, actor, id));
 }
 export async function listFiles(
@@ -72,11 +97,35 @@ export async function listFiles(
     const { rows } = await client.query<AttachmentInfo>(
         `select ${fields} from attachments
         where ${target.documentId ? "document_id" : "item_id"}=$1 and cancelled_at is null and
-        (digest is not null or (owner_id=$2 and generation=(select generation from installation)))
+        (digest is not null or (owner_id=$2 and ${personal} and generation=(select generation from installation)))
         order by created_at desc,id desc`,
         [target.documentId ?? target.itemId, actor],
     );
     return attachmentInfo.array().parse(rows);
+}
+export async function reserveUpload(
+    client: PoolClient,
+    actor: string,
+    workspaceId: string,
+    data: AttachmentStart,
+) {
+    await requireCapacity(client, workspaceId, data.bytes);
+    await host(client, actor, data, true);
+    const { rows } = await client.query<{ id: string }>(
+        `insert into attachments(workspace_id,document_id,item_id,owner_id,name,mime,bytes,expected_digest,generation)
+          select $1,$2,$3,$4,$5,$6,$7,$8,generation from installation returning id`,
+        [
+            workspaceId,
+            data.documentId,
+            data.itemId,
+            actor,
+            data.name,
+            data.mime,
+            data.bytes,
+            data.expectedDigest,
+        ],
+    );
+    return { id: rows[0].id, revision: 1 };
 }
 export async function begin(
     client: PoolClient,
@@ -98,23 +147,7 @@ export async function begin(
             await fileRow(client, actor, id, true);
         },
         async () => {
-            await requireCapacity(client, workspaceId, data.bytes);
-            await host(client, actor, data, true);
-            const { rows } = await client.query<{ id: string }>(
-                `insert into attachments(workspace_id,document_id,item_id,owner_id,name,mime,bytes,expected_digest,generation)
-          select $1,$2,$3,$4,$5,$6,$7,$8,generation from installation returning id`,
-                [
-                    workspaceId,
-                    data.documentId,
-                    data.itemId,
-                    actor,
-                    data.name,
-                    data.mime,
-                    data.bytes,
-                    data.expectedDigest,
-                ],
-            );
-            return { id: rows[0].id, revision: 1 };
+            return reserveUpload(client, actor, workspaceId, data);
         },
     );
     return metadata(client, actor, result.id);
@@ -122,7 +155,7 @@ export async function begin(
 export async function receive(
     db: DatabaseTarget,
     client: PoolClient,
-    actor: string,
+    actor: Uploader,
     id: string,
     offset: number,
     bytes: Buffer,
@@ -144,26 +177,77 @@ export async function receive(
     );
     return { received };
 }
+export type UploadTransaction = <T>(
+    work: (client: PoolClient, actor: Uploader) => Promise<T>,
+) => Promise<T>;
+
 export async function complete(
     db: DatabaseTarget,
-    client: PoolClient,
-    actor: string,
     id: string,
+    authorize: UploadTransaction,
 ) {
-    await retainObjects(client);
-    const row = await fileRow(client, actor, id, true);
-    if (row.digest) return info(row);
-    if (row.received !== row.bytes) invalid("附件尚未收完");
-    const path = await partPath(db.root, db.generation, id);
-    const hash = await checkFile(path, row.bytes);
-    if (row.expectedDigest && row.expectedDigest !== hash)
-        throw new Rejection(
-            422,
-            "DIGEST_MISMATCH",
-            "文件摘要与预期不符，未发布",
-        );
-    await checkImage(path, row.mime);
-    await commitFile(db.root, path, hash, row.bytes);
+    const stage = await authorize(async (client, actor) => {
+        await retainObjects(client);
+        const row = await fileRow(client, actor, id, true);
+        if (row.digest) return { completed: info(row) };
+        if (row.received !== row.bytes) invalid("附件尚未收完");
+        // Once full, appendPart only permits identical replays. Cancellation
+        // and concurrent completion can unlink the part, never reuse its ID.
+        const path = await partPath(db.root, db.generation, id);
+        return { path, row, version: await fileVersion(path) };
+    });
+    if (stage.completed) return stage.completed;
+    const { path, row: pending, version } = stage;
+    let hash: string;
+    try {
+        hash = await checkFile(path, pending.bytes);
+        if (pending.expectedDigest && pending.expectedDigest !== hash)
+            throw new Rejection(
+                422,
+                "DIGEST_MISMATCH",
+                "文件摘要与预期不符，未发布",
+            );
+        await checkImage(path, pending.mime);
+    } catch (error) {
+        if (errorCode(error) !== "ENOENT") throw error;
+        // Cleanup may have won the race before the verifier opened the part.
+        return authorize(async (client, actor) => {
+            const row = await fileRow(client, actor, id, true);
+            if (row.digest) return info(row);
+            throw error;
+        });
+    }
+    let existing: string | undefined;
+    for (;;) {
+        const published = await authorize(async (client, actor) => {
+            await retainObjects(client);
+            const row = await fileRow(client, actor, id, true);
+            if (row.digest) return info(row);
+            if (
+                row.received !== pending.received ||
+                row.bytes !== pending.bytes ||
+                row.expectedDigest !== pending.expectedDigest ||
+                row.mime !== pending.mime ||
+                (await fileVersion(path)) !== version
+            )
+                invalid("附件已变更，请重新核对");
+            if (!(await commitFile(db.root, path, hash, existing))) return null;
+            return publish(client, actor, row, hash);
+        });
+        if (published) return published;
+        // A different object appeared at this digest. Drop every lock before
+        // its full-file pass, then reauthorize and compare versions again.
+        existing = await verifyExisting(db.root, hash, pending.bytes);
+    }
+}
+
+async function publish(
+    client: PoolClient,
+    actor: Uploader,
+    row: FileRow,
+    hash: string,
+) {
+    const { id } = row;
     await client.query(
         "insert into storage_objects(digest,bytes) values($1,$2) on conflict(digest) do nothing",
         [hash, row.bytes],
@@ -174,14 +258,17 @@ export async function complete(
     );
     await audit(client, {
         workspaceId: row.workspaceId,
-        actorId: actor,
+        actorId: typeof actor === "string" ? actor : actor.actorId,
         command: "attachment.complete",
         resourceId: id,
-        details: { bytes: row.bytes },
+        details: {
+            bytes: row.bytes,
+            runId: typeof actor === "string" ? undefined : actor.runId,
+        },
     });
     return info({ ...row, digest: hash });
 }
-export async function cancel(client: PoolClient, actor: string, id: string) {
+export async function cancel(client: PoolClient, actor: Uploader, id: string) {
     const file = await fileRow(client, actor, id, true);
     if (file.digest) invalid("无法取消已完成附件");
     await client.query(
@@ -190,8 +277,9 @@ export async function cancel(client: PoolClient, actor: string, id: string) {
     );
     await audit(client, {
         workspaceId: file.workspaceId,
-        actorId: actor,
+        actorId: typeof actor === "string" ? actor : actor.actorId,
         command: "attachment.cancel",
+        details: typeof actor === "string" ? undefined : { runId: actor.runId },
         resourceId: id,
     });
 }

@@ -411,8 +411,8 @@ test("S08 · material edits retain readable history but invalidate open approval
         },
     );
     await assert.rejects(consume(approved.approvalId, approved.bounds), {
-        status: 422,
-        code: "INVALID_TRANSITION",
+        status: 409,
+        code: "EXECUTION_STALE",
     });
     process.env.SIDDHI_GIT_REPOSITORIES = "[]";
     assert.deepEqual(await list(), []);

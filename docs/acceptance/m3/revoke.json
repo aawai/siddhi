@@ -1,0 +1,42 @@
+{
+    "sampleCase": "revoke",
+    "runId": "01a2d012-52e5-78aa-a535-1e967ea64565",
+    "started": "2027-01-01T07:06:29.848Z",
+    "ended": "2027-01-01T07:07:28.495Z",
+    "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+    "original": [false, true, false, false, false, false, true],
+    "orders": [
+        {
+            "state": "unknown",
+            "usage": null,
+            "actualMicros": null
+        },
+        {
+            "state": "settled",
+            "usage": {
+                "inputTokens": 1986,
+                "outputTokens": 319
+            },
+            "actualMicros": 0
+        }
+    ],
+    "history": [
+        {
+            "action": "model",
+            "state": "consumed"
+        }
+    ],
+    "state": "stopping",
+    "isolatedPatch": true,
+    "stopUnconfirmed": true,
+    "interruption": {
+        "call": {
+            "op": "376aba60-d4d2-4f12-a88a-24e70c9201fa",
+            "start": 470429.798462,
+            "end": 470630.919448,
+            "complete": false
+        },
+        "cutoff": 470617.328194,
+        "closedDuringCall": false
+    }
+}

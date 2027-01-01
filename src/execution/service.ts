@@ -288,13 +288,13 @@ export async function pollNode(
     return { actions, stop: [...stop] };
 }
 
-export async function getRun(
+async function readableRun(
     client: PoolClient,
     principal: ExecutionPrincipal,
-    input: z.infer<typeof actorQuery>,
+    runId: string,
 ) {
-    const bound = await owned(client, principal, input.runId);
-    const { item, plan, action } = bound;
+    const bound = await owned(client, principal, runId);
+    const { action } = bound;
     let { run } = bound;
     if (run.state === "queued") notFound();
     if (active.includes(run.state)) {
@@ -312,6 +312,29 @@ export async function getRun(
             });
         }
     }
+    return { ...bound, run };
+}
+// Lease renewal needs a cursor, not copies of the input documents or history.
+export async function readRunStatus(
+    client: PoolClient,
+    principal: ExecutionPrincipal,
+    runId: string,
+) {
+    const bound = await readableRun(client, principal, runId);
+    if (
+        !active.includes(bound.run.state) &&
+        !["stopping", "stopped", "review"].includes(bound.run.state)
+    )
+        await current(client, bound);
+    return bound.run;
+}
+export async function getRun(
+    client: PoolClient,
+    principal: ExecutionPrincipal,
+    input: z.infer<typeof actorQuery>,
+) {
+    const bound = await readableRun(client, principal, input.runId);
+    const { run, item, plan } = bound;
     if (["stopping", "stopped", "review"].includes(run.state))
         return {
             ...run,
@@ -609,7 +632,9 @@ export function sendEvent(
                 if (run.authGeneration !== input.authGeneration) stale();
                 if (
                     run.state === "waiting"
-                        ? type !== "continue" || !run.answered
+                        ? type !== "heartbeat" &&
+                          type !== "fail" &&
+                          (type !== "continue" || !run.answered)
                         : type === "continue"
                 )
                     invalid("须等待负责人答复并由原执行身份继续");

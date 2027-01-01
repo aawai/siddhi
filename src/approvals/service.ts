@@ -106,7 +106,25 @@ async function describe(
     const { plan, item } = scope;
     if (parameters.action === "model") {
         const model = plan.model!;
-        return `模型 ${model.modelId}（版本 ${model.modelRevision}）· 服务商版本 ${model.providerRevision} · 行动上限 ${plan.limits.maxCalls} 次`;
+        const summary = `模型 ${model.modelId}（版本 ${model.modelRevision}）· 服务商版本 ${model.providerRevision} · 行动上限 ${plan.limits.maxCalls} 次`;
+        if (!plan.hosted) return summary;
+        const source = plan.materials.find((m) => m.type === "git") ?? stale();
+        const checkout = await resolveGitInput(
+            client,
+            item.ownerId,
+            item.id,
+            source.id,
+            true,
+        );
+        return [
+            summary,
+            `一次授权本次运行内的免费调用，每次最多 ${plan.hosted.maxOutputTokens} 个输出 Token。`,
+            `行动：${plan.title} · ${plan.executor} · 运行 ${bounds.runId}`,
+            `基线：${checkout.repository} · ${checkout.baseline}`,
+            `可改：${JSON.stringify(plan.paths.allow)} · 禁止：${JSON.stringify(plan.paths.deny)} · 只读：${JSON.stringify(plan.hosted.readOnly)}`,
+            `任务：${plan.task}`,
+            `停止条件：${plan.stop}`,
+        ].join("\n");
     }
     if (bounds.params !== fingerprint(parameters)) stale();
     if (parameters.action === "paid_tool") {

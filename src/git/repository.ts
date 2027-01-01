@@ -1,4 +1,5 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { constants } from "node:fs";
 import {
     lstat,
@@ -19,10 +20,11 @@ import {
     type GitCheckout,
     type GitFile,
     type GitPaths,
+    type GitRevision,
     type SourceRevision,
 } from "../../shared/git.ts";
 import { pathRule } from "../../shared/execution.ts";
-import { invalid, Rejection, sha256 } from "../write.ts";
+import { fingerprint, invalid, Rejection, sha256 } from "../write.ts";
 
 const execute = promisify(execFile);
 const upstream = z
@@ -80,6 +82,41 @@ export function checkFiles(files: GitFile[], paths: GitPaths) {
             invalid("差异包含未获授权或不安全的路径");
 }
 
+const isolatedConfig = [
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "credential.helper=",
+    "-c",
+    "http.followRedirects=false",
+    "-c",
+    "fetch.fsckObjects=true",
+    "-c",
+    "core.protectNTFS=true",
+    "-c",
+    "core.protectHFS=true",
+];
+function gitEnvironment(cwd: string, local: boolean) {
+    return {
+        GIT_SSL_CAINFO: local ? undefined : process.env.SIDDHI_GIT_CA_FILE,
+        PATH: process.env.PATH,
+        HOME: cwd,
+        LC_ALL: "C",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+        GIT_ATTR_NOSYSTEM: "1",
+        GIT_TERMINAL_PROMPT: "0",
+        GIT_ALLOW_PROTOCOL: local ? "file" : "https",
+        GIT_CEILING_DIRECTORIES: dirname(cwd),
+        GIT_AUTHOR_NAME: "Siddhi",
+        GIT_AUTHOR_EMAIL: "candidate@example.invalid",
+        GIT_AUTHOR_DATE: "2000-01-01T00:00:00Z",
+        GIT_COMMITTER_NAME: "Siddhi",
+        GIT_COMMITTER_EMAIL: "candidate@example.invalid",
+        GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z",
+    };
+}
+
 // Use only an isolated object database and index. Never check untrusted files
 // out into the service's working tree, follow submodules or run repository hooks.
 async function isolated<T>(
@@ -93,44 +130,16 @@ async function isolated<T>(
     requireRemote(repository);
     const local = isAbsolute(repository);
     const cwd = await mkdtemp(join(tmpdir(), "siddhi-git-"));
-    const env = {
-        PATH: process.env.PATH,
-        HOME: cwd,
-        LC_ALL: "C",
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_ATTR_NOSYSTEM: "1",
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_ALLOW_PROTOCOL: local ? "file" : "https",
-        GIT_CEILING_DIRECTORIES: dirname(cwd),
-    };
+    const env = gitEnvironment(cwd, local);
     async function raw(...args: string[]) {
-        const { stdout } = await execute(
-            "git",
-            [
-                "-c",
-                "core.hooksPath=/dev/null",
-                "-c",
-                "credential.helper=",
-                "-c",
-                "http.followRedirects=false",
-                "-c",
-                "fetch.fsckObjects=true",
-                "-c",
-                "core.protectNTFS=true",
-                "-c",
-                "core.protectHFS=true",
-                ...args,
-            ],
-            {
-                cwd,
-                env,
-                timeout: 30000,
-                killSignal: "SIGKILL",
-                maxBuffer: 2 * 1024 * 1024,
-                encoding: "buffer",
-            },
-        );
+        const { stdout } = await execute("git", [...isolatedConfig, ...args], {
+            cwd,
+            env,
+            timeout: 30000,
+            killSignal: "SIGKILL",
+            maxBuffer: 2 * 1024 * 1024,
+            encoding: "buffer",
+        });
         return stdout;
     }
     async function git(...args: string[]) {
@@ -173,6 +182,127 @@ async function isolated<T>(
         await rm(cwd, { recursive: true, force: true });
     }
 }
+// Run only against an isolated object database reconstructed by withCandidate.
+// Keep credentials out of argv, Git configuration files and error messages.
+export function publicationRemote(
+    repository: string,
+    cwd: string,
+    signal: AbortSignal,
+) {
+    requireRemote(repository);
+    if (!repository.startsWith("https://")) invalid("发布只允许 HTTPS 仓库");
+    async function run(args: string[], authorization?: string) {
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
+        deadline.throwIfAborted();
+        const env: NodeJS.ProcessEnv = gitEnvironment(cwd, false);
+        if (authorization) {
+            env.GIT_CONFIG_COUNT = "1";
+            env.GIT_CONFIG_KEY_0 = "http.extraHeader";
+            env.GIT_CONFIG_VALUE_0 = "Authorization: Basic " + authorization;
+        }
+        const child = spawn("git", [...isolatedConfig, ...args], {
+            cwd,
+            env,
+            detached: true,
+            stdio: ["ignore", "pipe", "ignore"],
+        });
+        // Terminate git-remote-https too; it may outlive the push process.
+        const stop = () => {
+            if (
+                child.pid &&
+                child.exitCode === null &&
+                child.signalCode === null
+            ) {
+                try {
+                    process.kill(-child.pid, "SIGKILL");
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException).code !== "ESRCH")
+                        throw error;
+                }
+            }
+        };
+        deadline.addEventListener("abort", stop, { once: true });
+        let output = "";
+        let overflow = false;
+        child.stdout.setEncoding("utf8");
+        child.stdout.on("data", (data: string) => {
+            if (overflow) return;
+            if (output.length + data.length > 65536) {
+                overflow = true;
+                stop();
+            } else output += data;
+        });
+        try {
+            const [code] = await once(child, "close");
+            // A completed push still needs its receipt if cancellation raced
+            // with close. Never interpret a truncated ref listing as absence.
+            if (code !== 0 || overflow) {
+                deadline.throwIfAborted();
+                invalid("远程 Git 操作未能核实");
+            }
+            return output;
+        } finally {
+            deadline.removeEventListener("abort", stop);
+        }
+    }
+    return {
+        async verify(
+            base: string,
+            baseline: string,
+            ref: string,
+            head?: string,
+        ) {
+            const target = "refs/heads/" + base,
+                source = "refs/heads/" + ref;
+            const lines = (
+                await run([
+                    "ls-remote",
+                    "--refs",
+                    "--",
+                    repository,
+                    target,
+                    source,
+                ])
+            )
+                .trimEnd()
+                .split("\n");
+            const refs = new Map<string, string>();
+            for (const line of lines) {
+                const [sha, name] = line.split("\t");
+                if (name !== target && name !== source) continue;
+                if (refs.has(name)) invalid("远程分支不唯一");
+                refs.set(name, sha);
+            }
+            if (refs.get(target) !== baseline || refs.get(source) !== head)
+                invalid("远程基线或候选分支已变化");
+        },
+        async create(ref: string, commit: string, authorization: string) {
+            const target = "refs/heads/" + ref;
+            const output = await run(
+                [
+                    "push",
+                    "--porcelain",
+                    "--no-verify",
+                    "--no-follow-tags",
+                    "--recurse-submodules=no",
+                    "--force-with-lease=" + target + ":",
+                    "--",
+                    repository,
+                    commit + ":" + target,
+                ],
+                authorization,
+            );
+            if (
+                !output
+                    .split("\n")
+                    .some((line) =>
+                        line.startsWith("*\t" + commit + ":" + target + "\t"),
+                    )
+            )
+                invalid("无法确认新建远程分支");
+        },
+    };
+}
 const fetchArgs = [
     "fetch",
     "--quiet",
@@ -183,6 +313,7 @@ const fetchArgs = [
 export async function resolveBaseline(repository: string, ref: string) {
     return isolated(repository, async (git) => {
         let target = ref;
+        let resolved = ref;
         const literal = commitSha.safeParse(ref).success;
         if (!literal) {
             const names = ref.startsWith("refs/")
@@ -203,6 +334,8 @@ export async function resolveBaseline(repository: string, ref: string) {
             )
                 invalid("引用不存在或有歧义，请使用完整引用");
             target = matches[0][0];
+            resolved = matches[0][1];
+            if (resolved.length > 240) invalid("完整引用不能超过 240 个字符");
         }
         await git(
             "init",
@@ -219,7 +352,7 @@ export async function resolveBaseline(repository: string, ref: string) {
             (literal && baseline !== ref)
         )
             invalid("基线必须为完整提交");
-        return baseline;
+        return { baseline, ref: resolved };
     });
 }
 export async function inspectRevision(
@@ -243,19 +376,12 @@ export async function inspectRevision(
             await git("merge-base", "--is-ancestor", baseline, data.commit);
             await git("read-tree", data.commit);
         } else {
-            // Copy headers can read an unchanged source outside the write set.
-            if (scope !== input.paths && /^copy (?:from|to) /m.test(data.patch))
-                invalid("请以新增文件方式提交复制内容");
-            await git("read-tree", baseline);
-            await writeFile(join(cwd, "input.patch"), data.patch, {
-                mode: 0o600,
-            });
-            await git(
-                "apply",
-                "--cached",
-                "--whitespace=nowarn",
-                "--",
-                "input.patch",
+            await applyPatch(
+                git,
+                cwd,
+                baseline,
+                data.patch,
+                scope !== input.paths,
             );
         }
         return inspectIndex(git, input, scope);
@@ -263,6 +389,94 @@ export async function inspectRevision(
 }
 
 type Git = (...args: string[]) => Promise<string>;
+async function applyPatch(
+    git: Git,
+    cwd: string,
+    baseline: string,
+    patch: string,
+    restricted: boolean,
+) {
+    // Copy headers can read an unchanged source outside the write set.
+    if (restricted && /^copy (?:from|to) /m.test(patch))
+        invalid("请以新增文件方式提交复制内容");
+    await git("read-tree", baseline);
+    await writeFile(join(cwd, "input.patch"), patch, {
+        mode: 0o600,
+    });
+    await git("apply", "--cached", "--whitespace=nowarn", "--", "input.patch");
+    await rm(join(cwd, "input.patch"));
+}
+
+async function buildCandidate(
+    git: Git,
+    cwd: string,
+    checkout: GitCheckout,
+    scope: GitPaths,
+    patch: string,
+) {
+    await fetchBaseline(git, checkout);
+    await applyPatch(git, cwd, checkout.baseline, patch, true);
+    const inspected = await inspectIndex(git, checkout, scope);
+    const tree = (await git("write-tree")).trim();
+    const commit = commitSha.parse(
+        (
+            await git(
+                "commit-tree",
+                tree,
+                "-p",
+                checkout.baseline,
+                "-m",
+                "Siddhi hosted candidate",
+            )
+        ).trim(),
+    );
+    return { ...inspected, commit };
+}
+
+export function inspectHostedPatch(
+    checkout: GitCheckout,
+    scope: GitPaths,
+    patch: string,
+) {
+    return isolated(checkout.repository, (git, cwd) =>
+        buildCandidate(git, cwd, checkout, scope, patch),
+    );
+}
+
+// Only the trusted host receives the repository. HEAD makes the checked
+// object reachable for a separate --no-local clone, without a checkout here.
+export async function withCandidate<T>(
+    checkout: GitCheckout,
+    revision: GitRevision,
+    run: (cwd: string, sha: string) => Promise<T>,
+): Promise<T> {
+    const { repository, ref, baseline, paths } = checkout;
+    if (revision.checkoutId !== checkout.id || revision.baseline !== baseline)
+        throw new Rejection(409, "GIT_BASELINE", "基线不匹配，请重新检出");
+    const { commit, patch, digest, files } = revision;
+    if (
+        !commit ||
+        fingerprint({ repository, ref, baseline, paths }) !== checkout.digest ||
+        Buffer.byteLength(patch) > 524288 ||
+        sha256(patch) !== digest
+    )
+        throw new Rejection(409, "GIT_INTEGRITY", "候选提交与冻结记录不一致");
+    return isolated(repository, async (git, cwd) => {
+        const rebuilt = await buildCandidate(git, cwd, checkout, paths, patch);
+        if (
+            rebuilt.commit !== commit ||
+            rebuilt.patch !== patch ||
+            fingerprint(rebuilt.files) !== fingerprint(files)
+        )
+            throw new Rejection(
+                409,
+                "GIT_INTEGRITY",
+                "候选提交与冻结记录不一致",
+            );
+        await git("update-ref", "HEAD", commit);
+        return run(cwd, commit);
+    });
+}
 async function fetchBaseline(git: Git, { repository, baseline }: GitCheckout) {
     await git(
         "init",

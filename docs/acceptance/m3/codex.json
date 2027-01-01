@@ -1,0 +1,49 @@
+{
+    "sampleCase": "codex",
+    "runId": "01a2d00e-501e-7123-9636-8c4e09112c54",
+    "started": "2027-01-01T07:02:07.127Z",
+    "ended": "2027-01-01T07:04:09.371Z",
+    "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+    "original": [false, true, false, false, false, false, true],
+    "orders": [
+        {
+            "state": "settled",
+            "usage": {
+                "inputTokens": 1974,
+                "outputTokens": 3
+            },
+            "actualMicros": 0
+        },
+        {
+            "state": "settled",
+            "usage": {
+                "inputTokens": 1640,
+                "outputTokens": 310
+            },
+            "actualMicros": 0
+        }
+    ],
+    "history": [
+        {
+            "action": "pull_request",
+            "state": "consumed"
+        },
+        {
+            "action": "push",
+            "state": "consumed"
+        },
+        {
+            "action": "model",
+            "state": "consumed"
+        }
+    ],
+    "state": "submitted",
+    "checks": [true, true, true, true, true, true, true],
+    "publicApiUnchanged": true,
+    "adoptedWithDecision": true,
+    "commit": "ffcf1c4b9398cbfa15399c5baa524931e7a30ff8",
+    "digest": "c78233f366e5ecb5c47dd809ff0065fb098bb37ac0e8fd7d3cb3a1fc77ad4aba",
+    "pushes": 1,
+    "requests": 1,
+    "prHead": "ffcf1c4b9398cbfa15399c5baa524931e7a30ff8"
+}

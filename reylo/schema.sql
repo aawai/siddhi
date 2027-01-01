@@ -782,12 +782,13 @@ create table git_events (
     actor_id uuid not null references accounts,
     revision_id uuid not null,
     commit_sha text not null,
-    source text not null check (source in ('manual','github')),
+    source text not null check (source in ('manual','github','hosted')),
     payload jsonb not null check (jsonb_typeof(payload) = 'object'),
     created_at timestamptz not null default clock_timestamp(),
     foreign key (item_id,revision_id,commit_sha) references git_revisions(item_id,id,commit_sha)
 );
 create index git_events_item on git_events(item_id,id);
+create unique index git_events_publication on git_events ((payload->>'runId'),(payload->>'action')) where source='hosted';
 create table execution_capabilities (
     id uuid primary key default uuidv7(),
     workspace_id uuid not null references workspaces,

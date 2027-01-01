@@ -208,12 +208,16 @@ export function useDocumentSession(
         },
         [],
     );
+    const clearing = journal.state === "clearing";
+    const blockLeave = (dirty || clearing) && !revoked;
     useBlocker({
-        disabled: !dirty || revoked,
+        disabled: !blockLeave,
         shouldBlockFn: () => {
             if (
                 !window.confirm(
-                    "尚有未提交的编辑，确定离开？本机草稿未写入时，离开会丢失修改。",
+                    clearing
+                        ? "尚未清理本机草稿，离开后可能再次看到旧草稿。确定离开？"
+                        : "尚有未提交的编辑，确定离开？本机草稿未写入时，离开会丢失修改。",
                 )
             )
                 return true;
@@ -221,7 +225,7 @@ export function useDocumentSession(
                 clearMarker(marker, created.current);
             return false;
         },
-        enableBeforeUnload: dirty && !revoked,
+        enableBeforeUnload: blockLeave,
     });
     function edit(change: Partial<Draft>) {
         edits.current++;
@@ -247,7 +251,6 @@ export function useDocumentSession(
         ) {
             setDirty(false);
             void journal.clear();
-            if (!initial && created.current) void openCreated(base.id);
             return;
         }
         const operation = pending.current;
@@ -274,6 +277,26 @@ export function useDocumentSession(
         });
         if (marker && created.current) clearMarker(marker, created.current);
     }
+    // A create followed by more edits can still be on /write with its
+    // branch already migrated to the document. Don't open that same scope
+    // before deletion, or navigate away if the user resumed editing.
+    const destination =
+        !initial &&
+        base &&
+        !dirty &&
+        !revoked &&
+        !composing &&
+        !sourceEditing &&
+        journal.state === "empty"
+            ? base.id
+            : undefined;
+    const openCleanDocument = useEffectEvent((id: string) => {
+        if (journal.vault.current?.scope.documentId === id)
+            void openCreated(id);
+    });
+    useEffect(() => {
+        if (destination) openCleanDocument(destination);
+    }, [destination]);
     function resolve(remote: DocumentDetail, keepDraft: boolean) {
         setBase(remote);
         setConflict(undefined);
@@ -282,7 +305,6 @@ export function useDocumentSession(
         if (!keepDraft) {
             void journal.clear();
             reset(remote, false);
-            if (!initial) void openCreated(remote.id);
             return;
         }
         const local = rebase(latest.current, remote);
@@ -483,7 +505,8 @@ export function useDocumentSession(
             setDraft(remote);
             setDirty(false);
         }
-        if (!initial) await openCreated(saved.id);
+        if (!initial && !journal.vault.current?.scope.documentId)
+            await openCreated(saved.id);
     }
     async function reconcile(attempt: Attempt, signal: AbortSignal) {
         setPhase("checking");

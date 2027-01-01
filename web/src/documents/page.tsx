@@ -132,6 +132,7 @@ function Writer({
     const clean =
         !!base &&
         !dirty &&
+        storage !== "clearing" &&
         !busy &&
         !conflict &&
         !composing &&
@@ -148,11 +149,15 @@ function Writer({
               ? "确认未提交"
               : dirty
                 ? "有未保存的编辑"
-                : base
-                  ? "修订 " +
-                    base.revision +
-                    (readOnly ? " · 只读" : " · 已保存")
-                  : "新文档";
+                : storage === "clearing"
+                  ? "正在清理本机草稿…"
+                  : storage === "uncleared"
+                    ? "本机草稿未清理，重新打开时请核对"
+                    : base
+                      ? "修订 " +
+                        base.revision +
+                        (readOnly ? " · 只读" : " · 已保存")
+                      : "新文档";
     return (
         <article
             className="writer"

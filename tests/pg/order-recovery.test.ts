@@ -5,6 +5,7 @@ import { unlink, stat } from "node:fs/promises";
 import { nodeRegistration } from "../../shared/execution.ts";
 import { toolFixture } from "../support/metering.ts";
 import { rootForRecovery } from "../support/database.ts";
+import { resumeReviewed } from "../support/recover.ts";
 import { openDatabase } from "../../src/database/instance.ts";
 import { createBackup } from "../../src/database/backup.ts";
 import {
@@ -231,27 +232,6 @@ for (const independent of [true, false])
             }
         },
     );
-
-async function resumeReviewed(db: Awaited<ReturnType<typeof openDatabase>>) {
-    const review = await reviewAccess(db);
-    await issueRecoveryToken(db);
-    const users = review.users.filter((u) => !u.disabled).map((u) => u.userId);
-    await resumeAccess(db, await readPrivate(join(db.root, "recovery-token")), {
-        generation: db.generation,
-        backupId: review.backupId,
-        userIds: users,
-        memberships: review.memberships
-            .filter((m) => users.includes(m.userId) && m.active)
-            .map(({ workspaceId, userId, role }) => ({
-                workspaceId,
-                userId,
-                role,
-            })),
-        projects: review.projects
-            .filter((p) => users.includes(p.userId))
-            .map(({ projectId, userId }) => ({ projectId, userId })),
-    });
-}
 
 test("S13 快照中排队的运行若实际已领取则保留范围待核对；确未领取才可停止", async (t) => {
     const root = await rootForRecovery(t);

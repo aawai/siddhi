@@ -95,10 +95,13 @@ async function prepare(
     command: Command,
 ): Promise<Prepare> {
     if (command.kind === "checkout") {
-        const { repository, ref, revision, paths } = command.data;
+        const { repository, revision, paths } = command.data;
         requireRemote(repository);
         return async () => {
-            const baseline = await resolveBaseline(repository, ref);
+            const { baseline, ref } = await resolveBaseline(
+                repository,
+                command.data.ref,
+            );
             const digest = fingerprint({ repository, ref, baseline, paths });
             return async (db) => {
                 requireRemote(repository);

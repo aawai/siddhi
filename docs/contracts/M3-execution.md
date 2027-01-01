@@ -18,6 +18,7 @@
 | GET /schemas、POST /mcp               | 版本化 Schema；JSON-RPC initialize、tools/list、tools/call | 只暴露 restrictedTools；工具与 REST 共用授权、事务和幂等                                     |
 | GET /actions、POST /poll              | list_actions、nodePoll → 可领取行动、待停止 ID             | 按授权项目、能力版本和节点过滤，无全局搜索                                                   |
 | POST /claim                           | claim_action → lease、过期时刻、待做范围                   | 操作 ID + 行锁，必带行动列表返回的 runId、generation、authGeneration；不能自报隔离等级       |
+| GET /runs/:id/status                  | 当前授权下的运行状态、代次及事件序号                       | 仅供续租对齐，不附带材料、计划或事件历史                                                     |
 | GET /runs/:id?after=N                 | get_run → 状态、答案、序号大于 N 的增量                    | 仅本身份在其有效范围内的运行                                                                 |
 | POST /events                          | send_event → 事件 ID、顺序、状态和隔离标识                 | heartbeat、progress、ask、continue、submit、fail、stopped；校验完整 lease                    |
 | POST /cancel、GET /receipts/:kind/:id | cancel_run、get_receipt                                    | 只取消自己领取的运行；按 events 的 eventId 或 operations 的 operationId 二选一查询，重验权限 |
@@ -25,22 +26,24 @@
 
 写操作凭 operationId，事件凭 eventId；主键在身份下绑定请求指纹。相同指纹重复返回原回执，重用不同载荷拒绝。审计与待投递事件和业务写同事务提交；诊断仅关联 ID、耗时、拒绝码，不含 Token、密钥、原始材料和模型输出。外部副作用必须在提交意图后执行，不把网络调用放在数据库事务里。
 
+文件根路径为 `/api/execution/v1/runs/:id/files`，使用 Bearer 和 `X-Siddhi-Lease` 请求头（完整租约 JSON）。POST 根路径以 `{operationId,name,mime,bytes,expectedDigest?}` 声明文件；PUT `/:fileId?offset=N` 发送二进制分片，偏移等于服务端已接收长度。POST `/:fileId/complete` 核对 SHA-256 后发布，GET `/:fileId` 取元数据，GET `/:fileId/content` 支持字节范围，DELETE `/:fileId` 取消未完成预留。中断后先读回偏移；校验和等待答复期间继续续租。停止或终结尝试释放未完成预留，不撤销已完成的对象和回执。Git 节点通过 POST `/patch` 提交 `{lease,operationId,payload}`，引用已冻结的检出与基线；只有提交事件能把核对通过的版本挂到本次交付。
+
 ## 第五类转换：行动与尝试
 
 下表以执行身份、项目授权、约定、运行绑定以及预期版本均有效为共同前提；未列转换拒绝。每次改变写入事件及新版本，重复和拒绝走上述规则。
 
-| 原状态 / 命令                                      | 主体、附加前提                                                             | 同事务后继与事件                                                 | 拒绝或竞态                                     |
-| -------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------- |
-| 无 → 规划 / 前置满足                               | 负责人，能力已登记，材料有效、无环                                         | 建行动 waiting 或 ready，冻结输入；ready 才可建 queued 尝试      | 约定变化、范围重叠、无权材料                   |
-| 行动 waiting → ready → 创建尝试                    | 服务端确认前置均已提交、目标约定版本不变且材料权限和预算仍有效             | 同事务推进并创建首个 queued 尝试                                 | 依赖失败、撤权则不能排队，不复用旧尝试         |
-| queued → claim                                     | 指定执行者或节点，隔离及额度合格                                           | claimed，独占代次和租期，记录领取者                              | 两人争抢仅一人成功                             |
-| claimed/running → heartbeat / progress             | 本租约，序号恰为上次 + 1                                                   | 心跳续租；进展置 running，追加检查点                             | 重复不续两次，乱序不倒退                       |
-| claimed/running → ask；waiting → answer / continue | 执行器提问、负责人答复、原执行器继续                                       | waiting，答复后允许继续到 running                                | 未答、过期或换约定不继续                       |
-| claimed/running → submit / fail                    | 本租约，范围、材料和版本未变                                               | submitted 冻结产物；fail 按副作用转 failed 或 review，不改变签署 | 越界整份拒收；停权后迟到只入隔离历史           |
-| 活跃 → pause / takeback / cancel / 超时 / 关停     | 负责人、当前执行器取消自身或系统                                           | 禁止写入和新调用，撤销旧代次，stopping；未派发可直接 stopped     | 不把失联当作停止，不覆盖后来人工编辑           |
-| stopping → stopped / reconcile                     | 原执行者仅可凭已冻结原租约向本次 stopping 确认 stopped，或负责人凭依据核对 | stopped 或 review，保留旧结果和检查点                            | 停止确认不恢复写入，未决外部副作用不得直接重试 |
-| review → reconcile                                 | 负责人提供核对完成依据，result 只能为 stopped                              | stopped，保留依据，释放范围                                      | 未核对不能重试或改派                           |
-| failed/stopped → retry / reassign                  | 负责人，已对账、重新核版本/授权/限额                                       | 新 run ID、递增代次，queued；旧记录不变                          | 次数、时限、预算不足；不能复活旧租约           |
+| 原状态 / 命令                                               | 主体、附加前提                                                             | 同事务后继与事件                                                 | 拒绝或竞态                                     |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------- | ---------------------------------------------------------------- | ---------------------------------------------- |
+| 无 → 规划 / 前置满足                                        | 负责人，能力已登记，材料有效、无环                                         | 建行动 waiting 或 ready，冻结输入；ready 才可建 queued 尝试      | 约定变化、范围重叠、无权材料                   |
+| 行动 waiting → ready → 创建尝试                             | 服务端确认前置均已提交、目标约定版本不变且材料权限和预算仍有效             | 同事务推进并创建首个 queued 尝试                                 | 依赖失败、撤权则不能排队，不复用旧尝试         |
+| queued → claim                                              | 指定执行者或节点，隔离及额度合格                                           | claimed，独占代次和租期，记录领取者                              | 两人争抢仅一人成功                             |
+| claimed/running → heartbeat / progress；waiting → heartbeat | 本租约，序号恰为上次 + 1                                                   | 心跳只续租，保留待答或已答状态；进展置 running，追加检查点       | 重复不续两次，乱序不倒退                       |
+| claimed/running → ask；waiting → answer / continue          | 执行器提问、负责人答复、原执行器继续                                       | waiting，答复后允许继续到 running                                | 未答、过期或换约定不继续                       |
+| claimed/running → submit / fail                             | 本租约，范围、材料和版本未变                                               | submitted 冻结产物；fail 按副作用转 failed 或 review，不改变签署 | 越界整份拒收；停权后迟到只入隔离历史           |
+| 活跃 → pause / takeback / cancel / 超时 / 关停              | 负责人、当前执行器取消自身或系统                                           | 禁止写入和新调用，撤销旧代次，stopping；未派发可直接 stopped     | 不把失联当作停止，不覆盖后来人工编辑           |
+| stopping → stopped / reconcile                              | 原执行者仅可凭已冻结原租约向本次 stopping 确认 stopped，或负责人凭依据核对 | stopped 或 review，保留旧结果和检查点                            | 停止确认不恢复写入，未决外部副作用不得直接重试 |
+| review → reconcile                                          | 负责人提供核对完成依据，result 只能为 stopped                              | stopped，保留依据，释放范围                                      | 未核对不能重试或改派                           |
+| failed/stopped → retry / reassign                           | 负责人，已对账、重新核版本/授权/限额                                       | 新 run ID、递增代次，queued；旧记录不变                          | 次数、时限、预算不足；不能复活旧租约           |
 
 - fail 和 stopped 可附 `effects: "none" | "unknown"`。仅显式确认没有未决副作用时分别进入 failed、stopped；缺省或 unknown 进入 review。未派发的 queued 直接停止，不需要确认。重试或改派继承原执行期限，排队中到期即停止。每次释放范围（含失败、停用及超时）均重新检查同事项的 waiting 行动，不重发旧尝试。
 - 项目撤权、退出团队或停用账号与相关尝试的失权标记同事务提交。即使在两次轮询之间重新授权，原尝试也不能继续、领取或接收答复；失去项目权限的签发人不能继续使用凭据，管理员仍可永久撤销它。
@@ -50,6 +53,8 @@
 ## Git 与动作审批
 
 每次检出锁指定仓库、输入引用和解析后的完整提交 SHA。手动只读路径不需模型；补丁、提交均由服务器在独立目录验基线、内容和所有新增、删除、重命名两侧路径。规则以字面路径为准，以 / 结尾为子树；禁止优先。空许可不准改动。冲突或越界无部分候选。CI、PR/MR 按仓库及确切候选提交留存；人工链接只是未经核实的引用，只有实际同步且匹配 head 的记录能证明对应的提交。旧提交结果不转移。采纳正式候选时绑定不可变的 Git 版本，基线与规范补丁摘要计入内容指纹；仅换编号或提交说明不算修改补丁。高影响动作每项分别申请、批准和消费，绑定运行、授权代次、目标、版本、参数摘要、费用和期限。已消费、过期、目标或参数改变均不得再用。推送不授权建 PR，建 PR 不授权合并或发布。
+
+站内入口 `/api/v1/items/:id/execution/hosted` 由当前负责人核对后提交。执行器、模型版本、输出上限、交付方式、只读材料和路径随行动冻结。一次免费模型授权限该次运行内核准的调用次数和期限，逐请求核权、计量；无工具的后台探测不出站。写入须对照路径、全文和摘要确认，隔离环境完全停止后才在受控导出上落实已确认的内容。主机登记受保护的只创建分支命名空间；建 PR 前后复核远端 head、base 和仓库身份。已核定的推送事实不会被后续 PR 失败抹除。
 
 ## 第六类转换：费用与订单
 

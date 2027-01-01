@@ -24,6 +24,44 @@ import { executionFixture as fixture } from "../support/execution.ts";
 
 const id = () => crypto.randomUUID();
 
+test("S08 · 长等待续租既不能绕过答复，也不能丢掉已确认的答复", async (t) => {
+    const { a, as, node, available, send, runPath } = await fixture(t);
+    const input = await available();
+    const { lease } = await as(node, (c, p) => claimAction(c, p, input));
+    const ask = await send({
+        ...lease,
+        type: "ask",
+        body: "要保留本地草稿吗？",
+        sequence: 1,
+        eventId: id(),
+    });
+    const wait = await send({
+        ...lease,
+        type: "heartbeat",
+        sequence: 2,
+        eventId: id(),
+    });
+    assert.equal(wait.state, "waiting");
+    await assert.rejects(
+        send({ ...lease, type: "continue", sequence: 3, eventId: id() }),
+        { status: 422 },
+    );
+    await a.write(runPath(lease.runId) + "/commands", {
+        revision: ask.revision,
+        type: "answer",
+        operationId: id(),
+        reason: "保留草稿",
+    });
+    await send({ ...lease, type: "heartbeat", sequence: 3, eventId: id() });
+    const resumed = await send({
+        ...lease,
+        type: "continue",
+        sequence: 4,
+        eventId: id(),
+    });
+    assert.equal(resumed.state, "running");
+});
+
 test("S09 付费行动新建、依赖排队和领取分别核对空间与项目余额", async (t) => {
     const limits = {
         budgetMicros: 10,

@@ -187,8 +187,9 @@ test("S07/S08 · 检出与行动双重门禁，重放、篡改和接回均不能
         checkoutId,
     ]);
     await assert.rejects(store(payload), { code: "GIT_INTEGRITY" });
-    await pool.query("update git_checkouts set ref='main' where id=$1", [
+    await pool.query("update git_checkouts set ref=$2 where id=$1", [
         checkoutId,
+        checkout.ref,
     ]);
     await assert.rejects(
         withRunWorkspace(

@@ -7,6 +7,8 @@ import type {
     RunView,
 } from "../../shared/execution.ts";
 import { afterCommit, audit, notFound } from "../write.ts";
+import { discardPart } from "../attachments/files.ts";
+import { fileCleanup } from "../database/target.ts";
 import { modelGate } from "../models/gate.ts";
 import { stale } from "./policy.ts";
 
@@ -53,7 +55,7 @@ export async function history(
             where r.id=e.run_id) end as git`
                 : ""
         }
-        from execution_events e where run_id=$1 and revision>$2 and ($3 or not isolated) order by revision,id`,
+        from execution_events e where run_id=$1 and revision>$2::bigint and ($3 or not isolated) order by revision,id`,
         [runId, after, browser],
     );
     return rows;
@@ -144,7 +146,8 @@ export async function transition(
             state,
             entry.sequence,
             revoke ? 1 : 0,
-            entry.kind === "answer",
+            entry.kind === "answer" ||
+                (entry.kind === "heartbeat" && run.answered),
             claim,
             action.plan.limits.maxSeconds,
             run.nodeId,
@@ -159,6 +162,30 @@ export async function transition(
         [action.id, active.includes(state) ? "active" : state, run.generation],
     );
     if (!updated.rowCount) stale();
+    if (active.includes(run.state) && !active.includes(state)) {
+        // The UPDATE serializes with receive's row lock. Even a rolled-back
+        // first chunk can leave a part on disk with received still zero.
+        const { rows: cancelled } = await client.query<{
+            id: string;
+            generation: number;
+        }>(
+            `update attachments a set cancelled_at=clock_timestamp() from execution_outputs o
+            where o.run_id=$1 and o.attachment_id=a.id and a.digest is null and a.cancelled_at is null
+            returning a.id,a.generation`,
+            [run.id],
+        );
+        if (cancelled.length)
+            afterCommit(client, (pool) => {
+                const queue = fileCleanup.get(pool)!;
+                // Neither the stop receipt nor the lease clock waits for disk I/O.
+                queue.pending = (queue.pending ?? Promise.resolve()).then(
+                    async () => {
+                        for (const { id, generation } of cancelled)
+                            await discardPart(queue.root, generation, id);
+                    },
+                );
+            });
+    }
     await record(client, action, next, entry);
     if (action.plan.model && revoke && active.includes(run.state)) {
         afterCommit(client, (pool) =>

@@ -154,6 +154,17 @@ export async function openChannel(
             headers["idempotency-key"]?.[0],
         );
         const body = await bodyOf(req, token);
+        // Background CLI probes (catalog, title or capability checks) are not
+        // the delegated coding turn and must never consume its model grant.
+        if (
+            permission.toolRun &&
+            (!body ||
+                typeof body !== "object" ||
+                !("tools" in body) ||
+                !Array.isArray(body.tools) ||
+                !body.tools.length)
+        )
+            forbidden();
         requestSignal.throwIfAborted();
         await generate(db, permission, {
             operationId,

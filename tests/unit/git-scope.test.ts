@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -12,7 +13,12 @@ import {
     symlink,
     writeFile,
 } from "node:fs/promises";
-import { inspectRevision, withGitWorkspace } from "../../src/git/repository.ts";
+import {
+    inspectHostedPatch,
+    withCandidate,
+    inspectRevision,
+    withGitWorkspace,
+} from "../../src/git/repository.ts";
 import { softwareFixture } from "../support/git.ts";
 import { fingerprint } from "../../src/write.ts";
 
@@ -106,6 +112,89 @@ test("Git 沙箱 · 仅显式材料可见，真实索引捕获新增删除，拒
         );
         assert.deepEqual(applied, patch);
     }
+    const candidate = await inspectHostedPatch(checkout, paths, result.patch);
+    const revision = {
+        ...candidate,
+        checkoutId: checkout.id,
+        baseline,
+        id: id(),
+        actorId: id(),
+        revision: 1,
+        createdAt: new Date().toISOString(),
+    };
+    const clone = join(root, "independent");
+    const git = (...args: string[]) =>
+        execFileSync("git", args, {
+            cwd: root,
+            encoding: "utf8",
+            env: {
+                PATH: process.env.PATH,
+                HOME: root,
+                GIT_CONFIG_NOSYSTEM: "1",
+                GIT_CONFIG_GLOBAL: "/dev/null",
+                GIT_ALLOW_PROTOCOL: "file",
+            },
+        }).trim();
+    const rebuilt = await withCandidate(
+        checkout,
+        revision,
+        async (cwd, sha) => {
+            assert.deepEqual(await readdir(cwd), [".git"]);
+            git(
+                "clone",
+                "--no-local",
+                "--template=",
+                "--quiet",
+                "--",
+                cwd,
+                clone,
+            );
+            assert.equal(git("-C", clone, "rev-parse", "HEAD"), sha);
+            return git("-C", clone, "rev-parse", "HEAD^");
+        },
+    );
+    assert.equal(rebuilt, baseline);
+    assert.deepEqual(await readdir(join(clone, "src")), ["另存.ts"]);
+    assert.equal(git("--git-dir=" + remote, "rev-parse", "HEAD"), baseline);
+    const reject = async (): Promise<never> =>
+        assert.fail("invalid candidate reached the host");
+    for (const altered of [
+        { commit: null },
+        { commit: baseline },
+        { patch: result.patch + "x" },
+        { digest: fingerprint("other") },
+        { files: expanded.files },
+        { ...expanded },
+    ])
+        await assert.rejects(
+            withCandidate(checkout, { ...revision, ...altered }, reject),
+            { code: "GIT_INTEGRITY" },
+        );
+    for (const altered of [
+        { baseline: candidate.commit },
+        { checkoutId: id() },
+    ])
+        await assert.rejects(
+            withCandidate(checkout, { ...revision, ...altered }, reject),
+            { code: "GIT_BASELINE" },
+        );
+    await assert.rejects(
+        withCandidate({ ...checkout, ref: "other" }, revision, reject),
+        { code: "GIT_INTEGRITY" },
+    );
+    const denied = { ...base, paths: { allow: ["src/"], deny: [before] } };
+    await assert.rejects(
+        withCandidate(
+            { ...checkout, ...denied, digest: fingerprint(denied) },
+            revision,
+            reject,
+        ),
+        { status: 422 },
+    );
+    await assert.rejects(
+        inspectHostedPatch(checkout, denied.paths, result.patch),
+        { status: 422 },
+    );
     const marker = join(root, "marker");
     await writeFile(marker, "not a material");
     for (const edit of [

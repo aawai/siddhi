@@ -18,7 +18,11 @@ import {
     notFound,
     Rejection,
 } from "../write.ts";
-import { inspectRevision, withGitWorkspace } from "./repository.ts";
+import {
+    inspectHostedPatch,
+    inspectRevision,
+    withGitWorkspace,
+} from "./repository.ts";
 import { resolveGitInput, validatedRevision } from "./service.ts";
 
 const omit = { revision: true, operationId: true } as const;
@@ -137,13 +141,21 @@ export async function storeRunPatch(
     }
     const initial = await executionTransaction(pool, prepare);
     if (initial.prior) return initial.prior;
-    const revision = initial.plan.revision;
-    const inspected = await inspectRevision(
-        initial.checkout,
-        { ...data, revision, operationId },
-        initial.plan.paths,
-    );
-    const commit = "commit" in data ? data.commit : null;
+    const { revision, executor, paths } = initial.plan;
+    // authorizeRun resolved the current assignment against the live node;
+    // neither caller-provided identity fields nor payload select hosted mode.
+    const inspected =
+        "patch" in data && (executor === "omp" || executor === "codex")
+            ? await inspectHostedPatch(initial.checkout, paths, data.patch)
+            : {
+                  ...(await inspectRevision(
+                      initial.checkout,
+                      { ...data, revision, operationId },
+                      paths,
+                  )),
+                  commit: "commit" in data ? data.commit : null,
+              };
+    const { commit } = inspected;
     return executionTransaction(pool, async (client) => {
         const current = await prepare(client);
         if (current.binding !== initial.binding) stale();
@@ -204,6 +216,11 @@ export async function withRunWorkspace(
     expected: Lease,
     readOnly: readonly string[],
     run: (directory: string) => Promise<void>,
+    onPatch?: (data: {
+        checkoutId: string;
+        baseline: string;
+        patch: string;
+    }) => Promise<void>,
 ) {
     const principal = { ...identity };
     const lease = leaseSchema.parse(expected);
@@ -223,9 +240,17 @@ export async function withRunWorkspace(
         async (directory) => {
             await recheck();
             await run(directory);
-            await recheck();
+            if (!onPatch) await recheck();
         },
     );
+    // A stopped run may still leave an isolated handoff. This is not a
+    // submission: the final lease check still gates the returned payload.
+    const data = {
+        checkoutId: checkout.id,
+        baseline: checkout.baseline,
+        patch,
+    };
+    if (onPatch) await onPatch({ ...data });
     await recheck();
-    return { checkoutId: checkout.id, baseline: checkout.baseline, patch };
+    return data;
 }

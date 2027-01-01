@@ -482,6 +482,7 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
     const [resetKey, reset] = useState(0);
     const [revoked, setRevoked] = useState(false);
     const [approvalVersion, refreshApprovals] = useState(0);
+    const [checkoutVersion, refreshCheckouts] = useState(0);
     const [refreshError, setRefreshError] = useState("");
     const [writing, setWriting] = useState(false);
     const check = useRef(0);
@@ -743,9 +744,14 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                     else if (!host) void checkUpdates();
                 }}
             />
-            <GitPanel item={item} reload={onChanged} />
+            <GitPanel
+                item={item}
+                reload={onChanged}
+                onCheckout={() => refreshCheckouts((n) => n + 1)}
+            />
             <ExecutionPanel
                 {...team}
+                checkoutVersion={checkoutVersion}
                 members={props.members}
                 onDenied={() => setRevoked(true)}
                 onRunChanged={() => refreshApprovals((n) => n + 1)}
