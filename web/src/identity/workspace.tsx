@@ -31,6 +31,7 @@ import { TeamMembership } from "../handoffs/panel.tsx";
 import { ProjectArchive } from "../planning/panel.tsx";
 import { StoragePanel } from "../attachments/panel.tsx";
 import { ExecutorSettings } from "../execution/settings.tsx";
+import { ModelSettings } from "../models/settings.tsx";
 import { BudgetSettings } from "../metering/settings.tsx";
 import { BackupPanel } from "../backups/panel.tsx";
 import { useLogin } from "./session.tsx";
@@ -566,6 +567,9 @@ export function SpaceSettings({ workspace }: { workspace: Workspace }) {
             </section>
             <TeamMembership workspace={workspace} />
             <ProjectArchive workspace={workspace} />
+            {workspace.role === "owner" && (
+                <ModelSettings key={workspace.id} workspace={workspace} />
+            )}
             <ExecutorSettings workspace={workspace} />
             {workspace.role === "owner" && (
                 <BudgetSettings workspace={workspace} />

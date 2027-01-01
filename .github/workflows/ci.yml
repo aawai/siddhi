@@ -9,7 +9,7 @@ jobs:
     validate:
         name: Siddhi CI
         runs-on: ubuntu-26.04
-        timeout-minutes: 25
+        timeout-minutes: 35
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -35,6 +35,8 @@ jobs:
                       --ro-bind /lib /lib --ro-bind /lib64 /lib64 --ro-bind /usr/lib /usr/lib \
                       --ro-bind /usr/bin/true /bin/true --remount-ro / -- /bin/true
             - run: pnpm install --frozen-lockfile
+            - name: Exercise model origins inside a network namespace
+              run: bash scripts/model-lab.sh
             - run: pnpm pg:install
             - run: pnpm check
             - run: pnpm build

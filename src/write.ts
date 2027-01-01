@@ -44,6 +44,15 @@ export function fingerprint(value: unknown) {
         }),
     );
 }
+// Local post-commit signals only; durable facts belong in the transaction.
+// Lazily allocate a list for writes that actually need a process notification.
+type Notice = (pool: Pool) => void;
+const notices = new WeakMap<PoolClient, Notice[]>();
+export function afterCommit(client: PoolClient, notify: Notice) {
+    const list = notices.get(client);
+    if (list) list.push(notify);
+    else notices.set(client, [notify]);
+}
 export async function transaction<T>(
     pool: Pool,
     run: (client: PoolClient) => Promise<T>,
@@ -59,11 +68,14 @@ export async function transaction<T>(
         const value = await run(client);
         const result = await client.query("commit");
         if (result.command !== "COMMIT") throw new Error("TRANSACTION_ABORTED");
+        const committed = notices.get(client);
+        if (committed) for (const notify of committed) notify(pool);
         return value;
     } catch (error) {
         await client.query("rollback");
         throw error;
     } finally {
+        notices.delete(client);
         client.release();
     }
 }

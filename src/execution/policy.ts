@@ -34,9 +34,35 @@ export function intersects(a: PathScope, b: PathScope) {
         }
     return false;
 }
-export function checkDelegation(plan: ActionPlan, cap: Capability) {
+export function checkDelegation(
+    plan: ActionPlan,
+    cap: Capability,
+    hosted = false,
+) {
     const tool = cap.permissions.includes("tool");
-    if (
+    if (hosted) {
+        if (
+            !plan.nodeId ||
+            !plan.model ||
+            !["omp", "codex"].includes(plan.executor) ||
+            plan.mode !== 1 ||
+            plan.control !== "strict" ||
+            plan.shadow ||
+            !cap.permissions.includes("model") ||
+            tool ||
+            cap.metering !== "gateway" ||
+            !cap.interruptible ||
+            !plan.limits.maxCalls
+        )
+            invalid("站内模型须限定隔离身份、一次建议、调用次数和受控出口");
+        // Standard model APIs do not prove idempotent order lookup. Paid
+        // work is attended, one approved request and no automatic retry.
+        if (
+            plan.limits.budgetMicros &&
+            (plan.limits.maxCalls !== 1 || plan.limits.retries !== 0)
+        )
+            invalid("上游不可按单查询，付费生成须逐次审批且禁止自动重试");
+    } else if (
         plan.mode !== 0 ||
         plan.control !== "manual" ||
         plan.model ||
@@ -55,9 +81,10 @@ export function checkDelegation(plan: ActionPlan, cap: Capability) {
         )
             invalid("工具操作须可逐次计量、按原单核对，并明确调用及费用上限");
     } else if (
-        cap.metering !== "free" ||
-        plan.limits.budgetMicros ||
-        plan.limits.maxCalls
+        !hosted &&
+        (cap.metering !== "free" ||
+            plan.limits.budgetMicros ||
+            plan.limits.maxCalls)
     ) {
         invalid("普通节点不得预留调用次数或支出");
     }

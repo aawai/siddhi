@@ -15,7 +15,7 @@
 
 ### S10 传输记录
 
-本机订单服务接到提交后直接断开响应，按同一操作编号查询，随后模拟首次文件传输失败。按接收端实际方法和路径断言如下，编号以 `{id`} 脱敏：
+本机订单服务接到提交后直接断开响应，按同一操作编号查询，随后模拟首次文件传输失败。按接收端实际方法和路径断言如下，编号以 `{id}` 脱敏：
 
 1. `POST /orders/{id}`，已受理后断连，冻结 8。
 2. `GET /orders/{id}`，核对回执后结算 7。
@@ -30,3 +30,14 @@
 node --import ./scripts/offline.ts --import reylo/register --test --test-concurrency=3 tests/integration/{git,git-adoption,git-scope,execution,sandbox,approvals,metering,order-journal,paid-result}.test.ts tests/pg/order-recovery.test.ts
 pnpm test:e2e tests/e2e/m3- tests/recovery/restart.spec.ts --project=production --project=restart
 ```
+
+## 模型与网关（M3-03e）
+
+**样本边界**：本地回环实测与 CI 的隔离网络实验均不接触外部模型或真实凭据。CI 的公网地址只分配给新网络命名空间内的回环设备；脚本拒绝默认路由、其他链路和特权测试进程。不能用这组证据核销 M3-05 公网 HTTP 生成。
+
+| 检查               | 实测口径和判据                                                                                                                                                                             | 入口                                                                                                                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 服务商、模型与权限 | 切换来源或端口后不沿用凭据与放行。手填 ID、排序、能力未知、停用、拒绝刷新；保存或授权已提交但响应丢失时回读，重试使用原操作编号。                                                          | [用途分别授权](model-grants-desktop.png) · [窄窗风险提示](model-target-narrow.png) · [深色清单](model-list-dark-narrow.png) · [生产浏览器](../../../tests/e2e/m3-models.spec.ts)   |
+| 四类目标           | 校验证书与错误 SAN，对公网 HTTPS、公网 HTTP、私网和本机分别核对默认值、用途、网络类别、同源授权、换端口、撤销、重定向 与实际连接数。                                                       | [命名空间入口](../../../scripts/model-lab.sh) · [收发计数](../../../tests/lab/model-origins.ts) · [传输反例](../../../tests/unit/models.test.ts)                                   |
+| 单次用量           | 回环样本输入 11、输出 2，单价均为每百万词元 1,000,000 微美元。预算 8,300，结算 13，余额 8,287；重放无第二次出站。写终帧失败不重复扣费，缺少用量或终态不报结清。                            | [逐请求](../../../tests/integration/model-gateway.test.ts) · [三类响应协议](../../../tests/unit/model-protocol.test.ts)                                                            |
+| 关闭与恢复         | 排队、预占未发、流中分别关闭并重启。发送意图、交给传输层、明确未发与拒绝重放分记；缺回执的意图待核对。接回、失联、转入待核对、停用能力和撤销来源会截断在途流。旧快照不恢复可用密钥或放行。 | [在途撤销](../../../tests/integration/model-revoke.test.ts) · [清单与换源](../../../tests/integration/ai-catalog.test.ts) · [冷启与试恢复](../../../tests/recovery/models.spec.ts) |

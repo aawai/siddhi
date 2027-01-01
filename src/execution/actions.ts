@@ -13,6 +13,8 @@ import {
 } from "../write.ts";
 import { capabilityFor, liveNode } from "./identity.ts";
 import { materials } from "./materials.ts";
+import { requireGeneration } from "../models/control.ts";
+import { requireModel } from "../models/settings.ts";
 import { checkAdmission } from "./orders.ts";
 import { intersects, checkDelegation, stale } from "./policy.ts";
 import { actionFields, queue, type Action } from "./store.ts";
@@ -50,10 +52,10 @@ export async function assignment(
     plan: ActionPlan,
 ) {
     const cap = await capabilityFor(client, item.workspaceId, plan.capability);
-    checkDelegation(plan, cap.definition);
     const node = await liveNode(client, plan.nodeId ?? notFound());
+    checkDelegation(plan, cap.definition, !!node.hosted);
     if (
-        node.kind !== plan.executor ||
+        (node.hosted ?? node.kind) !== plan.executor ||
         node.workspaceId !== item.workspaceId ||
         node.projectId !== item.projectId ||
         !node.capabilities.some(
@@ -63,6 +65,24 @@ export async function assignment(
         )
     )
         notFound();
+    if (node.hosted) {
+        if (node.actorId !== item.ownerId || !plan.model || !node.aiGeneration)
+            notFound();
+        await requireGeneration(client, item.workspaceId, node.aiGeneration);
+        const model = await requireModel(client, item.workspaceId, plan.model);
+        if (model.info.text.supported !== true || !model.info.contextTokens)
+            invalid("请先核实文本能力和上下文上限");
+        if (
+            model.inputMicrosPerMillion === null ||
+            model.outputMicrosPerMillion === null
+        )
+            invalid("未确认报价，不可派发");
+        if (
+            (model.inputMicrosPerMillion || model.outputMicrosPerMillion) &&
+            !plan.limits.budgetMicros
+        )
+            invalid("本次没有付费授权");
+    }
     if (node.actorId !== item.ownerId) {
         await resourceAccess(client, itemScope(item), node.actorId, true);
         await materials(client, node.actorId, item, plan, true);
@@ -113,7 +133,13 @@ export async function planAction(
     actorId: string,
     itemId: string,
     plan: ActionPlan,
+    hosted = false,
 ) {
+    if (
+        !hosted &&
+        (plan.model || plan.executor === "omp" || plan.executor === "codex")
+    )
+        invalid("请通过站内隔离入口委托模型");
     const item = await getItem(client, actorId, itemId, true);
     if (item.ownerId !== actorId) forbidden();
     const { workspaceId, candidateId } = item;

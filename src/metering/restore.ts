@@ -32,6 +32,18 @@ export type RecoveryOutcome = {
 // Called on the disposable copy while still in safe mode. No application
 // outbox entry may be produced here, including for a cancellation.
 export async function freezeExecution(client: PoolClient) {
+    // A rollback restores configuration and history, not permission to use
+    // an upstream. Old secrets can never be resent by enabling the switch.
+    await client.query(
+        "update model_controls set enabled=false,generation=generation+1",
+    );
+    await client.query("delete from model_origins where allow");
+    await client.query(
+        "update model_providers set enabled=false,anonymous=false,secret=null,revision=revision+1,last_error='恢复后须重新授权'",
+    );
+    await client.query(
+        "update model_catalog set enabled=false,is_default=false,revision=revision+1",
+    );
     await client.query(
         `update execution_nodes set disabled_at=clock_timestamp() where disabled_at is null`,
     );
@@ -441,7 +453,7 @@ export async function matchRetired(
                         `insert into execution_orders
                 select * from jsonb_populate_recordset(null::execution_orders,$1::jsonb)
                 on conflict(id) do update set state=excluded.state,revision=excluded.revision,
-                    actual_micros=excluded.actual_micros,dispatched_at=excluded.dispatched_at,proof=excluded.proof,updated_at=excluded.updated_at`,
+                    actual_micros=excluded.actual_micros,dispatched_at=excluded.dispatched_at,usage=excluded.usage,proof=excluded.proof,updated_at=excluded.updated_at`,
                         [JSON.stringify(previous.slice(at, at + 250))],
                     );
                 }

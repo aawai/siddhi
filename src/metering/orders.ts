@@ -31,7 +31,7 @@ import {
 import { appendJournal } from "./journal.ts";
 
 const visibleFields = `id,operation_id as "operationId",run_id as "runId",project_id as "projectId",revision,state,kind,
-    reserved_micros::float8 as "reservedMicros",actual_micros::float8 as "actualMicros",recovered,to_json(updated_at) as "updatedAt"`;
+    reserved_micros::float8 as "reservedMicros",actual_micros::float8 as "actualMicros",usage,recovered,to_json(updated_at) as "updatedAt"`;
 const fields = `${visibleFields},workspace_id as "workspaceId",actor_id as "actorId",auth_generation as "authGeneration",
     request_digest as "requestDigest",fingerprint,epoch`;
 type Order = OrderView & {
@@ -122,7 +122,8 @@ async function authorizedIntent(
         !capability.permissions.includes(intent.kind) ||
         (intent.estimateMicros > 0 &&
             (capability.metering !== "gateway" ||
-                capability.lookup !== "byOperation" ||
+                (capability.lookup !== "byOperation" &&
+                    intent.kind !== "model") ||
                 !intent.approvalId))
     )
         invalid("本次调用没有可计量、可查单的授权");
@@ -302,7 +303,11 @@ export async function interruptOrder(
 }
 
 export type OrderResult = { proof: string } & (
-    | { state: "settled"; actualMicros: number }
+    | {
+          state: "settled";
+          actualMicros: number;
+          usage?: NonNullable<OrderView["usage"]>;
+      }
     | { state: "released" | "unknown" }
 );
 
@@ -354,8 +359,14 @@ export async function finishOrder(
     )
         invalid("结算须提供原单依据，且不超过预留额");
     const { rows } = await client.query<Order>(
-        `update execution_orders set state=$2,actual_micros=$3,proof=$4,revision=revision+1,updated_at=clock_timestamp() where id=$1 returning ${fields}`,
-        [orderId, result.state, actual, result.proof],
+        `update execution_orders set state=$2,actual_micros=$3,proof=$4,usage=$5,revision=revision+1,updated_at=clock_timestamp() where id=$1 returning ${fields}`,
+        [
+            orderId,
+            result.state,
+            actual,
+            result.proof,
+            result.state === "settled" ? result.usage : null,
+        ],
     );
     return record(client, db, rows[0]);
 }

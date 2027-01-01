@@ -1,5 +1,6 @@
 import { startLeaseClock } from "./execution-clock.ts";
 import { startInbox } from "./inbox/dispatch.ts";
+import { abandonHosted } from "./models/control.ts";
 import { reconcileInterrupted } from "./metering/recovery.ts";
 import { rebuildMissing } from "./search/index.ts";
 import { startBackups } from "./backups/schedule.ts";
@@ -27,6 +28,7 @@ const starting = openDatabase()
         if (!instance.safeMode) {
             try {
                 await reconcileInterrupted(instance);
+                await abandonHosted(instance);
                 await rebuildMissing(instance.pool);
             } catch (e) {
                 await instance.stop();

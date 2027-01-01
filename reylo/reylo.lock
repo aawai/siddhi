@@ -1,6 +1,6 @@
 # On a conflict, keep main's and run reylo migrate dev
 version: 1
-schema: e7ae7dca
+schema: 72bb4508
 migrations:
   - name: 20261231123712_installation.sql
     checksum: 72e51cae
@@ -96,3 +96,19 @@ migrations:
     checksum: 9be93d18
   - name: 20270101030322_dispatch_and_recovery_basis.sql
     checksum: 41b20b89
+  - name: 20270101033510_controlled_model_gateway.sql
+    checksum: 49859c2d
+  - name: 20270101034129_model_usage.sql
+    checksum: fc9b19b0
+  - name: 20270101035957_dispatch_intent.sql
+    checksum: 6e18106c
+  - name: 20270101035958_dispatch_intent_2.sql
+    checksum: 1ad5e7b4
+  - name: 20270101035959_dispatch_intent_3.sql
+    checksum: 746fa9f4
+  - name: 20270101040000_dispatch_intent_4.sql
+    checksum: 6235e3ab
+  - name: 20270101040935_cancel_dispatch.sql
+    checksum: '16415405'
+  - name: 20270101040936_cancel_dispatch_2.sql
+    checksum: 45130d64

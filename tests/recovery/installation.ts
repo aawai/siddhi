@@ -13,7 +13,10 @@ const loader = [
     "reylo/register",
 ];
 
-export function installation(directory: string) {
+export function installation(
+    directory: string,
+    model?: { port: number; containsKey: (line: string) => boolean },
+) {
     const env = {
         ...process.env,
         SIDDHI_DATA: directory,
@@ -35,12 +38,27 @@ export function installation(directory: string) {
         expected: "database_ready" | "recovery_required",
         use: (origin: string) => Promise<T>,
     ) {
-        const child = spawn(process.execPath, [...loader, "src/main.ts"], {
+        const startup = model
+            ? loader.map((path) =>
+                  path === "./tests/support/loopback.ts"
+                      ? path + "?modelPort=" + model.port
+                      : path,
+              )
+            : loader;
+        const child = spawn(process.execPath, [...startup, "src/main.ts"], {
             env: { ...env, PORT: String(port) },
-            stdio: ["ignore", "pipe", "inherit"],
+            stdio: ["ignore", "pipe", model ? "pipe" : "inherit"],
         });
-        const stopped = once(child, "exit");
-        const lines = createInterface({ input: child.stdout });
+        const stopped = once(child, "close");
+        const lines = createInterface({ input: child.stdout! });
+        let leaked = false;
+        if (model) {
+            const inspect = (line: string) => {
+                leaked ||= model.containsKey(line);
+            };
+            lines.on("line", inspect);
+            createInterface({ input: child.stderr! }).on("line", inspect);
+        }
         const timeout = setTimeout(() => child.kill("SIGTERM"), 30000);
         try {
             // Keep draining stdout while the browser runs, but only retain lifecycle events.
@@ -71,7 +89,11 @@ export function installation(directory: string) {
             clearTimeout(timeout);
             child.kill("SIGTERM");
             const [code, signal] = await stopped;
-            expect({ code, signal }).toEqual({ code: 0, signal: null });
+            expect({ code, signal, leaked }).toEqual({
+                code: 0,
+                signal: null,
+                leaked: false,
+            });
             events.push("stopped");
         }
     }

@@ -26,6 +26,7 @@ import { exportRoutes } from "./exports/routes.ts";
 import { gitRoutes } from "./git/routes.ts";
 import { executionRoutes } from "./execution/routes.ts";
 import { approvalRoutes } from "./approvals/routes.ts";
+import { modelRoutes } from "./models/routes.ts";
 import { meteringRoutes } from "./metering/routes.ts";
 import { backupRoutes } from "./backups/routes.ts";
 import { Rejection } from "./write.ts";
@@ -178,6 +179,7 @@ export function createApp(options: AppOptions = {}) {
         app.route("/api/v1", executionRoutes);
         app.route("/api/v1", approvalRoutes);
         app.route("/api/v1", meteringRoutes);
+        app.route("/api/v1", modelRoutes);
     }
     app.all("/api/*", (c) => c.notFound());
     if (!options.apiOnly) {

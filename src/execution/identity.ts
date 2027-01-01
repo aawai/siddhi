@@ -35,7 +35,7 @@ export async function authenticateExecutor(
     token: string,
 ): Promise<ExecutionPrincipal> {
     const { rows } = await client.query<ExecutionPrincipal>(
-        `select ${nodeFields} from execution_nodes n cross join installation i where n.token_hash=$1 and ${validNode}`,
+        `select ${nodeFields} from execution_nodes n cross join installation i where n.token_hash=$1 and not exists(select from execution_hosts h where h.node_id=n.id) and ${validNode}`,
         [sha256(token)],
     );
     if (!rows[0])
@@ -47,8 +47,13 @@ export async function authenticateExecutor(
     return node;
 }
 export async function liveNode(client: PoolClient, nodeId: string) {
-    const { rows } = await client.query<ExecutionPrincipal>(
-        `select ${nodeFields} from execution_nodes n cross join installation i where n.id=$1 and ${validNode} for share of n,i`,
+    const { rows } = await client.query<
+        ExecutionPrincipal & {
+            hosted: "omp" | "codex" | null;
+            aiGeneration: number | null;
+        }
+    >(
+        `select ${nodeFields},h.executor as hosted,h.generation as "aiGeneration" from execution_nodes n left join execution_hosts h on h.node_id=n.id cross join installation i where n.id=$1 and ${validNode} for share of n,i`,
         [nodeId],
     );
     const node = rows[0] ?? notFound();
@@ -68,7 +73,7 @@ export async function directory(
         [workspaceId],
     );
     const nodes = await client.query<NodeView>(
-        `select n.id,n.name,n.kind,n.project_id as "projectId",n.capabilities,to_json(n.expires_at) as "expiresAt",not (${validNode} and ${issuerAccess}) as disabled,(n.disabled_at is not null or n.epoch<>i.generation) as revoked from execution_nodes n cross join installation i where n.workspace_id=$1 and (n.project_id is null or exists(select from projects p where p.id=n.project_id and p.archived_at is null and (not p.private or exists(select from project_members m where m.project_id=p.id and m.user_id=$2)))) order by n.id desc`,
+        `select n.id,n.name,n.kind,n.project_id as "projectId",n.capabilities,to_json(n.expires_at) as "expiresAt",not (${validNode} and ${issuerAccess}) as disabled,(n.disabled_at is not null or n.epoch<>i.generation) as revoked from execution_nodes n cross join installation i where n.workspace_id=$1 and not exists(select from execution_hosts h where h.node_id=n.id) and (n.project_id is null or exists(select from projects p where p.id=n.project_id and p.archived_at is null and (not p.private or exists(select from project_members m where m.project_id=p.id and m.user_id=$2)))) order by n.id desc`,
         [workspaceId, actorId],
     );
     return {
@@ -169,7 +174,10 @@ export async function issue(
                     workspaceId,
                     ref,
                 );
-                if (!definition.executors.includes(input.kind))
+                if (
+                    definition.permissions.includes("model") ||
+                    !definition.executors.includes(input.kind)
+                )
                     invalid("能力不适用于此节点");
             }
             token = randomBytes(32).toString("base64url");
