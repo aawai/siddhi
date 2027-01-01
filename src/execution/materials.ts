@@ -139,6 +139,7 @@ export async function validateOutput(
                 item.id,
                 event.gitRevisionId,
                 plan.paths,
+                event.runId,
             );
             if (revision.checkoutId !== checkout.id) stale();
         }

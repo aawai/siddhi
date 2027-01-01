@@ -26,6 +26,10 @@ jobs:
             - run: pnpm check
             - run: pnpm build
             - run: pnpm test:unit
+            - name: Install sandbox runtime
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y --no-install-recommends bubblewrap
             - run: pnpm test:integration
             - run: pnpm test:pg
             - run: pnpm exec playwright install --with-deps chromium

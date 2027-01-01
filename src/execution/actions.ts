@@ -13,7 +13,8 @@ import {
 } from "../write.ts";
 import { capabilityFor, liveNode } from "./identity.ts";
 import { materials } from "./materials.ts";
-import { intersects, requireFree, stale } from "./policy.ts";
+import { checkAdmission } from "./orders.ts";
+import { intersects, checkDelegation, stale } from "./policy.ts";
 import { actionFields, queue, type Action } from "./store.ts";
 
 export async function validateBase(
@@ -49,7 +50,7 @@ export async function assignment(
     plan: ActionPlan,
 ) {
     const cap = await capabilityFor(client, item.workspaceId, plan.capability);
-    requireFree(plan, cap.definition);
+    checkDelegation(plan, cap.definition);
     const node = await liveNode(client, plan.nodeId ?? notFound());
     if (
         node.kind !== plan.executor ||
@@ -142,6 +143,7 @@ export async function planAction(
                 epoch,
             });
             const cap = await assignment(client, item, plan);
+            await checkAdmission(client, item, plan, cap.definition, epoch);
             const available = await ready(client, item, plan);
             if (available) await checkScope(client, item, plan);
             const { rows } = await client.query<Action>(
@@ -172,6 +174,69 @@ export async function planAction(
         },
     );
 }
+async function requireReady(client: PoolClient, item: Item, action: Action) {
+    const { plan } = action;
+    if (!(await ready(client, item, plan))) invalid("前置行动尚未完成");
+    await validateBase(client, item, action);
+    const cap = await assignment(client, item, plan);
+    await checkScope(client, item, plan);
+    await checkAdmission(
+        client,
+        item,
+        plan,
+        cap.definition,
+        action.epoch,
+        action.id,
+    );
+}
+// Budget replenishment is not approval to resume work. A previously blocked
+// owner can explicitly request a fresh check without recreating the action.
+export async function recheckAction(
+    client: PoolClient,
+    actorId: string,
+    itemId: string,
+    actionId: string,
+    operationId: string,
+) {
+    const item = await getItem(client, actorId, itemId, true);
+    if (item.ownerId !== actorId) forbidden();
+    const action =
+        (
+            await client.query<Action>(
+                `select ` +
+                    actionFields +
+                    ` from execution_actions a where item_id=$1 and id=$2`,
+                [itemId, actionId],
+            )
+        ).rows[0] ?? notFound();
+    return applyOnce(
+        client,
+        {
+            workspaceId: item.workspaceId,
+            actorId,
+            operationId,
+            command: "execution.recheck",
+        },
+        { itemId, actionId },
+        async () => {
+            await materials(client, actorId, item, action.plan, true);
+        },
+        async () => {
+            if (action.state !== "waiting") stale();
+            await requireReady(client, item, action);
+            await queue(client, action, action.plan.nodeId!, 1, {
+                kind: "queued",
+                actorId,
+                operationId,
+            });
+            return {
+                id: action.id,
+                revision: action.revision + 1,
+                details: { itemId, state: "ready" },
+            };
+        },
+    );
+}
 export async function promote(client: PoolClient, item: Item) {
     const { rows } = await client.query<Action>(
         `select ${actionFields} from execution_actions a where item_id=$1 and state='waiting' order by id`,
@@ -180,10 +245,7 @@ export async function promote(client: PoolClient, item: Item) {
     for (const action of rows) {
         const { plan } = action;
         try {
-            if (!(await ready(client, item, plan))) continue;
-            await validateBase(client, item, action);
-            await assignment(client, item, plan);
-            await checkScope(client, item, plan);
+            await requireReady(client, item, action);
         } catch (error) {
             if (
                 error instanceof Rejection &&

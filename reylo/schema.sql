@@ -888,3 +888,74 @@ create table execution_revocations (
     run_id uuid primary key references execution_runs,
     revoked_at timestamptz not null default clock_timestamp()
 );
+create table execution_approvals (
+    id uuid primary key default uuidv7(),
+    run_id uuid not null references execution_runs,
+    actor_id uuid not null references accounts,
+    bounds jsonb not null check (jsonb_typeof(bounds) = 'object'),
+    description text not null,
+    fingerprint text not null,
+    state text not null default 'pending' check (state in ('pending','approved','denied','consumed')),
+    revision integer not null default 1 check (revision > 0),
+    decided_by uuid references accounts,
+    reason text,
+    created_at timestamptz not null default clock_timestamp(),
+    decided_at timestamptz,
+    consumed_at timestamptz,
+    consumption_id uuid unique
+);
+create index execution_approvals_run on execution_approvals(run_id,id);
+create table metering_journal (
+    singleton boolean primary key default true check (singleton),
+    sequence bigint not null default 0 check (sequence >= 0),
+    checksum text not null default repeat('0',64) check (checksum ~ '^[0-9a-f]{64}$'),
+    blocked text
+);
+create table execution_budgets (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null references workspaces,
+    project_id uuid,
+    revision integer not null default 1 check (revision > 0),
+    limit_micros bigint not null check (limit_micros between 0 and 1000000000000),
+    actor_id uuid not null references accounts,
+    epoch integer not null check (epoch > 0),
+    updated_at timestamptz not null default clock_timestamp(),
+    unique nulls not distinct (workspace_id,project_id),
+    foreign key (workspace_id,project_id) references projects(workspace_id,id)
+);
+create table execution_orders (
+    id uuid primary key default uuidv7(),
+    operation_id uuid not null unique,
+    workspace_id uuid not null,
+    project_id uuid,
+    action_id uuid not null,
+    run_id uuid not null,
+    epoch integer not null check (epoch > 0),
+    auth_generation integer not null check (auth_generation > 0),
+    provider_id uuid not null,
+    kind text not null check (kind in ('model','tool')),
+    actor_id uuid not null,
+    fingerprint text not null check (fingerprint ~ '^[0-9a-f]{64}$'),
+    request_digest text not null check (request_digest ~ '^[0-9a-f]{64}$'),
+    state text not null check (state in ('reserved','sent','unknown','settled','released')),
+    revision integer not null default 1 check (revision > 0),
+    reserved_micros bigint not null check (reserved_micros between 0 and 1000000000000),
+    actual_micros bigint check (actual_micros between 0 and 1000000000000),
+    proof text,
+    recovered boolean not null default false,
+    dispatched_at timestamptz,
+    created_at timestamptz not null default clock_timestamp(),
+    updated_at timestamptz not null default clock_timestamp(),
+    check ((state in ('settled','released')) = (actual_micros is not null)),
+    check (state <> 'released' or actual_micros = 0)
+);
+create index execution_orders_workspace on execution_orders(workspace_id,project_id);
+create index execution_orders_action on execution_orders(action_id,run_id);
+create table execution_recovery (
+    epoch integer primary key check (epoch > 1),
+    verified boolean not null,
+    outcome jsonb not null,
+    authority jsonb,
+    reviewed_at timestamptz,
+    review text
+);

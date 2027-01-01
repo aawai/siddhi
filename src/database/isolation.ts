@@ -1,3 +1,5 @@
+import type { Pool } from "pg";
+import { matchRetired } from "../metering/restore.ts";
 import { migrationsPending, migrateLocked } from "./history.ts";
 import { restoreBackup } from "./archive.ts";
 import { verifyReferences, restoreObjects } from "./objects.ts";
@@ -88,5 +90,33 @@ export async function prepareRestore(
         return plan;
     } finally {
         if (!preserve) await discardStage(db.root, db.id, stage);
+    }
+}
+
+// Compare against the last state after draining, not an earlier snapshot taken
+// while writes were still possible. Nothing can switch until this copy stops.
+export async function reconcileStage(
+    source: Pool,
+    target: DatabaseTarget,
+    keys: Keys,
+    stage: string,
+    replacement: string,
+    previousSystemId: string,
+) {
+    const cluster = await launchCluster({
+        pgdata: stagedData(target.root, stage),
+        password: keys.admin,
+        initialize: false,
+        systemId: replacement,
+    });
+    try {
+        const { pool } = connect(cluster.host, cluster.port, keys);
+        try {
+            await matchRetired(source, pool, target, previousSystemId);
+        } finally {
+            await pool.end();
+        }
+    } finally {
+        await cluster.stop();
     }
 }

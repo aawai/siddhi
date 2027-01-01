@@ -28,7 +28,12 @@ import {
     requireRemote,
     resolveBaseline,
 } from "./repository.ts";
-import { canWriteGit, overview, resolveGitInput } from "./service.ts";
+import {
+    canWriteGit,
+    deliveryRevisions,
+    overview,
+    resolveGitInput,
+} from "./service.ts";
 
 export const gitRoutes = new Hono<Environment>();
 const prefix = "/items/:id/git";
@@ -44,11 +49,7 @@ gitRoutes.get(prefix + "/revisions", async (c) =>
         await authorized(c, async (client, actor) => {
             const itemId = pathId(c);
             await authorizeItem(client, actor.id, itemId);
-            const { rows } = await client.query(
-                'select id,baseline,commit_sha as "commit",digest from git_revisions where item_id=$1 order by id desc',
-                [itemId],
-            );
-            return gitReferences.parse(rows);
+            return gitReferences.parse(await deliveryRevisions(client, itemId));
         }),
     ),
 );
@@ -154,7 +155,13 @@ async function prepare(
                 );
                 return {
                     id: rows[0].id,
-                    details: { checkoutId, baseline, commit, digest },
+                    details: {
+                        checkoutId,
+                        baseline,
+                        commit,
+                        digest,
+                        filesDigest: fingerprint(files),
+                    },
                 };
             };
         };

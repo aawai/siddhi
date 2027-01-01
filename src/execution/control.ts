@@ -29,6 +29,7 @@ import {
 import { capabilityFor, issuerAccess, manage } from "./identity.ts";
 import { materials, validateOutput } from "./materials.ts";
 import { requireCurrentGrant } from "./revocation.ts";
+import { checkAdmission, requireSettled } from "./orders.ts";
 import { stale } from "./policy.ts";
 import {
     actionFields,
@@ -94,6 +95,10 @@ export async function overview(
             `select ${runFields} from execution_runs where action_id=$1 order by generation desc`,
             [id],
         );
+        if (!attempts.rows.length && state === "review")
+            missing.push(
+                "恢复点之后该行动已启动，须由本机管理员按行动编号核对：" + id,
+            );
         const runs = [];
         for (const run of attempts.rows)
             runs.push({
@@ -102,6 +107,12 @@ export async function overview(
             });
         if (item.revision !== plan.revision)
             missing.push("事项或交付约定已更新，原运行不可写入");
+        const {
+            rows: [{ used }],
+        } = await client.query<{ used: number }>(
+            "select coalesce(sum(coalesce(actual_micros,reserved_micros)),0)::float8 as used from execution_orders where action_id=$1",
+            [id],
+        );
         actions.push({
             id,
             revision,
@@ -110,8 +121,8 @@ export async function overview(
             plan: readable ? plan : null,
             missing,
             runs,
-            usedMicros: 0,
-            remainingMicros: plan.limits.budgetMicros,
+            usedMicros: used,
+            remainingMicros: Math.max(0, plan.limits.budgetMicros - used),
         });
     }
     return { itemRevision: item.revision, handoffs, actions };
@@ -181,6 +192,8 @@ export async function control(
                             ))
                     )
                         invalid("须提供确认停止或待复核的依据");
+                    if (input.result === "stopped")
+                        await requireSettled(client, runId);
                     const next = await transition(
                         client,
                         action,
@@ -198,6 +211,7 @@ export async function control(
                         action.state !== run.state
                     )
                         invalid("请先核对原尝试及外部副作用");
+                    await requireSettled(client, runId);
                     if (run.generation > action.plan.limits.retries)
                         invalid("已达到重试上限");
                     const latest = await client.query(
@@ -213,9 +227,17 @@ export async function control(
                         plan.nodeId = input.nodeId;
                         plan.executor = input.executor ?? plan.executor;
                     }
-                    await assignment(client, item, plan);
+                    const cap = await assignment(client, item, plan);
                     if (!(await ready(client, item, plan))) stale();
                     await checkScope(client, item, plan);
+                    await checkAdmission(
+                        client,
+                        item,
+                        plan,
+                        cap.definition,
+                        action.epoch,
+                        action.id,
+                    );
                     return queue(
                         client,
                         action,
@@ -298,7 +320,13 @@ export async function adopt(
                 sources,
                 agreementId: plan.agreementId,
             });
-            const receipt = await commandItem(client, actorId, itemId, command);
+            const receipt = await commandItem(
+                client,
+                actorId,
+                itemId,
+                command,
+                run.id,
+            );
             const updated = await getItem(client, actorId, itemId);
             return {
                 ...receipt,

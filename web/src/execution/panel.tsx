@@ -29,6 +29,7 @@ type Props = {
     place: Place;
     onChanged: () => Promise<void>;
     onDenied: () => void;
+    onRunChanged: () => void;
     members: StandardProps["members"];
 };
 const states: Record<RunState | ActionState, string> = {
@@ -337,7 +338,9 @@ function Action({
     directory,
     item,
     operate,
+    refresh,
 }: {
+    refresh: () => void;
     action: ActionView;
     directory: ExecutionDirectory;
     item: ItemDetail;
@@ -345,6 +348,7 @@ function Action({
 }) {
     const { session } = useLogin();
     const owner = session.user.id === item.ownerId;
+    const recheck = useIntent();
     const { plan, runs } = action;
     const run = runs[0];
     const controls: Control["type"][] = [];
@@ -384,11 +388,31 @@ function Action({
                 {!run && (
                     <span className="meta">
                         {action.state === "waiting"
-                            ? "等待前置行动"
+                            ? "等待前置行动、范围或预算"
                             : states[action.state]}
                     </span>
                 )}
             </div>
+            {action.state === "waiting" &&
+                owner &&
+                plan &&
+                !action.missing.length && (
+                    <Form
+                        submit="重新核对并排队"
+                        onSubmit={async () => {
+                            await recheck(
+                                "/items/" +
+                                    item.id +
+                                    "/execution/actions/" +
+                                    action.id +
+                                    "/recheck",
+                                {},
+                                receipt,
+                            );
+                            refresh();
+                        }}
+                    />
+                )}
             {action.missing.map((m) => (
                 <Notice key={m}>{m}</Notice>
             ))}
@@ -456,7 +480,14 @@ function Action({
         </section>
     );
 }
-function History({ item, place, onChanged, onDenied, members }: Props) {
+function History({
+    item,
+    place,
+    onChanged,
+    onDenied,
+    onRunChanged,
+    members,
+}: Props) {
     const { session } = useLogin();
     const scope = planningScope(place.workspace);
     const overview = useRead(
@@ -553,6 +584,7 @@ function History({ item, place, onChanged, onDenied, members }: Props) {
                                         directory={data}
                                         item={item}
                                         operate={operate}
+                                        refresh={refresh}
                                     />
                                 ))}
                                 {value.handoffs.length > 0 && (
@@ -597,6 +629,7 @@ function History({ item, place, onChanged, onDenied, members }: Props) {
                                         done={async (adopt) => {
                                             operate(undefined);
                                             refresh();
+                                            onRunChanged();
                                             if (adopt) await refreshItem();
                                         }}
                                     />

@@ -38,6 +38,7 @@ import {
 } from "./identity.ts";
 import { materials, validateOutput } from "./materials.ts";
 import { requireCurrentGrant } from "./revocation.ts";
+import { checkAdmission, requireSettled, unsettled } from "./orders.ts";
 import { stale } from "./policy.ts";
 import {
     active,
@@ -150,6 +151,15 @@ async function current(client: PoolClient, { item, plan, action, run }: Bound) {
     const cap = await assignment(client, item, plan);
     await requireCurrentGrant(client, run.id);
     if (!(await ready(client, item, plan))) stale();
+    if (run.state === "queued")
+        await checkAdmission(
+            client,
+            item,
+            plan,
+            cap.definition,
+            action.epoch,
+            action.id,
+        );
     return cap.definition;
 }
 export async function authorizeRun(
@@ -334,7 +344,8 @@ export async function getRun(
 type ReceiptInput = z.infer<typeof restrictedTools.get_receipt>;
 type Cancellation = z.infer<typeof restrictedTools.cancel_run>;
 type CancelReceipt = { operationId: string; state: RunState; revision: number };
-type Result = ClaimReceipt | EventReceipt | CancelReceipt;
+type ResourceReceipt = { operationId: string; id: string; revision: number };
+type Result = ClaimReceipt | EventReceipt | CancelReceipt | ResourceReceipt;
 async function receipt(
     client: PoolClient,
     principal: ExecutionPrincipal,
@@ -422,6 +433,19 @@ async function once<T extends Result>(
     input: RunEvent | Cancellation | z.infer<typeof claim>,
     apply: (bound: Bound) => Promise<T>,
 ): Promise<T> {
+    return nodeReceiptOnce(client, principal, input.runId, input, async () =>
+        apply(await owned(client, principal, input.runId)),
+    );
+}
+
+// All node writes share one operation namespace, including resource proposals.
+export async function nodeReceiptOnce<T extends Result>(
+    client: PoolClient,
+    principal: ExecutionPrincipal,
+    runId: string,
+    input: { operationId: string } | { eventId: string },
+    apply: () => Promise<T>,
+): Promise<T> {
     const operationId = "eventId" in input ? input.eventId : input.operationId;
     const { nodeId, workspaceId } = principal;
     await lockOperation(client, {
@@ -444,11 +468,10 @@ async function once<T extends Result>(
         // The canonical request includes the operation-specific strict shape.
         return prior.result as T;
     }
-    const bound = await owned(client, principal, input.runId);
-    const result = await apply(bound);
+    const result = await apply();
     await client.query(
         `insert into execution_receipts(node_id,operation_id,run_id,digest,result) values($1,$2,$3,$4,$5)`,
-        [nodeId, operationId, input.runId, digest, result],
+        [nodeId, operationId, runId, digest, result],
     );
     return result;
 }
@@ -536,7 +559,9 @@ export function sendEvent(
                 client,
                 action,
                 run,
-                input.effects === "none" ? "stopped" : "review",
+                input.effects === "none" && !(await unsettled(client, run.id))
+                    ? "stopped"
+                    : "review",
                 entry,
             );
             if (run.state === "stopped") await promote(client, item);
@@ -588,13 +613,15 @@ export function sendEvent(
                         : type === "continue"
                 )
                     invalid("须等待负责人答复并由原执行身份继续");
+                if (type === "submit") await requireSettled(client, run.id);
                 if (type === "submit" || type === "progress")
                     await validateOutput(client, item, plan, cap, input);
                 const state: RunState =
                     type === "submit"
                         ? "submitted"
                         : type === "fail"
-                          ? input.effects === "none"
+                          ? input.effects === "none" &&
+                            !(await unsettled(client, run.id))
                               ? "failed"
                               : "review"
                           : type === "ask"

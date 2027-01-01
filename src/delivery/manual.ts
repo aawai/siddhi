@@ -16,6 +16,7 @@ export async function manualDelivery(
     item: Item,
     actorId: string,
     input: DeliveryCommand,
+    adoptionRunId?: string,
 ) {
     const executor = actorId === item.assigneeId;
     if (input.type === "abandon") {
@@ -54,6 +55,7 @@ export async function manualDelivery(
             input.body,
             implementations,
             input,
+            adoptionRunId,
         );
     }
     if (input.candidateId !== item.candidateId)

@@ -9,7 +9,7 @@ import {
 } from "../../shared/execution.ts";
 import { authorized, input, pathId } from "../api.ts";
 import type { Environment } from "../app.ts";
-import { planAction } from "./actions.ts";
+import { planAction, recheckAction } from "./actions.ts";
 import { adopt, control, disable, overview } from "./control.ts";
 import { directory, issue, register } from "./identity.ts";
 
@@ -72,6 +72,20 @@ executionRoutes.post(item + "/actions", async (c) => {
     return c.json(
         await authorized(c, (client, actor) =>
             planAction(client, actor.id, pathId(c), data),
+        ),
+    );
+});
+executionRoutes.post(item + "/actions/:actionId/recheck", async (c) => {
+    const { operationId } = await input(c, operation);
+    return c.json(
+        await authorized(c, (client, actor) =>
+            recheckAction(
+                client,
+                actor.id,
+                pathId(c),
+                pathId(c, "actionId"),
+                operationId,
+            ),
         ),
     );
 });

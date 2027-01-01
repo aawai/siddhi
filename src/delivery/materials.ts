@@ -1,6 +1,7 @@
 import type { PoolClient } from "pg";
 import type { ItemDetail } from "../../shared/items.ts";
 import type { Item } from "../items/store.ts";
+import { validatedRevision } from "../git/service.ts";
 import { fingerprint, invalid, notFound, sha256 } from "../write.ts";
 
 export type Materials = Pick<
@@ -13,19 +14,18 @@ export async function prepareMaterials(
     item: Item,
     body: string,
     { attachmentIds = [], sources = [], gitRevisionId }: Materials,
+    adoptionRunId?: string,
 ) {
     // The candidate ID freezes the entire manifest. For detecting unchanged
     // returns use content, not upload IDs, display order or unversioned URLs.
     const content = new Set<string>();
     if (gitRevisionId) {
-        const { rows } = await client.query<{
-            baseline: string;
-            digest: string;
-        }>(
-            "select baseline,digest from git_revisions where item_id=$1 and id=$2 for share",
-            [item.id, gitRevisionId],
+        const git = await validatedRevision(
+            client,
+            item.id,
+            gitRevisionId,
+            adoptionRunId,
         );
-        const git = rows[0] ?? notFound();
         content.add("git:" + git.baseline + ":" + git.digest);
     }
     if (attachmentIds.length) {

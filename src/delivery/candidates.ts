@@ -24,8 +24,15 @@ export async function addCandidate(
     body: string,
     implementations: ItemDetail["candidates"][number]["implementations"],
     materials: Materials = {},
+    adoptionRunId?: string,
 ) {
-    const prepared = await prepareMaterials(client, item, body, materials);
+    const prepared = await prepareMaterials(
+        client,
+        item,
+        body,
+        materials,
+        adoptionRunId,
+    );
     await abandon(client, item);
     const { rows } = await client.query<{ id: string }>(
         `insert into candidates(workspace_id,item_id,agreement_id,version,parent_id,author_id,body,digest,status,implementations,git_revision_id)

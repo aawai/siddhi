@@ -34,20 +34,33 @@ export function intersects(a: PathScope, b: PathScope) {
         }
     return false;
 }
-export function requireFree(plan: ActionPlan, cap: Capability) {
+export function checkDelegation(plan: ActionPlan, cap: Capability) {
+    const tool = cap.permissions.includes("tool");
     if (
         plan.mode !== 0 ||
         plan.control !== "manual" ||
         plan.model ||
         plan.shadow ||
-        plan.limits.budgetMicros ||
-        plan.limits.maxCalls ||
-        cap.metering !== "free" ||
-        cap.permissions.some((p) => p === "model" || p === "tool") ||
+        cap.permissions.includes("model") ||
         !plan.nodeId ||
         (plan.executor !== "node" && plan.executor !== "external")
     )
-        invalid("仅允许明确指定的免费非 AI 节点或外部执行身份");
+        invalid("非托管执行只允许明确指定、不调用模型的身份");
+    if (tool) {
+        if (
+            cap.metering !== "gateway" ||
+            cap.lookup !== "byOperation" ||
+            !plan.limits.maxCalls ||
+            cap.estimateMicros > plan.limits.budgetMicros
+        )
+            invalid("工具操作须可逐次计量、按原单核对，并明确调用及费用上限");
+    } else if (
+        cap.metering !== "free" ||
+        plan.limits.budgetMicros ||
+        plan.limits.maxCalls
+    ) {
+        invalid("普通节点不得预留调用次数或支出");
+    }
     const { permissions } = cap;
     if (!cap.executors.includes(plan.executor) || !permissions.includes("read"))
         invalid("能力不支持此执行方式");
