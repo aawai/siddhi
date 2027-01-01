@@ -1,6 +1,6 @@
 # On a conflict, keep main's and run reylo migrate dev
 version: 1
-schema: 14c0b96f
+schema: 596e9d49
 migrations:
   - name: 20261231123712_installation.sql
     checksum: 72e51cae
@@ -26,3 +26,31 @@ migrations:
     checksum: 4f80e19b
   - name: 20261231154700_ordered_review_basis_4.sql
     checksum: 4fe4fc02
+  - name: 20270101004028_team_work.sql
+    checksum: 8a474164
+  - name: 20270101004029_team_work_2.sql
+    checksum: d924219a
+  - name: 20270101004030_team_work_3.sql
+    checksum: 6e4c65ee
+  - name: 20270101004031_team_work_4.sql
+    checksum: 105396bb
+  - name: 20270101004032_team_work_5.sql
+    checksum: 2f8931fd
+  - name: 20270101004033_team_work_6.sql
+    checksum: 5c9b66ce
+  - name: 20270101004034_team_work_7.sql
+    checksum: 6618041a
+  - name: 20270101004035_team_work_8.sql
+    checksum: e2990144
+  - name: 20270101004036_team_work_9.sql
+    checksum: 50cbebd5
+  - name: 20270101004037_team_work_10.sql
+    checksum: 0dbf16f1
+  - name: 20270101004038_team_work_11.sql
+    checksum: 7688552c
+  - name: 20270101004039_team_work_12.sql
+    checksum: 25f020ee
+  - name: 20270101004102_scheduled_backup.sql
+    checksum: 7e14990f
+  - name: 20270101004103_scheduled_backup_2.sql
+    checksum: 75041ced
