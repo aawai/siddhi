@@ -1,0 +1,26 @@
+{
+    "sampleCase": "decline",
+    "runId": "01a2d014-1f73-756c-b68b-3e135f846ad7",
+    "started": "2027-01-01T07:08:27.666Z",
+    "ended": "2027-01-01T07:09:25.592Z",
+    "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+    "original": [false, true, false, false, false, false, true],
+    "orders": [
+        {
+            "state": "settled",
+            "usage": {
+                "inputTokens": 1986,
+                "outputTokens": 319
+            },
+            "actualMicros": 0
+        }
+    ],
+    "history": [
+        {
+            "action": "model",
+            "state": "consumed"
+        }
+    ],
+    "state": "failed",
+    "resumed": false
+}

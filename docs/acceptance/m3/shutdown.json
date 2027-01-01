@@ -1,0 +1,42 @@
+{
+    "sampleCase": "shutdown",
+    "runId": "01a2d013-36f9-79ef-b4e7-4377b0d6b2a1",
+    "started": "2027-01-01T07:07:28.509Z",
+    "ended": "2027-01-01T07:08:27.623Z",
+    "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+    "original": [false, true, false, false, false, false, true],
+    "orders": [
+        {
+            "state": "unknown",
+            "usage": null,
+            "actualMicros": null
+        },
+        {
+            "state": "settled",
+            "usage": {
+                "inputTokens": 1986,
+                "outputTokens": 319
+            },
+            "actualMicros": 0
+        }
+    ],
+    "history": [
+        {
+            "action": "model",
+            "state": "consumed"
+        }
+    ],
+    "state": "review",
+    "isolatedPatch": true,
+    "stopUnconfirmed": false,
+    "interruption": {
+        "call": {
+            "op": "808038d0-350e-4bb7-b95a-65d356667fd6",
+            "start": 529584.20648,
+            "end": 529675.795859,
+            "complete": false
+        },
+        "cutoff": 529655.656329,
+        "closedDuringCall": true
+    }
+}

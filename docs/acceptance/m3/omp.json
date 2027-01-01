@@ -1,0 +1,40 @@
+{
+    "sampleCase": "omp",
+    "runId": "01a2d00c-314b-74af-b5ac-ddd56ed0d75c",
+    "started": "2027-01-01T06:59:48.483Z",
+    "ended": "2027-01-01T07:02:05.325Z",
+    "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+    "original": [false, true, false, false, false, false, true],
+    "orders": [
+        {
+            "state": "settled",
+            "usage": {
+                "inputTokens": 2334,
+                "outputTokens": 107
+            },
+            "actualMicros": 0
+        },
+        {
+            "state": "settled",
+            "usage": {
+                "inputTokens": 1986,
+                "outputTokens": 319
+            },
+            "actualMicros": 0
+        }
+    ],
+    "history": [
+        {
+            "action": "model",
+            "state": "consumed"
+        }
+    ],
+    "state": "submitted",
+    "checks": [true, true, true, true, true, true, true],
+    "publicApiUnchanged": true,
+    "adoptedWithDecision": true,
+    "commit": "18d58c7c0e95c8916ef417914d3f2f10cfa4a0ab",
+    "digest": "ebd6614a098c45ce410125ebb52ecd64fdf28bb935982018de69d83de2715ead",
+    "pushes": 0,
+    "requests": 0
+}

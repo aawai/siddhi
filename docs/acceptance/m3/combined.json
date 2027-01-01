@@ -1,0 +1,18 @@
+{
+    "restart": ["database_ready", "stopped"],
+    "tcpAttempts": 0,
+    "modelConnections": 0,
+    "crossProtocolSubmission": "submitted",
+    "fileDigest": "f4d2c7f7f8d1fbab294aac5f7834e3a5ca77335b0f6effb1a5616786e4cc504a",
+    "nodeRevoked": true,
+    "independentJournalVerified": true,
+    "ordersRecovered": 11,
+    "awaitingReconciliation": 3,
+    "oldLease": "review",
+    "replayed": 0,
+    "outbound": 11,
+    "afterClose": 0,
+    "manualCheckout": "496b116821161be56d4ed7ff604112dd718c4eef",
+    "historicalDiffs": 2,
+    "historicalCI": 1
+}

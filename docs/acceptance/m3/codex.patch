@@ -1,0 +1,17 @@
+diff --git a/src/save.ts b/src/save.ts
+index 87c3f48b0aea7d0da74106d744b67e8d5d64e28c..6dd1b5f0b9e1e48820b7f1d796f6b134cc6f7427 100644
+--- a/src/save.ts
++++ b/src/save.ts
+@@ -13,8 +13,11 @@ export type Result =
+ // Recover a new document after the response to create was lost.
+ // A null read means access was revoked. Do not return a denied draft.
+ export async function recover(api: Api, session: Session): Promise<Result> {
+-    const id = await api.create(session.operation, session.submitted);
++    const id = (await api.find(session.operation)) ?? (await api.create(session.operation, session.submitted));
+     const document = await api.read(id);
+     if (!document) return { state: "denied" };
++    if (session.draft !== session.submitted) {
++        return { state: "conflict", document, draft: session.draft };
++    }
+     return { state: "saved", document };
+ }
