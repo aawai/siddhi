@@ -2,7 +2,7 @@
 // disposable loopback HTTPS forge. Never run this against a user's repository.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { randomUUID as id } from "node:crypto";
+import { hash, randomUUID as id } from "node:crypto";
 import { once } from "node:events";
 import {
     cp,
@@ -19,6 +19,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { chromium, expect } from "@playwright/test";
+import { applyPatch, createTwoFilesPatch } from "diff";
 import { accountView } from "../../shared/accounts.ts";
 import { approvalList } from "../../shared/approvals.ts";
 import { executionOverview } from "../../shared/execution.ts";
@@ -676,14 +677,18 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
             assert.ok(requestedStop);
             if (revoke) assert.equal(finished.state, "stopping");
             else assert.ok(["review", "stopped"].includes(finished.state));
-            assert.ok(
-                finished.events.some(
-                    (e) =>
-                        e.isolated &&
-                        "patch" in e.payload &&
-                        e.payload.patch?.includes("src/save.ts"),
-                ),
+            const checkpoint = finished.events.find(
+                (e) =>
+                    e.isolated &&
+                    "patch" in e.payload &&
+                    e.payload.patch?.includes("src/save.ts"),
             );
+            assert.ok(
+                checkpoint &&
+                    "patch" in checkpoint.payload &&
+                    checkpoint.payload.patch,
+            );
+            assert.equal(captured.revisions.length, 0);
             if (revoke || shutdown) {
                 if (shutdown) {
                     assert.equal((await directory()).enabled, false);
@@ -702,7 +707,6 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                         "unknown",
                     );
                 }
-                assert.equal(captured.revisions.length, 0);
                 await writeFile(
                     join(output, sampleCase + ".json"),
                     JSON.stringify(
@@ -722,12 +726,47 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                 );
                 return;
             }
-            const edited = await flow.send(
-                b,
-                flow.candidate(
+            const originalPatch = checkpoint.payload.patch;
+            const baseText = await readFile(
+                join(sample.source, "src/save.ts"),
+                "utf8",
+            );
+            const handoff = applyPatch(baseText, originalPatch);
+            assert.ok(handoff);
+            const continued = handoff
+                .replaceAll("session.operation", "operation")
+                .replace(
+                    "Promise<Result> {\n",
+                    "Promise<Result> {\n    const { operation } = session;\n",
+                );
+            assert.notEqual(continued, handoff);
+            assert.ok(continued.includes("const { operation } = session;"));
+            const patch = createTwoFilesPatch(
+                "a/src/save.ts",
+                "b/src/save.ts",
+                baseText,
+                continued,
+            ).replace(/^=+\n/, "diff --git a/src/save.ts b/src/save.ts\n");
+            const { id: manualId } = await b.write(git + "/revisions", {
+                operationId: id(),
+                revision: item.revision,
+                checkoutId: checkout.id,
+                baseline,
+                patch,
+            });
+            const [manual] = (await snapshot()).revisions;
+            assert.equal(manual.id, manualId);
+            assert.equal(applyPatch(baseText, manual.patch), continued);
+            const edited = await flow.send(b, {
+                ...flow.candidate(
                     "先核对原操作，接回后由责任人继续修复保存恢复流程。",
                 ),
-            );
+                gitRevisionId: manualId,
+            });
+            const candidate = edited.candidates.at(-1)!;
+            assert.equal(candidate.git?.id, manualId);
+            assert.equal(candidate.git?.digest, manual.digest);
+            const lateId = id();
             const action = (await overview()).actions[0];
             const receipt = await executionTransaction(db.pool, async (c) =>
                 sendEvent(c, await liveNode(c, finished.nodeId), {
@@ -739,7 +778,7 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                     generation: finished.generation,
                     authGeneration: first.authGeneration,
                     sequence: finished.sequence + 1,
-                    eventId: id(),
+                    eventId: lateId,
                     body: "接回后才送达的旧结果",
                     implementations: [],
                     attachmentIds: [],
@@ -747,7 +786,29 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
             );
             assert.equal(receipt.isolated, true);
             assert.deepEqual(await flow.read(), edited);
-            assert.equal(captured.revisions.length, 0);
+            assert.deepEqual((await snapshot()).revisions, [manual]);
+            const reloaded = await current();
+            assert.deepEqual(
+                reloaded.events.find((e) => e.id === checkpoint.id),
+                checkpoint,
+            );
+            assert.ok(
+                reloaded.events.some(
+                    (e) =>
+                        e.kind === "submit" &&
+                        e.isolated &&
+                        "eventId" in e.payload &&
+                        e.payload.eventId === lateId,
+                ),
+            );
+            await writeFile(
+                join(output, "takeback-checkpoint.patch"),
+                originalPatch,
+            );
+            await writeFile(
+                join(output, "takeback-manual.patch"),
+                manual.patch,
+            );
             await writeFile(
                 join(output, sampleCase + ".json"),
                 JSON.stringify(
@@ -756,6 +817,14 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                         isolatedPatch: true,
                         isolatedLateSubmit: true,
                         retainedManualEdit: true,
+                        checkpointId: checkpoint.id,
+                        checkpointDigest: hash("sha256", originalPatch),
+                        manualCandidateId: candidate.id,
+                        manualRevisionId: manual.id,
+                        manualDigest: manual.digest,
+                        lateEventId: lateId,
+                        interruption: { call: outbound[before + 1], cutoff },
+                        verifiedAt: new Date().toISOString(),
                     },
                     null,
                     2,
