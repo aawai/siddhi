@@ -31,7 +31,7 @@ import {
     executionTransaction,
     sendEvent,
 } from "../../src/execution/service.ts";
-import { withCandidate } from "../../src/git/repository.ts";
+import { inspectHostedPatch, withCandidate } from "../../src/git/repository.ts";
 import { startSandbox } from "../../src/sandbox/runtime.ts";
 import { listen } from "../../src/server.ts";
 import { dataRoot, rootForRecovery } from "../support/database.ts";
@@ -63,6 +63,22 @@ const prTask = [
     "AC2: In all other cases compare ONLY session.draft and session.submitted. If different, return conflict with the latest document and session.draft. If equal return saved with the latest document. Remote document.body is irrelevant to this comparison.",
 ].join("\n");
 const baseline = "496b116821161be56d4ed7ff604112dd718c4eef";
+
+function savePatch(base: string, edit: string) {
+    return createTwoFilesPatch(
+        "a/src/save.ts",
+        "b/src/save.ts",
+        base,
+        edit,
+    ).replace(/^=+\n/, "diff --git a/src/save.ts b/src/save.ts\n");
+}
+
+// Give the agent an actual uncommitted change, not a description of it.
+// Neither this input nor the checkpoint becomes a candidate on its own.
+const receiptLookup = [
+    "    const prior = await api.find(session.operation);",
+    "    const id = prior ?? await api.create(session.operation, session.submitted);",
+].join("\n");
 
 // The fixture remains unchanged; this verifier-owned file exists only in the offline clone.
 const missingReceiptCase = `import { test } from "node:test";
@@ -484,12 +500,50 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
         });
         const [checkout] = (await snapshot()).checkouts;
         assert.equal(checkout.baseline, baseline);
+        const startDraft = async () => {
+            const base = await readFile(
+                join(sample.source, "src/save.ts"),
+                "utf8",
+            );
+            const edit = base.replace(
+                "    const id = await api.create(session.operation, session.submitted);",
+                receiptLookup,
+            );
+            assert.notEqual(edit, base);
+            const { id: revisionId } = await a.write(git + "/revisions", {
+                operationId: id(),
+                revision: item.revision,
+                checkoutId: checkout.id,
+                baseline,
+                patch: savePatch(base, edit),
+            });
+            const [half] = gitOverview.parse(await b.read(git)).revisions;
+            assert.equal(half.id, revisionId);
+            assert.equal(half.actorId, people.owner.user!.id);
+            assert.equal(half.commit, null);
+            assert.equal(applyPatch(base, half.patch), edit);
+            assert.equal((await flow.read()).candidateId, null);
+            await writeFile(join(output, "takeback-initial.patch"), half.patch);
+            return half;
+        };
+        const partial =
+            sampleCase === "takeback" ? await startDraft() : undefined;
+        const instruction = partial
+            ? [
+                  "Continue a human's uncommitted change in src/save.ts. Read the file. Return the full updated file with one write.",
+                  "The patch below is mandatory input. Preserve every changed line exactly. Do not modify exported types, signature, comments or the denied branch.",
+                  partial.patch,
+                  "In addition to the patch, immediately before the final saved return, compare session.draft with session.submitted. When different, return conflict with document and draft: session.draft. Otherwise return saved as before. Do not change any other behavior.",
+              ].join("\n")
+            : pr
+              ? prTask
+              : task;
         await page.goto(origin + flow.path);
         await page.getByText("行动与运行", { exact: true }).click();
         await button("托管代码修订").click();
         const dlg = page.getByRole("dialog");
         await dlg.getByLabel("行动名称").fill("修复保存回执与权限复核");
-        await dlg.getByLabel("任务说明").fill(pr ? prTask : task);
+        await dlg.getByLabel("任务说明").fill(instruction);
         await dlg
             .getByLabel("停止条件")
             .fill(
@@ -541,6 +595,8 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
         }
         const current = async () => (await overview()).actions[0].runs[0];
         const first = await current();
+        if (partial)
+            assert.equal((await overview()).actions[0].plan?.task, instruction);
         const commands = execution + "/runs/" + first.id + "/commands";
         let lastState = "",
             answered = 0,
@@ -598,6 +654,11 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                         "body" in question &&
                         question.body.startsWith('写入文件 "src/save.ts"'),
                 );
+                if (partial)
+                    assert.ok(
+                        question.body.includes(receiptLookup),
+                        "不得覆盖先前的人工修改",
+                    );
                 assert.equal(answered, 0, "unexpected duplicate write");
                 await a.write(commands, {
                     type: "answer",
@@ -707,7 +768,7 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                     "patch" in checkpoint.payload &&
                     checkpoint.payload.patch,
             );
-            assert.equal(captured.revisions.length, 0);
+            assert.deepEqual(captured.revisions, partial ? [partial] : []);
             if (revoke || shutdown) {
                 if (shutdown) {
                     assert.equal((await directory()).enabled, false);
@@ -745,6 +806,7 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                 );
                 return;
             }
+            assert.ok(partial);
             const originalPatch = checkpoint.payload.patch;
             const baseText = await readFile(
                 join(sample.source, "src/save.ts"),
@@ -752,20 +814,20 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
             );
             const handoff = applyPatch(baseText, originalPatch);
             assert.ok(handoff);
+            assert.ok(handoff.includes(receiptLookup));
+            assert.notEqual(handoff, applyPatch(baseText, partial.patch));
             const continued = handoff
-                .replaceAll("session.operation", "operation")
+                .replaceAll("session.draft", "draft")
                 .replace(
                     "Promise<Result> {\n",
-                    "Promise<Result> {\n    const { operation } = session;\n",
+                    "Promise<Result> {\n    const { draft } = session;\n",
                 );
             assert.notEqual(continued, handoff);
-            assert.ok(continued.includes("const { operation } = session;"));
-            const patch = createTwoFilesPatch(
-                "a/src/save.ts",
-                "b/src/save.ts",
-                baseText,
-                continued,
-            ).replace(/^=+\n/, "diff --git a/src/save.ts b/src/save.ts\n");
+            assert.ok(
+                continued.includes("const { draft } = session;") &&
+                    continued.includes(receiptLookup),
+            );
+            const patch = savePatch(baseText, continued);
             const { id: manualId } = await b.write(git + "/revisions", {
                 operationId: id(),
                 revision: item.revision,
@@ -775,7 +837,21 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
             });
             const [manual] = (await snapshot()).revisions;
             assert.equal(manual.id, manualId);
+            assert.equal(manual.actorId, people.executorId);
+            assert.notEqual(manual.actorId, partial.actorId);
+            assert.equal(manual.commit, null);
             assert.equal(applyPatch(baseText, manual.patch), continued);
+            const verified = await inspectHostedPatch(
+                checkout,
+                checkout.paths,
+                manual.patch,
+            );
+            assert.equal(verified.digest, manual.digest);
+            const { checks } = await withCandidate(
+                checkout,
+                { ...manual, commit: verified.commit },
+                (cwd, sha) => verify(root, cwd, sha, publicApi),
+            );
             const edited = await flow.send(b, {
                 ...flow.candidate(
                     "先核对原操作，接回后由责任人继续修复保存恢复流程。",
@@ -785,6 +861,8 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
             const candidate = edited.candidates.at(-1)!;
             assert.equal(candidate.git?.id, manualId);
             assert.equal(candidate.git?.digest, manual.digest);
+            const decisionId = item.questions[0].decisions.at(-1)!.id;
+            assert.equal(candidate.implementations[0].decisionId, decisionId);
             const lateId = id();
             const action = (await overview()).actions[0];
             const receipt = await executionTransaction(db.pool, async (c) =>
@@ -805,7 +883,7 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
             );
             assert.equal(receipt.isolated, true);
             assert.deepEqual(await flow.read(), edited);
-            assert.deepEqual((await snapshot()).revisions, [manual]);
+            assert.deepEqual((await snapshot()).revisions, [manual, partial]);
             const reloaded = await current();
             assert.deepEqual(
                 reloaded.events.find((e) => e.id === checkpoint.id),
@@ -836,6 +914,16 @@ test("S07–10 · Native hosted trial", { timeout: 3000000 }, async (t) => {
                         isolatedPatch: true,
                         isolatedLateSubmit: true,
                         retainedManualEdit: true,
+                        priorRevisionId: partial.id,
+                        priorAuthor: partial.actorId,
+                        priorDigest: partial.digest,
+                        priorCommit: partial.commit,
+                        issuedTaskDigest: hash("sha256", instruction),
+                        manualAuthor: manual.actorId,
+                        manualCommit: manual.commit,
+                        decisionId,
+                        verificationCommit: verified.commit,
+                        checks,
                         checkpointId: checkpoint.id,
                         checkpointDigest: hash("sha256", originalPatch),
                         manualCandidateId: candidate.id,
