@@ -38,3 +38,11 @@
 - 集成与独立复核身份分离。复审发现原先部分演练绕过安装包、自动更新后显式更新可能再次切库，改用真实包并复用已核验回执。观测器首次也加载到 SQL 工作线程而超时，限主线程后重验。恢复回放与升级中断分别由独立审查身份复核；上述为首轮记录。
 
 [执行与独立核验记录](https://github.com/aawai/siddhi/pull/14#issuecomment-8280289831)：Siddhi-Lead 集成，TemporalFixture43、ActualRestore43、ActualUpgrade43-2 分别实现时序、恢复与更新；VerifyInterrupted43、VerifyReplay43 分别复核恢复和升级。ReleaseEvidence43 复审发现两项证据不足：强杀不能证明真实核验失败时的退路，正文需在恢复人工读写前按修订核验。因此保留上述原始结果，补验另记；各身份均为隔离自动化角色，不是用户访谈。
+
+## M4-03 复查补验 · Done
+
+[补验修订 91c9858ff7ed](https://github.com/aawai/siddhi/commit/91c9858ff7edcc79d2c5adfc4d95cc9107fe8e12) · [三种原生包与 Windows Compose](https://github.com/aawai/siddhi/actions/runs/53134465273) · [原始记录索引](../m4-trial/README.md)。Siddhi-Lead 实施，ReleaseEvidence43 逐平台复算后撤销三项阻断。之前的 Partial 仅说明首轮证据，不据此倒填通过。
+
+- 三种原生平台各在第二次 PG 19 导入已成功的隔离副本改动一处签署。更新程序均自行拒绝切换，退出 1，无强杀信号；回执为 `MIGRATION_FAILED / UPDATE_VERIFY_FAILED`，旧库重启后基线业务事实一致。PG 18→19 保留 5 次原服务写入，PG 19→19 保留 2 次。切换后的新写入在强杀重启后仍可读。
+- 3 平台 × 3 恢复分支：以恢复点 T0 为准，正常副本与中断后恢复副本均在解冻前逐修订复算正文。缺独立流水的 10 微单位继续冻结。安装包、升级及恢复记录位于回归归档的 `supplement/`，修复后同版全验另列。
+- 两次分发的 Linux 包逐字节一致；macOS 压缩头时间戳不同，解压后的 tar 均为 SHA-256 `9e4cd820942a4aa5542e443debbf81731614e2d214fc3a905a42e2ccb82521e5`。三平台各自程序清单均未改变；不宣称 macOS 压缩包可逐字节复现。
