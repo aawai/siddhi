@@ -1,0 +1,1 @@
+alter table model_exits validate constraint model_exits_event_check;

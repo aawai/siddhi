@@ -942,6 +942,7 @@ create table execution_orders (
     reserved_micros bigint not null check (reserved_micros between 0 and 1000000000000),
     actual_micros bigint check (actual_micros between 0 and 1000000000000),
     proof text,
+    usage jsonb,
     recovered boolean not null default false,
     dispatched_at timestamptz,
     created_at timestamptz not null default clock_timestamp(),
@@ -958,4 +959,69 @@ create table execution_recovery (
     authority jsonb,
     reviewed_at timestamptz,
     review text
+);
+create table model_controls (
+    workspace_id uuid primary key references workspaces,
+    generation integer not null default 1 check (generation > 0),
+    enabled boolean not null default false
+);
+create table model_origins (
+    workspace_id uuid not null references workspaces,
+    origin text not null,
+    kind text not null check (kind in ('public','private','loopback')),
+    purpose text not null check (purpose in ('catalog','probe','generation')),
+    allow boolean not null,
+    plaintext boolean not null,
+    primary key(workspace_id,origin,kind,purpose)
+);
+create table model_providers (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null references workspaces,
+    revision integer not null default 1 check (revision > 0),
+    name text not null,
+    protocol text not null check (protocol in ('openai','anthropic')),
+    base_url text not null,
+    enabled boolean not null,
+    anonymous boolean not null default false,
+    secret jsonb,
+    last_refresh timestamptz,
+    last_error text,
+    unique(workspace_id,id),
+    check(not anonymous or secret is null)
+);
+create table model_catalog (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null,
+    provider_id uuid not null,
+    revision integer not null default 1 check (revision > 0),
+    name text not null,
+    display_name text not null,
+    enabled boolean not null,
+    is_default boolean not null,
+    info jsonb not null,
+    input_micros_per_million bigint check (input_micros_per_million >= 0),
+    output_micros_per_million bigint check (output_micros_per_million >= 0),
+    foreign key (workspace_id,provider_id) references model_providers(workspace_id,id),
+    unique(provider_id,name),
+    check (not is_default or enabled)
+);
+create unique index model_one_default on model_catalog(workspace_id) where is_default;
+create index model_catalog_workspace on model_catalog(workspace_id,provider_id);
+create table model_exits (
+    id uuid primary key default uuidv7(),
+    workspace_id uuid not null references workspaces,
+    purpose text check (purpose in ('catalog','probe','generation')),
+    provider_id uuid,
+    generation integer not null,
+    event text not null check (event in ('enabled','disabled','permitted','dispatched','cancelled','refused')),
+    operation_id uuid not null,
+    code text,
+    at timestamptz not null default clock_timestamp()
+);
+create index model_exits_recent on model_exits(workspace_id,id);
+create unique index model_dispatch_once on model_exits(workspace_id,operation_id,event) where event in ('permitted','dispatched');
+create table execution_hosts (
+    node_id uuid primary key references execution_nodes,
+    executor text not null check (executor in ('omp','codex')),
+    generation integer not null check (generation > 0)
 );

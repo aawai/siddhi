@@ -229,6 +229,15 @@ function Account({
                                         "zh-CN",
                                     )}
                                 </p>
+                                {order.usage && (
+                                    <p className="meta">
+                                        输入{" "}
+                                        {cost.format(order.usage.inputTokens)} ·
+                                        输出{" "}
+                                        {cost.format(order.usage.outputTokens)}{" "}
+                                        词元
+                                    </p>
+                                )}
                                 <p className="exec-text">
                                     原操作 {order.operationId}
                                 </p>

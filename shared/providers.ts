@@ -13,20 +13,40 @@ export const modelKey = z
     .min(1)
     .max(256)
     .regex(/^[^\p{Cc}]+$/u);
-export const endpoint = z
-    .url({ protocol: /^https?$/ })
-    .max(2048)
-    .refine((v) => {
-        const url = URL.parse(v);
-        if (!url || url.hostname.includes("*")) return false;
-        return (
-            /^https?:\/\//.test(v) &&
-            !url.username &&
-            !url.password &&
-            !/[?#\\\s]/.test(v) &&
-            !v.split("/")[2].includes("@")
+// The editor, API, and pinned transport must agree on the original spelling.
+// Reject aliases before the URL parser can normalize them into a new grant.
+export function endpointUrl(value: string): URL | null {
+    if (value.length > 2048) return null;
+    const parts =
+        /^https?:\/\/(\[[\da-fA-F:.]+\]|[A-Za-z0-9.-]+)(?::[1-9]\d{0,4})?((?:\/[A-Za-z0-9._~-]+)*\/?)$/.exec(
+            value,
         );
-    }, "基础地址不允许包含凭据、空白、查询或片段");
+    const url = URL.parse(value);
+    if (!parts || !url || url.pathname !== (parts[2] || "/")) return null;
+    const name = url.hostname;
+    if (!name.startsWith("[")) {
+        if (
+            parts[1].toLowerCase() !== name ||
+            name.length > 253 ||
+            name
+                .split(".")
+                .some(
+                    (label) =>
+                        !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label),
+                )
+        )
+            return null;
+        if (/^(?:metadata|instance-data)(?:\.|$)/.test(name)) return null;
+    }
+    return url;
+}
+export const endpoint = z
+    .string()
+    .max(2048)
+    .refine(
+        (value) => endpointUrl(value) !== null,
+        "请填写明确的 HTTP(S) 基础地址，不使用凭据、简写 IP、异常路径、查询或片段",
+    );
 export const originGrant = operation.extend({
     origin: endpoint.refine((value) => URL.parse(value)?.origin === value),
     kind: sourceKind,
@@ -41,6 +61,7 @@ export const providerChange = operation.extend({
     protocol,
     baseUrl: endpoint,
     enabled: z.boolean(),
+    anonymous: z.boolean().optional(),
     key: z
         .string()
         .regex(/^[\x21-\x7e]{1,8192}$/)
@@ -79,7 +100,7 @@ export const providerView = z.strictObject({
     protocol,
     baseUrl: endpoint,
     enabled: z.boolean(),
-    credential: z.enum(["configured", "missing", "reauthorize"]),
+    credential: z.enum(["configured", "missing", "reauthorize", "anonymous"]),
     lastRefresh: z.string().nullable(),
     lastError: z.string().nullable(),
 });
@@ -98,3 +119,45 @@ export type ModelInfo = z.infer<typeof modelInfo>;
 export type ModelDirectory = z.infer<typeof modelDirectory>;
 export type ModelPurpose = z.infer<typeof modelPurpose>;
 export type SourceKind = z.infer<typeof sourceKind>;
+
+export const controlChange = operation.extend({
+    generation: revision,
+    enabled: z.boolean(),
+});
+export const catalogRequest = operation.extend({
+    providerId: id,
+    providerRevision: revision,
+    generation: revision,
+    purpose: z.enum(["catalog", "probe"]),
+});
+export const allowedOrigin = originGrant.omit({ operationId: true });
+export const originDirectory = z.array(allowedOrigin);
+export const exitView = z.strictObject({
+    purpose: modelPurpose.nullable(),
+    operationId: id,
+    generation: revision,
+    at: z.string(),
+    providerId: id.nullable(),
+    event: z.enum([
+        "enabled",
+        "disabled",
+        "permitted",
+        "dispatched",
+        "cancelled",
+        "refused",
+    ]),
+    code: z.string().nullable(),
+});
+export const exitHistory = z.strictObject({
+    recent: exitView.array(),
+    lastExit: exitView.nullable(),
+    lastClosure: exitView.nullable(),
+});
+export type ExitView = z.infer<typeof exitView>;
+export type OriginPermission = z.infer<typeof allowedOrigin>;
+export type ProviderChange = z.infer<typeof providerChange>;
+export type ModelChange = z.infer<typeof modelChange>;
+export type CatalogRequest = z.infer<typeof catalogRequest>;
+export type ControlChange = z.infer<typeof controlChange>;
+export type OriginGrant = z.infer<typeof originGrant>;
+export type CatalogEntry = { name: string; info: ModelInfo };

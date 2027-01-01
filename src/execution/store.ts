@@ -6,7 +6,8 @@ import type {
     RunState,
     RunView,
 } from "../../shared/execution.ts";
-import { audit, notFound } from "../write.ts";
+import { afterCommit, audit, notFound } from "../write.ts";
+import { modelGate } from "../models/gate.ts";
 import { stale } from "./policy.ts";
 
 export type Action = {
@@ -159,6 +160,11 @@ export async function transition(
     );
     if (!updated.rowCount) stale();
     await record(client, action, next, entry);
+    if (action.plan.model && revoke && active.includes(run.state)) {
+        afterCommit(client, (pool) =>
+            modelGate(pool, action.workspaceId).stopRun(run.id),
+        );
+    }
     return next;
 }
 export async function expired(client: PoolClient, run: RunView) {

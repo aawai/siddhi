@@ -16,6 +16,12 @@ export const orderView = z.strictObject({
     state: orderState,
     reservedMicros: micros,
     actualMicros: micros.nullable(),
+    usage: z
+        .strictObject({
+            inputTokens: z.int().nonnegative(),
+            outputTokens: z.int().nonnegative(),
+        })
+        .nullable(),
     recovered: z.boolean(),
     updatedAt: z.string(),
 });

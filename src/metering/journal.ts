@@ -68,8 +68,8 @@ async function head(client: PoolClient, db: Target, change?: Change) {
     return { sequence: n, checksum: String(checksum) };
 }
 
-function digest({ checksum: _, ...body }: JournalRecord) {
-    return fingerprint(body);
+function digest(record: JournalRecord) {
+    return fingerprint({ ...record, checksum: undefined });
 }
 
 // Canonical schema order and exact bytes, including LF. Do not let JSON.parse

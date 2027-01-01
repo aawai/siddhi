@@ -206,6 +206,10 @@ export async function control(
                 }
                 case "retry":
                 case "reassign": {
+                    if (action.plan.model)
+                        invalid(
+                            "站内行动须重新核对隔离环境及模型审批，不能改派到普通节点",
+                        );
                     if (
                         !["failed", "stopped"].includes(run.state) ||
                         action.state !== run.state
@@ -343,7 +347,7 @@ export async function adopt(
 
 // Releasing an undispatched slot must wake eligible siblings. Only promote
 // under the same item lock used by planners, and never as the disabling admin.
-async function wakeWaiting(client: PoolClient, action: Action) {
+export async function wakeWaiting(client: PoolClient, action: Action) {
     const waiting = await client.query(
         `select from execution_actions where item_id=$1 and state='waiting' limit 1`,
         [action.itemId],
