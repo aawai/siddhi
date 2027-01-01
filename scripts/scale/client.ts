@@ -91,6 +91,7 @@ export type Sample = {
     actor: number;
     iteration: number;
     ms: number;
+    firstRequestMs?: number;
     ok: boolean;
     error?: string;
     revision?: number;
@@ -153,6 +154,9 @@ export function sampler(
                         const want = roster.list[n];
                         assert(
                             row.id === want.id &&
+                                row.workspaceId === workspace &&
+                                row.status === "pending" &&
+                                row.kind === "standard" &&
                                 row.title === want.title &&
                                 row.private === want.private &&
                                 row.ownerId === want.ownerId &&
@@ -168,6 +172,7 @@ export function sampler(
                     const row = await request<ItemDetail>("/items/" + want.id);
                     assert(
                         row.id === want.id &&
+                            row.workspaceId === workspace &&
                             row.ownerId === want.ownerId &&
                             !row.private &&
                             !row.projectId &&
@@ -265,13 +270,16 @@ export function sampler(
                     try {
                         let committed = false;
                         while (true) {
+                            const requested = performance.now();
                             const snapshot = await fetch(base + inbox, {
                                 headers: recipient,
                                 signal: online,
                             });
                             await check(snapshot);
-                            const state =
-                                (await snapshot.json()) as InboxSnapshot;
+                            const raw = await snapshot.text();
+                            sample.firstRequestMs ??=
+                                performance.now() - requested;
+                            const state = JSON.parse(raw) as InboxSnapshot;
                             const { cursor, epoch, stamp } = state;
                             assert.equal(epoch, recipient["X-Expected-Epoch"]);
                             const entry = state.entries.find(

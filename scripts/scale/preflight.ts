@@ -41,6 +41,7 @@ const inputs = [
 for (const path of inputs.sort())
     files[path] = hash("sha256", await readFile(path));
 const runner = "ubuntu-26.04";
+const clientTopology = "shared-4-vcpu/separate-services-cgroups-netns/veth";
 const image = process.env.S19_IMAGE;
 const imageVersion = process.env.S19_IMAGE_VERSION;
 const hosted = process.env.S19_HOSTED;
@@ -90,6 +91,7 @@ const checks = {
     freeze:
         frozen?.verified === true &&
         frozen.runner === runner &&
+        frozen.clientTopology === clientTopology &&
         isDeepStrictEqual(frozen.files, files) &&
         isDeepStrictEqual(frozen.parameters, parameters),
     runner:
@@ -114,6 +116,7 @@ const checks = {
         Number(memoryMax) === parameters.memoryBytes &&
         swapMax === "0",
     independent:
+        client.available === parameters.vcpus &&
         client.netns !== netns &&
         client.group !== group &&
         client.pid !== process.pid,
@@ -136,6 +139,7 @@ const report = {
     ssdEvidence,
     started: new Date().toISOString(),
     runner,
+    clientTopology,
     hosted,
     visibility,
     image,

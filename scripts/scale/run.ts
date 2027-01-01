@@ -84,7 +84,7 @@ async function run() {
         sessions: sessions.length,
         iterations,
         p95Rank: smoke ? null : 950,
-        timing: "monotonic ms; HTTP fetch through complete body; save read-back excluded; notify successful comment receipt to matching inbox mention after online SSE invalidation (receiver = (actor + 1) % 10)",
+        timing: "monotonic ms; HTTP fetch through complete body; save read-back excluded; notify firstRequestMs includes initial inbox GET through complete response; ms from successful comment receipt to matching inbox mention after online SSE invalidation (receiver = (actor + 1) % 10)",
         warmup: "one concurrent batch per 5 s maximum; no pause between measured requests; one restart and warmup per metric",
     });
     let ok = true;
