@@ -1,6 +1,12 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import {
+    expect,
+    test,
+    type Page,
+    type Route,
+    type Request,
+} from "@playwright/test";
 import { editor, save } from "../support/pending-create.ts";
-import { ownerLogin, createTeam, inviteMember } from "./session.ts";
+import { ownerLogin, createTeam, inviteMember, capture } from "./session.ts";
 import { documentDetail } from "../../shared/documents.ts";
 import { fullText } from "../../shared/plain.ts";
 async function write(page: Page) {
@@ -795,3 +801,130 @@ for (const code of [true, false])
             expect((await savedHead(page, url, 4)).body).toEqual(original.body);
         },
     );
+
+test("S06 双身份离线异块重连只保存各自一次，分开记录操作和等待", async ({
+    page,
+    browser,
+    context,
+}, info) => {
+    const owner = await browser.newPage();
+    try {
+        await ownerLogin(owner);
+        await createTeam(owner, "离线衔接", "交班说明");
+        await inviteMember(owner, page, "衔接乙");
+        await owner.reload();
+        const url = await write(owner);
+        await page.goto(url);
+        const path = "/api/v1" + new URL(url).pathname;
+        const initial = await savedHead(page, url, 1);
+        expect(fullText(initial.body)).toBe("甲方确认乙方\n\n修改条件");
+        const requests: { actor: string; request: Request }[] = [];
+        for (const [actor, client] of [
+            ["甲", owner],
+            ["乙", page],
+        ] as const) {
+            client.on("request", (request) => {
+                if (
+                    request.method() === "POST" &&
+                    new URL(request.url()).pathname === path
+                )
+                    requests.push({ actor, request });
+            });
+        }
+        // Bound input by the actual keyboard/pointer calls, never the time to converge.
+        const started = new Date().toISOString();
+        const start = performance.now();
+        const segments: { phase: string; startMs: number; endMs: number }[] =
+            [];
+        async function measure<T>(phase: string, run: () => Promise<T>) {
+            const startMs = performance.now() - start;
+            const value = await run();
+            segments.push({ phase, startMs, endMs: performance.now() - start });
+            return value;
+        }
+        await measure("等待：乙断网", async () => {
+            await context.setOffline(true);
+            await page.waitForFunction("!navigator.onLine");
+        });
+        await measure("操作：乙离线补充首段", () => append(page, "，待交接"));
+        const draft = await measure("等待：乙本机显示", async () => {
+            const lines = editor(page).locator("p");
+            await expect(lines).toHaveText([
+                "甲方确认乙方，待交接",
+                "修改条件",
+            ]);
+            return lines.allTextContents();
+        });
+        await measure("取证：乙离线草稿", () =>
+            capture(page, info, "offline-draft"),
+        );
+        await measure("操作：甲补充末段并保存", async () => {
+            await editor(owner).click();
+            await owner.keyboard.press("Control+End");
+            await owner.keyboard.insertText("已核对");
+            await save(owner).click();
+        });
+        const remote = await measure("等待：甲保存完成", () =>
+            savedHead(owner, url, 2),
+        );
+        expect(fullText(remote.body)).toBe("甲方确认乙方\n\n修改条件已核对");
+        const merged = await measure("等待：乙重连并自动合流", async () => {
+            await context.setOffline(false);
+            await page.waitForFunction("navigator.onLine");
+            return savedHead(page, url, 3);
+        });
+        expect(fullText(merged.body)).toBe(
+            "甲方确认乙方，待交接\n\n修改条件已核对",
+        );
+        await measure("等待：甲看到合流结果", async () => {
+            expect((await savedHead(owner, url, 3)).digest).toBe(merged.digest);
+            for (const client of [owner, page])
+                await expect(editor(client).locator("p")).toHaveText([
+                    "甲方确认乙方，待交接",
+                    "修改条件已核对",
+                ]);
+        });
+        await capture(page, info, "online-merged");
+        const writes = await Promise.all(
+            requests.map(async ({ actor, request }) => {
+                const response = await request.response();
+                const { operationId, base } = request.postDataJSON();
+                return {
+                    actor,
+                    operationId,
+                    base: base.revision,
+                    status: response?.status() ?? null,
+                };
+            }),
+        );
+        const committed = writes.filter(
+            (w) => w.status !== null && w.status >= 200 && w.status < 300,
+        );
+        expect(committed.map((w) => [w.actor, w.base])).toEqual([
+            ["甲", 1],
+            ["乙", 2],
+        ]);
+        expect(committed[0].operationId).not.toBe(committed[1].operationId);
+        const versions = [initial, remote, merged].map(
+            ({ revision, body, digest }) => ({
+                revision,
+                text: fullText(body),
+                digest,
+            }),
+        );
+        console.info(
+            "S06 合流分段",
+            JSON.stringify({
+                project: info.project.name,
+                started,
+                id: initial.id,
+                segments,
+                versions,
+                draft,
+                writes,
+            }),
+        );
+    } finally {
+        await owner.close();
+    }
+});

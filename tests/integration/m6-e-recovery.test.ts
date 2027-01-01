@@ -50,6 +50,13 @@ test("S13 · 恢复至检出与派发之间，未明目标跨空快照保留，�
             baseline,
             branch: "fix/recovered",
         };
+        const pending = branchApproval.parse(
+            await a.write(path, {
+                ...intent,
+                operationId: crypto.randomUUID(),
+                branch: "fix/pre-restore",
+            }),
+        );
         const point = await createBackup(db, "manual");
         const approval = branchApproval.parse(await a.write(path, intent));
         const detail = path + "/" + approval.id;
@@ -85,6 +92,28 @@ test("S13 · 恢复至检出与派发之间，未明目标跨空快照保留，�
             const history = branchHistory.parse(await owner.read(path));
             assert.equal(history.frozen, false);
             assert.equal(history.canCreate, true);
+            const fresh = branchApproval.parse(
+                await owner.write(path, {
+                    ...intent,
+                    operationId: crypto.randomUUID(),
+                    branch: pending.branch,
+                }),
+            );
+            assert.ok(fresh.generation > pending.generation);
+            assert.ok(Date.parse(pending.expiresAt) > Date.now());
+            await rejected(
+                await owner.post(path + "/" + pending.id + "/confirm", {
+                    operationId: crypto.randomUUID(),
+                    approval: pending,
+                }),
+                409,
+                "BRANCH_STALE",
+            );
+            assert.equal(state.writes, 1);
+            assert.equal(git("for-each-ref", "refs/heads/fix/pre-restore"), "");
+            t.diagnostic(
+                "恢复后可重新预授权，原代次未过期授权 409 BRANCH_STALE，远端写入不增、引用不存在",
+            );
             assert.equal(history.records[0].approval.id, approval.id);
             assert.equal(history.records[0].actorId, actorId);
             const lookup = branchObservation.parse(await owner.read(detail));

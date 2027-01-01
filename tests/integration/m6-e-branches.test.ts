@@ -147,18 +147,27 @@ test("S05/S07/S13 · 分支授权绑定事项、代次与固定提交，创建�
         "blocked",
     );
     git("update-ref", "refs/heads/main", baseline);
-    const expired = await preview("fix/expired");
-    await db.pool.query(
-        "update git_branch_approvals set expires_at=now()-interval '1 second' where id=$1",
-        [expired.id],
-    );
-    assert.ok(!(await a.post(confirm(expired), body(expired))).ok);
-    const restored = await preview("fix/old");
+    // A broken audit link is a different rejection from an intact, expired grant.
+    const inconsistent = await preview("fix/inconsistent");
     await db.pool.query(
         "update git_branch_approvals set generation=generation+1 where id=$1",
-        [restored.id],
+        [inconsistent.id],
     );
-    assert.ok(!(await a.post(confirm(restored), body(restored))).ok);
+    await rejected(
+        await a.post(confirm(inconsistent), body(inconsistent)),
+        404,
+        "NOT_FOUND",
+    );
+    const changedTime = await preview("fix/inconsistent-expiry");
+    await db.pool.query(
+        "update git_branch_approvals set expires_at=now()-interval '1 second' where id=$1",
+        [changedTime.id],
+    );
+    await rejected(
+        await a.post(confirm(changedTime), body(changedTime)),
+        404,
+        "NOT_FOUND",
+    );
     const lost = await preview("fix/denied");
     await chmod(tokenFile, 0o644);
     assert.equal((await a.post(confirm(lost), body(lost))).status, 409);
@@ -206,6 +215,24 @@ test("S05/S07/S13 · 分支授权绑定事项、代次与固定提交，创建�
         1,
     );
     const pending = await preview("fix/pending");
+    // Shorten only the last preview's lifetime in this disposable database.
+    // Let PostgreSQL issue and expire it, leaving both signed values intact.
+    await db.pool.query(
+        "alter table git_branch_approvals alter column expires_at set default clock_timestamp() + interval '1 second'",
+    );
+    const expired = await preview("fix/expired");
+    await db.pool.query(
+        "select pg_sleep(greatest(0, extract(epoch from expires_at - clock_timestamp()))) from git_branch_approvals where id=$1",
+        [expired.id],
+    );
+    await rejected(
+        await a.post(confirm(expired), body(expired)),
+        409,
+        "BRANCH_STALE",
+    );
+    assert.equal(state.writes, 2);
+    assert.equal(git("for-each-ref", "refs/heads/fix/expired"), "");
+    t.diagnostic("过期原授权 409 BRANCH_STALE，远端写入不增、引用不存在");
     await a.write(`/items/${id}/transfer-owner`, {
         operationId: crypto.randomUUID(),
         revision,
