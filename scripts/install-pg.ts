@@ -10,53 +10,83 @@ import {
     writeFile,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { pgDistribution, type PgMajor } from "../src/database/distributions.ts";
 import {
-    distribution,
-    manifestName,
-    pgRoot,
+    pgRootFor,
     requirePlatform,
+    tools,
     verifyInstallation,
     verifyManifest,
 } from "../src/database/runtime.ts";
 
-const release =
-    "https://github.com/theseus-rs/postgresql-binaries/releases/download/19.0.0";
-const archiveHash =
-    "ec7044fb9e2f1126383a869e463c8028d403d161c6a4a88501f43ca64112b623";
+const env = { LC_ALL: "C", PATH: "/usr/bin:/bin" };
 
-async function artifact(name: string, source?: string) {
+async function artifact(version: string, name: string, source?: string) {
     if (source !== undefined) return readFile(join(source, name));
-    const response = await fetch(`${release}/${name}`);
+    const response = await fetch(
+        `https://github.com/theseus-rs/postgresql-binaries/releases/download/${version}/${name}`,
+    );
     if (!response.ok)
         throw new Error(`PostgreSQL 下载失败：HTTP ${response.status}`);
     return Buffer.from(await response.arrayBuffer());
 }
 
-export async function installPg(root: string, source?: string) {
-    requirePlatform();
-    if (lstatSync(root, { throwIfNoEntry: false })) {
-        verifyInstallation(root);
-        return;
+function verifyToolbox(root: string, pgMajor: PgMajor) {
+    const report = verifyInstallation(root, pgMajor);
+    for (const tool of tools) {
+        const version = execFileSync(join(root, "bin", tool), ["--version"], {
+            env,
+            encoding: "utf8",
+            timeout: 5000,
+        });
+        if (
+            !version
+                .trim()
+                .endsWith(` (PostgreSQL) ${report.version.slice(0, -2)}`)
+        )
+            throw new Error(`PostgreSQL 工具版本不符：${tool}`);
     }
-    const manifest = await artifact(manifestName, source);
-    verifyManifest(manifest);
-    const archive = await artifact(`${distribution}.tar.gz`, source);
+    return report;
+}
+
+export async function installPg(
+    root: string,
+    source?: string,
+    pgMajor: PgMajor = 19,
+) {
+    const { version, distribution, manifestName, archiveHash } = pgDistribution(
+        requirePlatform(),
+        pgMajor,
+    );
+    if (lstatSync(root, { throwIfNoEntry: false }))
+        return verifyToolbox(root, pgMajor);
+    const manifest = await artifact(version, manifestName, source);
+    verifyManifest(manifest, pgMajor);
+    const archive = await artifact(version, `${distribution}.tar.gz`, source);
     if (hash("sha256", archive) !== archiveHash) {
         throw new Error("PostgreSQL 压缩包校验失败。");
     }
 
     const parent = dirname(root);
     await mkdir(parent, { recursive: true });
-    const stage = await mkdtemp(join(parent, ".pg19-"));
+    const stage = await mkdtemp(join(parent, `.pg${pgMajor}-`));
     try {
-        execFileSync("tar", ["-xzf", "-", "-C", stage], { input: archive });
+        // Set cwd rather than relying on positional -C handling in BSD tar.
+        execFileSync("/usr/bin/tar", ["-xzf", "-"], {
+            cwd: stage,
+            input: archive,
+            env,
+        });
         const extracted = join(stage, distribution);
-        await writeFile(join(extracted, manifestName), manifest);
-        verifyInstallation(extracted);
+        await writeFile(join(extracted, manifestName), manifest, {
+            flag: "wx",
+        });
+        const report = verifyToolbox(extracted, pgMajor);
         if (lstatSync(root, { throwIfNoEntry: false })) {
             throw new Error("PostgreSQL 安装目录已存在，未覆盖。");
         }
         await rename(extracted, root);
+        return report;
     } finally {
         await rm(stage, { recursive: true, force: true });
     }
@@ -64,8 +94,18 @@ export async function installPg(root: string, source?: string) {
 
 if (import.meta.main) {
     try {
-        await installPg(pgRoot, process.env.SIDDHI_PG_ARCHIVE_DIR);
-        console.log("PostgreSQL 19.0 安装校验通过。");
+        const arg = process.argv[2];
+        if (process.argv.length > 3 || (arg && arg !== "18" && arg !== "19"))
+            throw new Error("PostgreSQL 主版本仅可指定 18 或 19。");
+        const pgMajor = arg === "18" ? 18 : 19;
+        const report = await installPg(
+            pgRootFor(pgMajor),
+            process.env.SIDDHI_PG_ARCHIVE_DIR,
+            pgMajor,
+        );
+        console.log(
+            `${report.distribution} 安装校验通过：${report.files} 个文件。`,
+        );
     } catch (error) {
         console.error(
             error instanceof Error && error.message.startsWith("PostgreSQL")

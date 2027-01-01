@@ -7,6 +7,10 @@ import type {
 import { gitOverview, type GitCheckout } from "../../../shared/git.ts";
 import {
     canHostPatch,
+    modes,
+    modelChecks,
+    delegationReview,
+    type FileCheck,
     hostedOptions,
     hostedPlan,
     type HostedOptions,
@@ -49,7 +53,12 @@ function Availability({
         hostedOptions,
         String(item.revision),
     );
-    if (!value?.enabled || !value.models.length) return null;
+    if (
+        !value?.enabled ||
+        !value.models.length ||
+        !value.delegation.effectiveCeiling
+    )
+        return null;
     const available = capabilities.filter(({ definition }) =>
         value.executors.some((k) => definition.executors.includes(k)),
     );
@@ -115,6 +124,9 @@ function HostedDialog({
     recheck,
 }: Available & { checkouts: GitCheckout[]; close: () => void }) {
     const submit = useIntent(recheck);
+    const [mode, setMode] = useState(options.delegation.effectiveDefault);
+    const agreement = item.agreements.find((a) => a.id === item.agreementId);
+    const [checks, showChecks] = useState<FileCheck[]>([]);
     const [capId, choose] = useState(capabilities[0].id);
     const cap = capabilities.find((c) => c.id === capId)!.definition;
     const [checkoutId, selectCheckout] = useState("");
@@ -127,7 +139,7 @@ function HostedDialog({
     const maxCalls = Math.min(16, cap.limits.maxCalls);
     const maxSeconds = Math.min(900, cap.limits.maxSeconds);
     async function preview(data: FormData) {
-        if (!checkout || !model) return;
+        if (!checkout || !model || !mode) return;
         const allow = lines(data, "allow"),
             deny = lines(data, "deny"),
             readOnly = lines(data, "readOnly");
@@ -186,20 +198,28 @@ function HostedDialog({
             ],
             executor: data.get("executor"),
             nodeId: null,
-            mode: 1,
+            mode,
+            modeToken: options.delegation.token,
             control: "strict",
-            shadow: false,
+            shadow: mode === 2 && data.has("shadow"),
             model: model.reference,
             limits: {
                 budgetMicros: 0,
                 maxSeconds: Number(data.get("duration")),
                 maxCalls: Number(data.get("calls")),
                 maxParallel: 1,
-                retries: 0,
+                retries: mode >= 3 ? Number(data.get("retries")) : 0,
             },
             paths: { allow, deny },
             hosted: {
                 generation: options.generation,
+                bindings:
+                    mode === 4
+                        ? agreement?.snapshot.decisionIds.map((decisionId) => ({
+                              decisionId,
+                              conditionId: data.get(decisionId),
+                          }))
+                        : undefined,
                 readOnly,
                 maxOutputTokens: Number(data.get("output")),
                 delivery,
@@ -211,6 +231,12 @@ function HostedDialog({
             );
             return;
         }
+        const reviewPlan = delegationReview(item, result.data);
+        if ("problem" in reviewPlan) {
+            setError(reviewPlan.problem);
+            return;
+        }
+        showChecks(reviewPlan.checks);
         setError("");
         review(result.data);
     }
@@ -227,6 +253,87 @@ function HostedDialog({
                             maxLength={300}
                         />
                     </label>
+                    <label>
+                        委托模式（上限 L{options.delegation.effectiveCeiling}）
+                        <select
+                            required
+                            value={mode || ""}
+                            onChange={(e) => setMode(Number(e.target.value))}
+                        >
+                            <option value="">
+                                L0 人工 · 不运行，选择模式后才可委托
+                            </option>
+                            {modes
+                                .slice(
+                                    1,
+                                    options.delegation.effectiveCeiling + 1,
+                                )
+                                .map((name, index) => (
+                                    <option key={name} value={index + 1}>
+                                        L{index + 1} {name}
+                                    </option>
+                                ))}
+                        </select>
+                    </label>
+                    {mode === 2 && (
+                        <label className="check">
+                            <input name="shadow" type="checkbox" />
+                            另行同意影子运行 ·
+                            计入调用额度，只比较，不写入正式版本
+                        </label>
+                    )}
+                    {mode >= 3 && (
+                        <>
+                            <p>
+                                仅按确切路径写入临时文件，不逐份询问。自检只比对文字，并不运行代码；遇到歧义或权限变化先停下。
+                            </p>
+                            <label>
+                                最多自动修正次数
+                                <input
+                                    key={capId}
+                                    type="number"
+                                    name="retries"
+                                    min={0}
+                                    max={Math.min(2, cap.limits.retries)}
+                                    required
+                                    defaultValue={0}
+                                />
+                            </label>
+                            <p className="meta">
+                                每次修正另行授权，共享最长用时与调用次数；新能力版本最多支持两次。
+                            </p>
+                        </>
+                    )}
+                    {mode === 4 && (
+                        <>
+                            <Notice>
+                                让本次执行器规划步骤，逐项自检。全通过后由系统按你的授权建候选、记录规则证据并送验；不会代签或发布。
+                            </Notice>
+                            {agreement?.snapshot.decisionIds.map((key, i) => (
+                                <label key={key}>
+                                    决定 {i + 1} 的落地依据 ·{" "}
+                                    {
+                                        item.questions
+                                            .flatMap((q) => q.decisions)
+                                            .find((d) => d.id === key)?.body
+                                    }
+                                    <select name={key} required defaultValue="">
+                                        <option value="">
+                                            选择已确认的文件检查条件
+                                        </option>
+                                        {agreement.conditions
+                                            .filter((c) => c.match)
+                                            .map((c, j) => (
+                                                <option key={c.id} value={c.id}>
+                                                    {j + 1}. {c.match?.path} ·{" "}
+                                                    {c.body}
+                                                </option>
+                                            ))}
+                                    </select>
+                                </label>
+                            ))}
+                        </>
+                    )}
                     <label>
                         任务说明
                         <textarea
@@ -331,13 +438,20 @@ function HostedDialog({
                             </p>
                             <label>
                                 交付方式
-                                <select name="delivery" defaultValue="patch">
+                                <select
+                                    key={mode}
+                                    name="delivery"
+                                    defaultValue="patch"
+                                >
                                     <option value="patch">只交补丁</option>
-                                    {options.writable.includes(checkout.id) && (
-                                        <option value="pull_request">
-                                            申请推送分支并创建 PR
-                                        </option>
-                                    )}
+                                    {mode === 1 &&
+                                        options.writable.includes(
+                                            checkout.id,
+                                        ) && (
+                                            <option value="pull_request">
+                                                申请推送分支并创建 PR
+                                            </option>
+                                        )}
                                 </select>
                             </label>
                         </div>
@@ -414,6 +528,42 @@ function HostedDialog({
                         }{" "}
                         · {cap.verification}
                     </p>
+                    <p>
+                        L{stage.mode} {modes[stage.mode]}
+                        {stage.shadow && " · 影子对照，不建正式版本"}
+                    </p>
+                    {stage.mode >= 3 && (
+                        <>
+                            <p>
+                                写入临时工作区无需逐份批准。自检不通过最多修正{" "}
+                                {stage.limits.retries}{" "}
+                                次，每次重新审批，原期限与总调用上限不变。
+                            </p>
+                            <strong>将发送以下文字规则</strong>
+                            <pre className="exec-text">
+                                {JSON.stringify(modelChecks(checks), null, 2)}
+                            </pre>
+                            {stage.mode === 4 && (
+                                <>
+                                    {stage.hosted.bindings?.map(
+                                        ({ decisionId, conditionId }, i) => (
+                                            <p key={decisionId}>
+                                                决定 {i + 1} → 条件{" "}
+                                                {checks.findIndex(
+                                                    (c) =>
+                                                        c.conditionId ===
+                                                        conditionId,
+                                                ) + 1}
+                                            </p>
+                                        ),
+                                    )}
+                                    <strong>
+                                        规则全通过即以你授权的身份送交人工验收，不签署、不发布。
+                                    </strong>
+                                </>
+                            )}
+                        </>
+                    )}
                     <p className="exec-text">{stage.task}</p>
                     <p className="exec-text">停止条件：{stage.stop}</p>
                     <ModelInfo model={model} />
@@ -438,9 +588,11 @@ function HostedDialog({
                     </strong>
                     <Notice>
                         委托不是批准。在「动作审批」中批准一次后，本次运行最多可调用免费模型{" "}
-                        {stage.limits.maxCalls}{" "}
-                        次，不再逐次询问。每个文件的写入都需确认。推送分支和创建
-                        PR 须分别审批。已发送的材料无法收回。
+                        {stage.limits.maxCalls} 次，不再逐次询问。
+                        {stage.mode < 3 && "每个文件的写入都需确认。"}
+                        {stage.hosted.delivery === "pull_request" &&
+                            "推送分支和创建 PR 须分别审批。"}
+                        已发送的材料无法收回。
                     </Notice>
                     <button
                         type="button"

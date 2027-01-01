@@ -1,0 +1,2 @@
+alter table candidates validate constraint candidate_revision_scope_ref;
+alter table publication_approvals validate constraint publication_withdrawn_state;

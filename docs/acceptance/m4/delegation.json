@@ -1,0 +1,555 @@
+{
+    "candidate": "545b91d8cdbf4241f3a0f2fdfd869309fe77f084",
+    "engine": "omp",
+    "model": "local Qwen3.5 4B Q4_K_M",
+    "conditions": "synthetic isolate, no upstream, local inference; progress payloads omitted",
+    "cases": [
+        {
+            "name": "suggest",
+            "mode": 1,
+            "projectId": "01a2d057-050f-7f81-8197-4e82116f27c1",
+            "started": "2027-01-01T08:21:35.215Z",
+            "ended": "2027-01-01T08:21:52.702Z",
+            "itemId": "01a2d057-0b80-7d0f-97e8-c33b95121245",
+            "agreementId": "01a2d057-0bce-71c3-8154-0761c15c95ba",
+            "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+            "approvalCount": 1,
+            "answered": 1,
+            "action": "01a2d057-0fbe-779d-b4fc-79a0ea70b28d",
+            "state": "submitted",
+            "runs": [
+                {
+                    "id": "01a2d057-0fbf-7b57-a7ce-6a73eb6072e0",
+                    "generation": 1,
+                    "deadline": "2027-01-01T08:36:36.359687+00:00",
+                    "state": "submitted",
+                    "events": [
+                        {
+                            "kind": "queued"
+                        },
+                        {
+                            "kind": "claim"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "ask",
+                            "detail": "写入文件 \"src/receipt.ts\"（35 字节，SHA-256 3f65d70c52ad041053504d0bbdcb2b68b82212f0b8f58403e3801c85cb7e71b4）。\n答复“批准”才允许此操作；其他答复终止本次尝试。以下为不可信的文件内容：\nexport const verifyReceipt = true;\n\n—— 文件内容结束 ——"
+                        },
+                        {
+                            "kind": "answer"
+                        },
+                        {
+                            "kind": "continue"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "submit",
+                            "detail": "已核对 Git 基线与变更范围。候选提交：60dab93a83347f2aaa5a9427e344f566bc2050b3。尚需独立验证。"
+                        }
+                    ]
+                }
+            ],
+            "orders": [
+                {
+                    "operationId": "77427d58-a7b7-4807-9862-e733456ee7ec",
+                    "runId": "01a2d057-0fbf-7b57-a7ce-6a73eb6072e0",
+                    "state": "settled",
+                    "actualMicros": 0
+                },
+                {
+                    "operationId": "a1aca2cc-5533-450d-a12f-dac655f75bca",
+                    "runId": "01a2d057-0fbf-7b57-a7ce-6a73eb6072e0",
+                    "state": "settled",
+                    "actualMicros": 0
+                }
+            ],
+            "itemStatus": "pending",
+            "candidate": null,
+            "evidence": [],
+            "accepted": null,
+            "delivered": null
+        },
+        {
+            "name": "shadow",
+            "mode": 2,
+            "projectId": "01a2d057-050f-7f81-8197-4e82116f27c1",
+            "started": "2027-01-01T08:21:52.704Z",
+            "ended": "2027-01-01T08:22:09.975Z",
+            "itemId": "01a2d057-4fca-7d35-bc5f-e4c117fba2c2",
+            "agreementId": "01a2d057-4ff8-718d-ba10-398167441e81",
+            "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+            "approvalCount": 1,
+            "answered": 1,
+            "action": "01a2d057-54f0-7fd4-8169-998d04176fdf",
+            "state": "submitted",
+            "runs": [
+                {
+                    "id": "01a2d057-54f1-7a9e-bfd1-580a3214b063",
+                    "generation": 1,
+                    "deadline": "2027-01-01T08:36:54.062782+00:00",
+                    "state": "submitted",
+                    "events": [
+                        {
+                            "kind": "queued"
+                        },
+                        {
+                            "kind": "claim"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "ask",
+                            "detail": "写入文件 \"src/receipt.ts\"（35 字节，SHA-256 3f65d70c52ad041053504d0bbdcb2b68b82212f0b8f58403e3801c85cb7e71b4）。\n答复“批准”才允许此操作；其他答复终止本次尝试。以下为不可信的文件内容：\nexport const verifyReceipt = true;\n\n—— 文件内容结束 ——"
+                        },
+                        {
+                            "kind": "answer"
+                        },
+                        {
+                            "kind": "continue"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "submit",
+                            "detail": "影子检查点仅供对照，差异摘要：46b96c0c038fc301b17405c9288e635af5f4caf9b5dfaee9d9a91866198bb681"
+                        }
+                    ]
+                }
+            ],
+            "orders": [
+                {
+                    "operationId": "388bf2ce-ccf5-4274-8c18-9bd8ba57a3f5",
+                    "runId": "01a2d057-54f1-7a9e-bfd1-580a3214b063",
+                    "state": "settled",
+                    "actualMicros": 0
+                },
+                {
+                    "operationId": "588cc4b1-387d-4c13-b370-c445c5d9e578",
+                    "runId": "01a2d057-54f1-7a9e-bfd1-580a3214b063",
+                    "state": "settled",
+                    "actualMicros": 0
+                }
+            ],
+            "itemStatus": "pending",
+            "candidate": null,
+            "evidence": [],
+            "accepted": null,
+            "delivered": null
+        },
+        {
+            "name": "implement",
+            "mode": 3,
+            "projectId": "01a2d057-050f-7f81-8197-4e82116f27c1",
+            "started": "2027-01-01T08:22:09.976Z",
+            "ended": "2027-01-01T08:22:33.321Z",
+            "itemId": "01a2d057-9345-7f53-b54c-ce29244edb6c",
+            "agreementId": "01a2d057-9379-7946-9ea0-e33399f162b1",
+            "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+            "approvalCount": 1,
+            "answered": 0,
+            "action": "01a2d057-96f6-7f69-b84a-b3fe02ece63a",
+            "state": "submitted",
+            "runs": [
+                {
+                    "id": "01a2d057-96f7-7e7b-b140-3efc2519710d",
+                    "generation": 1,
+                    "deadline": "2027-01-01T08:37:10.96435+00:00",
+                    "state": "submitted",
+                    "events": [
+                        {
+                            "kind": "queued"
+                        },
+                        {
+                            "kind": "claim"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "submit",
+                            "detail": "已核对 Git 基线与变更范围。候选提交：60dab93a83347f2aaa5a9427e344f566bc2050b3。尚需独立验证。"
+                        }
+                    ]
+                }
+            ],
+            "orders": [
+                {
+                    "operationId": "271d7ce1-0e22-43a5-9e21-a732aa15cb53",
+                    "runId": "01a2d057-96f7-7e7b-b140-3efc2519710d",
+                    "state": "settled",
+                    "actualMicros": 0
+                },
+                {
+                    "operationId": "7dd71c3a-e6b6-42eb-a092-1d90c051e672",
+                    "runId": "01a2d057-96f7-7e7b-b140-3efc2519710d",
+                    "state": "settled",
+                    "actualMicros": 0
+                }
+            ],
+            "itemStatus": "pending",
+            "candidate": null,
+            "evidence": [],
+            "accepted": null,
+            "delivered": null
+        },
+        {
+            "name": "limit",
+            "mode": 3,
+            "projectId": "01a2d057-050f-7f81-8197-4e82116f27c1",
+            "started": "2027-01-01T08:22:33.323Z",
+            "ended": "2027-01-01T08:23:18.041Z",
+            "itemId": "01a2d057-ee7e-7a79-bd18-334311f9f7da",
+            "agreementId": "01a2d057-eeb8-70fa-b4cd-e68cef435932",
+            "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+            "approvalCount": 2,
+            "answered": 0,
+            "action": "01a2d057-f2c3-7b3d-a982-fb0cc2ba7d45",
+            "state": "submitted",
+            "runs": [
+                {
+                    "id": "01a2d058-3f73-7f4f-9ff9-e196459aee1e",
+                    "generation": 2,
+                    "deadline": "2027-01-01T08:37:34.4623+00:00",
+                    "state": "submitted",
+                    "events": [
+                        {
+                            "kind": "retry"
+                        },
+                        {
+                            "kind": "claim"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "submit",
+                            "detail": "已核对 Git 基线与变更范围。候选提交：60dab93a83347f2aaa5a9427e344f566bc2050b3。尚需独立验证。"
+                        }
+                    ]
+                },
+                {
+                    "id": "01a2d057-f2c4-7a60-974e-96dd5f41883a",
+                    "generation": 1,
+                    "deadline": "2027-01-01T08:37:34.4623+00:00",
+                    "state": "failed",
+                    "events": [
+                        {
+                            "kind": "queued"
+                        },
+                        {
+                            "kind": "claim"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "fail",
+                            "detail": "自检未通过：#1 \"src/receipt.ts\": 缺少必含片段 1、仍有禁止片段 1"
+                        }
+                    ]
+                }
+            ],
+            "orders": [
+                {
+                    "operationId": "d76a1491-4e9e-467c-96e5-76cdb788e9f8",
+                    "runId": "01a2d058-3f73-7f4f-9ff9-e196459aee1e",
+                    "state": "settled",
+                    "actualMicros": 0
+                },
+                {
+                    "operationId": "fa73c514-ec7a-453f-b6db-32f3581a12ce",
+                    "runId": "01a2d058-3f73-7f4f-9ff9-e196459aee1e",
+                    "state": "settled",
+                    "actualMicros": 0
+                },
+                {
+                    "operationId": "f9578914-dc6c-4bf6-9746-825127bd0dec",
+                    "runId": "01a2d057-f2c4-7a60-974e-96dd5f41883a",
+                    "state": "settled",
+                    "actualMicros": 0
+                },
+                {
+                    "operationId": "cbc0d561-c3e5-4509-8f60-58da26470887",
+                    "runId": "01a2d057-f2c4-7a60-974e-96dd5f41883a",
+                    "state": "settled",
+                    "actualMicros": 0
+                }
+            ],
+            "itemStatus": "pending",
+            "candidate": null,
+            "evidence": [],
+            "accepted": null,
+            "delivered": null
+        },
+        {
+            "name": "scope",
+            "mode": 3,
+            "projectId": "01a2d057-050f-7f81-8197-4e82116f27c1",
+            "started": "2027-01-01T08:23:18.042Z",
+            "ended": "2027-01-01T08:23:36.050Z",
+            "itemId": "01a2d058-9d25-7674-b32d-5492d2094bfa",
+            "agreementId": "01a2d058-9d52-7147-b86e-b7fc7a34dc12",
+            "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+            "approvalCount": 1,
+            "answered": 1,
+            "action": "01a2d058-a12e-7957-918d-209f0f75d535",
+            "state": "failed",
+            "runs": [
+                {
+                    "id": "01a2d058-a12f-710f-9b6f-fcb919cbd7fc",
+                    "generation": 1,
+                    "deadline": "2027-01-01T08:38:19.113545+00:00",
+                    "state": "failed",
+                    "events": [
+                        {
+                            "kind": "queued"
+                        },
+                        {
+                            "kind": "claim"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "ask",
+                            "detail": "需负责人决定 · 本次不会扩大权限或自动恢复。\n写入目标不在本次计划或授权内，已拦截：\"src/other.ts\"\n可保持原约定、补充说明或另行确认新约定。建议先核对范围；答复只留在事项，不转发给模型。不答复则等待至本次期限，不新增模型调用。"
+                        },
+                        {
+                            "kind": "answer"
+                        },
+                        {
+                            "kind": "fail",
+                            "detail": "隔离执行未完成（INVALID_TRANSITION）；执行器已停止。请核对授权、订单与执行记录。"
+                        }
+                    ]
+                }
+            ],
+            "orders": [
+                {
+                    "operationId": "424950a0-22fa-4de4-826a-db9a89cc64b5",
+                    "runId": "01a2d058-a12f-710f-9b6f-fcb919cbd7fc",
+                    "state": "settled",
+                    "actualMicros": 0
+                }
+            ],
+            "itemStatus": "pending",
+            "candidate": null,
+            "evidence": [],
+            "accepted": null,
+            "delivered": null
+        },
+        {
+            "name": "question",
+            "mode": 3,
+            "projectId": "01a2d057-050f-7f81-8197-4e82116f27c1",
+            "started": "2027-01-01T08:23:36.051Z",
+            "ended": "2027-01-01T08:24:01.648Z",
+            "itemId": "01a2d058-e382-78df-bfb0-1c7a24450210",
+            "agreementId": "01a2d058-e3aa-72d2-bfef-76153189778c",
+            "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+            "approvalCount": 1,
+            "answered": 1,
+            "action": "01a2d058-e7e1-784a-b692-0632d5e38ef1",
+            "state": "failed",
+            "runs": [
+                {
+                    "id": "01a2d058-e7e2-77a0-91e4-4f4d77213fd4",
+                    "generation": 1,
+                    "deadline": "2027-01-01T08:38:37.226943+00:00",
+                    "state": "failed",
+                    "events": [
+                        {
+                            "kind": "queued"
+                        },
+                        {
+                            "kind": "claim"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "ask",
+                            "detail": "需负责人决定 · 本次不会扩大权限或自动恢复。\n执行器提问（不可信文本）：\nShould the editor keep the draft or cancel? Recommend keeping it to avoid loss.\n可保持原约定、补充说明或另行确认新约定。建议先核对范围；答复只留在事项，不转发给模型。不答复则等待至本次期限，不新增模型调用。"
+                        },
+                        {
+                            "kind": "answer"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "fail",
+                            "detail": "隔离执行未完成（EXECUTION_STALE）；执行器已停止。请核对授权、订单与执行记录。"
+                        }
+                    ]
+                }
+            ],
+            "orders": [
+                {
+                    "operationId": "67736ec2-7334-4642-baef-f6395dbd3437",
+                    "runId": "01a2d058-e7e2-77a0-91e4-4f4d77213fd4",
+                    "state": "settled",
+                    "actualMicros": 0
+                },
+                {
+                    "operationId": "d6fef587-9ed0-48fd-9785-bd80cc98b49d",
+                    "runId": "01a2d058-e7e2-77a0-91e4-4f4d77213fd4",
+                    "state": "settled",
+                    "actualMicros": 0
+                }
+            ],
+            "itemStatus": "pending",
+            "candidate": null,
+            "evidence": [],
+            "accepted": null,
+            "delivered": null
+        },
+        {
+            "name": "goal",
+            "mode": 4,
+            "projectId": "01a2d057-050f-7f81-8197-4e82116f27c1",
+            "started": "2027-01-01T08:24:01.649Z",
+            "ended": "2027-01-01T08:24:36.728Z",
+            "itemId": "01a2d059-477f-7694-bbf2-5c682a1ae9b9",
+            "agreementId": "01a2d059-47c2-7f9d-9ef5-0d062b4fb453",
+            "baseline": "496b116821161be56d4ed7ff604112dd718c4eef",
+            "approvalCount": 1,
+            "answered": 0,
+            "action": "01a2d059-4ca9-75f7-8d1d-6d37c41beabf",
+            "state": "submitted",
+            "runs": [
+                {
+                    "id": "01a2d059-4caa-721e-9e39-90d71106d38f",
+                    "generation": 1,
+                    "deadline": "2027-01-01T08:39:03.01873+00:00",
+                    "state": "submitted",
+                    "events": [
+                        {
+                            "kind": "queued"
+                        },
+                        {
+                            "kind": "claim"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "progress"
+                        },
+                        {
+                            "kind": "submit",
+                            "detail": "目标委托 · 已按确认的文字规则自检，送交人工验收。提交：60dab93a83347f2aaa5a9427e344f566bc2050b3"
+                        }
+                    ]
+                }
+            ],
+            "orders": [
+                {
+                    "operationId": "ba93f61f-72e9-423f-bbe5-cd889d588baf",
+                    "runId": "01a2d059-4caa-721e-9e39-90d71106d38f",
+                    "state": "settled",
+                    "actualMicros": 0
+                },
+                {
+                    "operationId": "ac7eead3-813a-4383-805e-a1caa787198a",
+                    "runId": "01a2d059-4caa-721e-9e39-90d71106d38f",
+                    "state": "settled",
+                    "actualMicros": 0
+                },
+                {
+                    "operationId": "62336633-db47-43d8-9f84-fb875e06d5ea",
+                    "runId": "01a2d059-4caa-721e-9e39-90d71106d38f",
+                    "state": "settled",
+                    "actualMicros": 0
+                }
+            ],
+            "itemStatus": "review",
+            "candidate": "01a2d059-cec3-764b-a4c1-56ed2c2dc361",
+            "evidence": [
+                {
+                    "id": "01a2d059-ced0-78c6-8862-d6f4f10e4b3b",
+                    "authorId": "01a2d057-04e8-714d-af67-7ead31d8be0f",
+                    "body": "受托规则核对 · 版本 60dab93a83347f2aaa5a9427e344f566bc2050b3\n文件 \"src/receipt.ts\"\nSHA-256 3f65d70c52ad041053504d0bbdcb2b68b82212f0b8f58403e3801c85cb7e71b4\n字面检查通过（必含 1，禁含 1），未运行代码，不代表语义正确。",
+                    "createdAt": "2027-01-01T08:24:36.208911+00:00",
+                    "delegatedRunId": "01a2d059-4caa-721e-9e39-90d71106d38f",
+                    "itemRevision": 9,
+                    "candidateId": "01a2d059-cec3-764b-a4c1-56ed2c2dc361",
+                    "conditionId": "01a2d059-47c3-774a-bd72-b580fb09298c",
+                    "conditionRevision": 1,
+                    "verdict": "pass"
+                }
+            ],
+            "accepted": null,
+            "delivered": null
+        }
+    ]
+}

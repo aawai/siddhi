@@ -79,17 +79,31 @@ export async function readPrivate(path: string) {
     return readFile(path, "utf8");
 }
 
-// Linux abstract sockets are released by the kernel, including on SIGKILL.
+// Both locks are kernel-owned and released even on SIGKILL. Darwin lacks
+// abstract sockets; a loopback port collision must fail closed, never retry
+// on a different port. Directory identity also covers case-insensitive paths.
 export async function lockRoot(path: string, create: boolean) {
     if (create) await mkdir(path, { recursive: true, mode: 0o700 });
     await privatePath(path, true);
     const root = await realpath(path);
     const lock = createServer((socket) => socket.destroy());
-    const key = createHash("sha256").update(root).digest("hex");
+    lock.maxConnections = 0;
     try {
-        lock.listen("\0siddhi-" + key);
+        if (process.platform === "darwin") {
+            const { dev, ino } = await lstat(root, { bigint: true });
+            const key = createHash("sha256").update(`${dev}:${ino}`).digest();
+            lock.listen({
+                host: "127.0.0.1",
+                port: 1024 + (key.readUInt32BE() % (49152 - 1024)),
+                exclusive: true,
+            });
+        } else {
+            const key = createHash("sha256").update(root).digest("hex");
+            lock.listen("\0siddhi-" + key);
+        }
         await once(lock, "listening");
     } catch (error) {
+        if (lock.listening) lock.close();
         if (errorCode(error) === "EADDRINUSE")
             throw failure("ALREADY_RUNNING", error);
         throw error;

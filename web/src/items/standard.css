@@ -36,6 +36,20 @@
 .review-basis > .source-note {
     margin: 0 0 1.15rem;
 }
+.rule-label {
+    display: block;
+    overflow-wrap: anywhere;
+}
+.rule-editor .stack {
+    padding-block: 0.5rem;
+}
+.rule-editor button {
+    align-self: flex-start;
+}
+.agreement-editor :is(input, textarea) {
+    min-width: 0;
+    max-width: 100%;
+}
 .review-source,
 .old-sources {
     margin-top: 0.7rem;

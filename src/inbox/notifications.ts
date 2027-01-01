@@ -25,7 +25,9 @@ const events = `from inbox_events e join outbox o on o.id=e.outbox_id join insta
              select from audit assigned where assigned.workspace_id=i.workspace_id and assigned.resource_id=i.id
              and assigned.command in ('item.create','item.assign','item.handoff','item.transferOwner')
              and assigned.details->>'assigneeId'=$2::uuid::text and assigned.created_at <= a.created_at)))
-         or g.acceptor_id=$2 or (g.snapshot->'signerIds') ? $2::uuid::text)`;
+         or g.acceptor_id=$2 or (g.snapshot->'signerIds') ? $2::uuid::text
+         or g.snapshot->>'verifierId'=$2::uuid::text
+         or exists(select from conditions k where k.agreement_id=g.id and k.policy->>'riskOwnerId'=$2::uuid::text))`;
 
 export async function notifications(
     client: PoolClient,
@@ -53,7 +55,8 @@ export async function notifications(
         `with feed as (
         select e.seq, i.id, i.title, a.created_at, r.seq is null as unread, ${filter} as selected,
         case when c.id is not null then 'comment-'||c.id when q.id is not null then 'question-'||q.id
-             when a.command in ('item.submit','item.verify','item.requestReview','item.accept','item.return')
+             when a.command in ('item.submit','item.verify','item.requestReview','item.accept','item.return',
+                'item.restoreCandidate','item.approveException','item.approvePublish','item.recordPublish')
              then 'candidate-'||(a.details->>'candidateId') end as hash,
         case when $2=any(c.mentions) then '提到我' when c.id is not null then '评论'
              when a.command='item.transferAnswer' then '改派给我答复'
@@ -64,6 +67,8 @@ export async function notifications(
              when a.command='item.assign' then '分派' when a.command in ('item.handoff','item.transferOwner') then '交接'
              when a.command='item.requestReview' then '送验' when a.command='item.submit' then '提交候选'
              when a.command='item.accept' then '签署' when a.command='item.return' then '退回'
+             when a.command='item.restoreCandidate' then '恢复为新候选' when a.command='item.approveException' then '批准质量例外'
+             when a.command='item.approvePublish' then '授权发布' when a.command='item.recordPublish' then '登记发布回执'
              else '事项更新' end as label ${events}
     ) select (select count(*)::int from feed where unread) unread,
         coalesce((select json_agg(page order by seq::bigint desc) from (

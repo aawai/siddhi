@@ -30,8 +30,10 @@ import { Clarification } from "./clarification.tsx";
 import { AgreementEditor, agreementSummary } from "./agreement.tsx";
 import { candidateSummary } from "../delivery/version.tsx";
 import { Delivery } from "../delivery/panel.tsx";
+import { readRange, RevisionFields } from "../delivery/actions.tsx";
 import { ItemPlanning } from "../planning/panel.tsx";
 import { GitPanel } from "../git/panel.tsx";
+import { DelegationPanel } from "../delegation/panel.tsx";
 import { ExecutionPanel } from "../execution/panel.tsx";
 import { Approvals } from "../approvals/panel.tsx";
 import { HandoffPanel } from "../handoffs/panel.tsx";
@@ -70,10 +72,15 @@ const actions = {
     activate: "固定约定",
     submit: "提交结果",
     abandon: "放弃候选",
+    restoreCandidate: "恢复为新候选",
+    approveException: "批准例外",
+    approvePublish: "授权发布",
+    recordPublish: "核对发布回执",
     verify: "核对条件",
     requestReview: "提交验收",
     accept: "验收通过",
     return: "退回修改",
+    expandRevision: "扩大修订范围",
     cancel: "取消事项",
     restore: "恢复处理",
     reopen: "重开纠错",
@@ -209,6 +216,19 @@ function Controls({
 }) {
     const [confirm, setConfirm] = useState<"cancel" | "expand">();
     const { status } = item;
+    const accepted =
+        item.kind === "standard" &&
+        status === "done" &&
+        item.agreements.some(
+            (a) =>
+                a.id === item.agreementId &&
+                a.status === "active" &&
+                !a.revoked,
+        ) &&
+        item.candidates.find(
+            (c) =>
+                c.id === item.acceptedId && c.agreementId === item.agreementId,
+        );
     return (
         <div className="row wrap controls">
             {canCommand(status, "start") && (
@@ -225,8 +245,25 @@ function Controls({
             {owner && canCommand(status, "reopen") && (
                 <Form
                     submit="重开纠错"
-                    onSubmit={() => send({ type: "reopen" })}
-                />
+                    onSubmit={(data) => {
+                        const range = readRange(data);
+                        return send({
+                            type: "reopen",
+                            correction:
+                                accepted && range
+                                    ? {
+                                          sourceId: accepted.id,
+                                          range,
+                                          reason: String(data.get("reason")),
+                                      }
+                                    : undefined,
+                        });
+                    }}
+                >
+                    {accepted && (
+                        <RevisionFields body={accepted.body} correction />
+                    )}
+                </Form>
             )}
             {owner && canCommand(status, "restore") && (
                 <Form
@@ -535,7 +572,11 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
     const team = { item, place, onChanged };
     const hash = useRouterState({ select: (s) => s.location.hash });
     useLayoutEffect(() => {
-        if (!/^(question|decision|candidate|comment)-[a-f0-9-]{36}$/.test(hash))
+        if (
+            !/^(question|decision|candidate|comment|execution)-[a-f0-9-]{36}$/.test(
+                hash,
+            )
+        )
             return;
         const focus = () => {
             const node = document.getElementById(hash);
@@ -678,10 +719,15 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                     </button>
                 </div>
             )}
+            {item.publicationHold && (
+                <p className="notice" role="status">
+                    恢复点后有未决发布。请宿主管理员核对原操作，核销前不能变更事项或移交私有发布。
+                </p>
+            )}
             <div
                 key={resetKey}
                 ref={forms}
-                inert={writing}
+                inert={writing || item.publicationHold}
                 onSubmitCapture={(event) => {
                     const form = event.target;
                     if (
@@ -749,6 +795,16 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                 reload={onChanged}
                 onCheckout={() => refreshCheckouts((n) => n + 1)}
             />
+            {standard && (
+                <DelegationPanel
+                    scope="item"
+                    id={item.id}
+                    onSaved={() => {
+                        refreshCheckouts((n) => n + 1);
+                        refreshApprovals((n) => n + 1);
+                    }}
+                />
+            )}
             <ExecutionPanel
                 {...team}
                 checkoutVersion={checkoutVersion}
@@ -763,7 +819,7 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                     itemId={item.id}
                 />
             )}
-            <HandoffPanel {...team} />
+            {!item.publicationHold && <HandoffPanel {...team} />}
             <details className="section activity">
                 <summary>
                     <History />

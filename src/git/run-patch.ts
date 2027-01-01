@@ -42,6 +42,7 @@ async function authorize(
     client: PoolClient,
     principal: ExecutionPrincipal,
     lease: Lease,
+    workspaceOnly = false,
 ) {
     const { item, run, plan, capability } = await authorizeRun(
         client,
@@ -56,7 +57,7 @@ async function authorize(
         !capability.permissions.includes("submit") ||
         !capability.outputs.includes("patch") ||
         !plan.paths.allow.length ||
-        plan.shadow
+        (plan.shadow && !(workspaceOnly && plan.hosted))
     )
         invalid("当前行动未授权 Git 补丁交付");
     const checkout = await resolveGitInput(
@@ -227,7 +228,7 @@ export async function withRunWorkspace(
     const files = [...readOnly];
     const check = () =>
         executionTransaction(pool, (client) =>
-            authorize(client, principal, lease),
+            authorize(client, principal, lease, true),
         );
     const { checkout, plan, binding } = await check();
     const recheck = async () => {

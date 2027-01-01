@@ -127,7 +127,20 @@ export async function validateOutput(
             invalid("未授予补丁检查点权限");
     } else {
         if (!permissions.includes("submit")) invalid("未授予提交权限");
-        if (cap.preview === "diff" && !event.gitRevisionId)
+        if (plan.shadow) {
+            if (
+                !plan.hosted ||
+                event.gitRevisionId ||
+                event.attachmentIds.length ||
+                event.implementations.length
+            )
+                invalid("影子对照不能关联正式成果");
+            const checkpoint = await client.query(
+                `select from execution_events where run_id=$1 and not isolated and kind='progress' and length(payload->>'patch')>0 limit 1`,
+                [event.runId],
+            );
+            if (!checkpoint.rowCount) invalid("影子运行尚未提供对照差异");
+        } else if (cap.preview === "diff" && !event.gitRevisionId)
             invalid("补丁交付必须绑定已核对的 Git 版本");
         if (cap.preview === "attachment" && !event.attachmentIds.length)
             invalid("文件交付必须包含本次运行的文件");

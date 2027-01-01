@@ -1,3 +1,4 @@
+import { revokeDeliveries } from "../execution/revocation.ts";
 import { freezeExecution } from "../metering/restore.ts";
 import { executionReview } from "../metering/recovery.ts";
 import { randomBytes } from "node:crypto";
@@ -157,20 +158,27 @@ export async function resumeAccess(
 
         // Only subtract access. Check the exact remaining sets before commit:
         // even one duplicate, missing, inactive or orphan approval must roll back.
-        await client.query(
-            "update accounts set disabled_at=now() where disabled_at is null and not (id=any($1::uuid[]))",
+        const accounts = await client.query<{ userId: string }>(
+            `update accounts set disabled_at=now() where disabled_at is null and not (id=any($1::uuid[])) returning id as "userId"`,
             [userIds],
         );
-        await client.query(
+        const removed = await client.query<{
+            userId: string;
+            workspaceId: string;
+        }>(
             `update members m set active=false where active and not exists (
                 select from jsonb_to_recordset($1) as approved("workspaceId" uuid,"userId" uuid,role text)
                 where "workspaceId"=workspace_id and "userId"=user_id and approved.role=m.role
-             )`,
+             ) returning user_id as "userId",workspace_id as "workspaceId"`,
             [JSON.stringify(memberships)],
         );
         // Unlike memberships, explicit project grants have no inactive flag.
         // Retain the revoked edges in local audit, not in the live grant table.
-        await client.query(
+        const grants = await client.query<{
+            userId: string;
+            workspaceId: string;
+            projectId: string;
+        }>(
             `with revoked as (
                 delete from project_members where not exists (
                     select from jsonb_to_recordset($1) as approved("projectId" uuid,"userId" uuid)
@@ -178,7 +186,7 @@ export async function resumeAccess(
                 ) returning workspace_id, project_id, user_id
              ) insert into audit(command,resource_id,workspace_id,details)
                select 'recovery.revokeProject',$2,workspace_id,jsonb_build_object('projectId',project_id,'userId',user_id)
-               from revoked`,
+               from revoked returning details->>'userId' as "userId",workspace_id as "workspaceId",details->>'projectId' as "projectId"`,
             [JSON.stringify(projects), id],
         );
         const verified = await client.query(
@@ -194,6 +202,20 @@ export async function resumeAccess(
             [userIds.length, memberships.length, projects.length],
         );
         if (!verified.rowCount) throw failure("INVALID_RECOVERY_SELECTION");
+        // Safe mode may be reviewing a pre-delivery schema before migration.
+        if (
+            (accounts.rowCount || removed.rowCount || grants.rowCount) &&
+            (
+                await client.query(
+                    "select where to_regclass('public.delivery_revocations') is not null",
+                )
+            ).rowCount
+        )
+            await revokeDeliveries(client, [
+                ...accounts.rows,
+                ...removed.rows,
+                ...grants.rows,
+            ]);
         await client.query(
             "update recoveries set reviewed_users=$2, completed_at=clock_timestamp() where id=$1",
             [id, userIds],

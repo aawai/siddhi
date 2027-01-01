@@ -13,6 +13,7 @@ import {
 } from "../write.ts";
 import { capabilityFor, liveNode } from "./identity.ts";
 import { materials } from "./materials.ts";
+import { requireMode } from "../delegation/policy.ts";
 import { requireGeneration } from "../models/control.ts";
 import { requireModel } from "../models/settings.ts";
 import { checkAdmission } from "./orders.ts";
@@ -71,6 +72,7 @@ export async function assignment(
         if (node.actorId !== item.ownerId || !plan.model || !node.aiGeneration)
             notFound();
         await requireGeneration(client, item.workspaceId, node.aiGeneration);
+        await requireMode(client, item, plan.mode);
         const model = await requireModel(client, item.workspaceId, plan.model);
         if (model.info.text.supported !== true || !model.info.contextTokens)
             invalid("请先核实文本能力和上下文上限");
@@ -111,7 +113,10 @@ export async function ready(client: PoolClient, item: Item, plan: ActionPlan) {
         [item.id, plan.dependsOn],
     );
     if (rows.length !== plan.dependsOn.length) notFound();
-    for (const action of rows) await validateBase(client, item, action);
+    for (const action of rows) {
+        if (action.plan.shadow) invalid("影子对照不能作为正式行动的前置成果");
+        await validateBase(client, item, action);
+    }
     return rows.every((a) => a.state === "submitted");
 }
 export async function checkScope(
@@ -120,14 +125,23 @@ export async function checkScope(
     plan: ActionPlan,
 ) {
     // A restored point may predate an action but not its parent item.
-    const { rows } = await client.query<Pick<ActionPlan, "paths">>(
-        `select plan->'paths' as paths from execution_actions where item_id=$1 and state in ('ready','active','stopping','review')
-         union all select s.paths from execution_recovery r join installation i on i.generation=r.epoch
+    // Shadow runs see only their frozen input. They cannot reserve or commit edits.
+    if (plan.shadow) return;
+    const { rows } = await client.query<Pick<ActionPlan, "paths" | "mode">>(
+        `select plan->'paths' as paths,(plan->>'mode')::int as mode from execution_actions where item_id=$1 and state in ('ready','active','stopping','review') and not (plan->>'shadow')::boolean
+         union all select s.paths,0 from execution_recovery r join installation i on i.generation=r.epoch
          cross join lateral jsonb_to_recordset(r.outcome->'missingScopes') s(item_id uuid,paths jsonb)
          where r.reviewed_at is null and s.item_id=$1`,
         [item.id],
     );
-    if (rows.some((other) => intersects(plan.paths, other.paths)))
+    if (
+        rows.some(
+            (other) =>
+                plan.mode === 4 ||
+                other.mode === 4 ||
+                intersects(plan.paths, other.paths),
+        )
+    )
         invalid("已有行动占用此写入范围，请先停止并核对");
 }
 export async function planAction(

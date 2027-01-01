@@ -1,0 +1,119 @@
+{
+    "candidate": "545b91d8cdbf4241f3a0f2fdfd869309fe77f084",
+    "run": "https://github.com/aawai/siddhi/actions/runs/53112508216",
+    "targets": [
+        {
+            "target": "linux-x64",
+            "native": {
+                "target": "linux-x64",
+                "kernel": "7.0.0-1024-azure",
+                "started": "2027-01-01T08:25:39.467Z",
+                "ended": "2027-01-01T08:25:59.653Z",
+                "hash": "fc0e05362b72eef0c15ca00ab5c605f71fe58088c41f1b77b06ede500bf37e19",
+                "node": "26.11.1",
+                "pg": "19.0.0",
+                "minimumGlibc": "2.36",
+                "npm": 66,
+                "frontend": 98,
+                "offline": "ENETUNREACH",
+                "absent": ["docker", "psql", "postgres", "pg_ctl"],
+                "changedFileRejected": true,
+                "addons": 0,
+                "pgMajor": 19,
+                "item": "/items/01a2d05a-ebec-71a1-9360-6cc99ff992a3",
+                "afterBrowser": "ready",
+                "restart": "same item and installation",
+                "coexistence": "second PG pid unchanged",
+                "cleanShutdown": true
+            },
+            "service": {
+                "manager": "systemd --user",
+                "aliasRejected": true,
+                "duplicateRejected": true,
+                "first": "ready",
+                "restart": "ready",
+                "removed": true,
+                "dataRetained": true
+            }
+        },
+        {
+            "target": "linux-arm64",
+            "native": {
+                "target": "linux-arm64",
+                "kernel": "7.0.0-1024-azure",
+                "started": "2027-01-01T08:23:29.188Z",
+                "ended": "2027-01-01T08:23:47.014Z",
+                "hash": "88596e4ab659ab82634c7cd64bdf8c838e461e1774995f9a4e1121cb44812665",
+                "node": "26.11.1",
+                "pg": "19.0.0",
+                "minimumGlibc": "2.36",
+                "npm": 66,
+                "frontend": 98,
+                "offline": "ENETUNREACH",
+                "absent": ["docker", "psql", "postgres", "pg_ctl"],
+                "changedFileRejected": true,
+                "addons": 0,
+                "pgMajor": 19,
+                "item": "/items/01a2d058-ea3e-7324-9ebe-5e833b674bda",
+                "afterBrowser": "ready",
+                "restart": "same item and installation",
+                "coexistence": "second PG pid unchanged",
+                "cleanShutdown": true
+            },
+            "service": {
+                "manager": "systemd --user",
+                "aliasRejected": true,
+                "duplicateRejected": true,
+                "first": "ready",
+                "restart": "ready",
+                "removed": true,
+                "dataRetained": true
+            }
+        },
+        {
+            "target": "darwin-arm64",
+            "native": {
+                "target": "darwin-arm64",
+                "kernel": "24.6.0",
+                "started": "2027-01-01T08:24:03.145Z",
+                "ended": "2027-01-01T08:24:30.882Z",
+                "hash": "d70d7b86b928f93e92b72e5185a0355335d189cce99d192cc03e19691e9e7bfe",
+                "node": "26.11.1",
+                "pg": "19.0.0",
+                "npm": 66,
+                "frontend": 98,
+                "offline": "EPERM",
+                "absent": ["docker", "psql", "postgres", "pg_ctl"],
+                "changedFileRejected": true,
+                "addons": 0,
+                "pgMajor": 19,
+                "item": "/items/01a2d059-8190-7f18-82ab-6263dbdbb37c",
+                "afterBrowser": "ready",
+                "restart": "same item and installation",
+                "coexistence": "second PG pid unchanged",
+                "cleanShutdown": true
+            },
+            "service": {
+                "manager": "launchd",
+                "aliasRejected": true,
+                "duplicateRejected": true,
+                "first": "ready",
+                "restart": "ready",
+                "removed": true,
+                "dataRetained": true
+            }
+        },
+        {
+            "target": "windows",
+            "windows": {
+                "client": "win32",
+                "server": "WSL2 · Linux x64 · Compose",
+                "hash": "fc0e05362b72eef0c15ca00ab5c605f71fe58088c41f1b77b06ede500bf37e19",
+                "duplicatePrevented": true,
+                "volumeLock": true,
+                "item": "/items/01a2d05e-c55a-7168-9a9d-a04c4ece940f",
+                "downAndUp": "same item"
+            }
+        }
+    ]
+}

@@ -138,10 +138,33 @@ test("S02: an upgrade preserves unordered answers and blocks ambiguous proof and
             space = crypto.randomUUID();
         let original: Awaited<ReturnType<typeof seed>> | undefined;
         const reused: string[] = [];
+        const handoffCandidate = crypto.randomUUID();
         for (const [, file] of lock.matchAll(/^\s*- name: (.+\.sql)$/gm)) {
             await client.query(
                 await readFile("reylo/migrations/" + file, "utf8"),
             );
+            if (file === "20270101004028_team_work.sql") {
+                const to = crypto.randomUUID();
+                await client.query(
+                    "insert into accounts(id,handle,password_hash) values($1,'乙','unused')",
+                    [to],
+                );
+                await client.query(
+                    "insert into members(workspace_id,user_id,role) values($1,$2,'member')",
+                    [space, to],
+                );
+                const source = original!;
+                await client.query(
+                    `insert into candidates(id,workspace_id,item_id,agreement_id,version,author_id,body,digest,status)
+                    select $1,workspace_id,item_id,agreement_id,10,author_id,body,digest,'accepted' from candidates where id=$2`,
+                    [handoffCandidate, source.candidate],
+                );
+                await client.query(
+                    `insert into handoffs(workspace_id,item_id,item_revision,from_id,to_id,issuer_id,accepted_id,progress,blockers,next_step)
+                    values ($1,$2,10,$3,$4,$3,$5,'此前已交付','','接手后续修订')`,
+                    [space, source.item, actor, to, handoffCandidate],
+                );
+            }
             if (file !== "20261231151809_manual_delivery_3.sql") continue;
             await client.query("insert into installation default values");
             await client.query(
@@ -161,6 +184,14 @@ test("S02: an upgrade preserves unordered answers and blocks ambiguous proof and
                 reused.push((await seed(client, actor, space, mode)).item);
         }
         assert.ok(original);
+        assert.deepEqual(
+            (
+                await client.query(
+                    "select delivered_id,published_id from handoffs",
+                )
+            ).rows,
+            [{ delivered_id: handoffCandidate, published_id: null }],
+        );
         const { item, condition, candidate } = original;
         assert.equal(reused.length, 2);
         for (const id of reused) {

@@ -30,6 +30,7 @@ import { InboxPanel } from "../inbox/panel.tsx";
 import { TeamMembership } from "../handoffs/panel.tsx";
 import { ProjectArchive } from "../planning/panel.tsx";
 import { StoragePanel } from "../attachments/panel.tsx";
+import { DelegationPanel } from "../delegation/panel.tsx";
 import { ExecutorSettings } from "../execution/settings.tsx";
 import { ModelSettings } from "../models/settings.tsx";
 import { BudgetSettings } from "../metering/settings.tsx";
@@ -509,6 +510,7 @@ function ProjectAccess({
                     {project.private ? "私有项目" : "空间共享"}
                 </span>
             )}
+            <DelegationPanel scope="project" id={project.id} />
             {error && <Notice>{error}</Notice>}
         </div>
     );
@@ -570,6 +572,7 @@ export function SpaceSettings({ workspace }: { workspace: Workspace }) {
             {workspace.role === "owner" && (
                 <ModelSettings key={workspace.id} workspace={workspace} />
             )}
+            <DelegationPanel scope="workspace" id={workspace.id} />
             <ExecutorSettings workspace={workspace} />
             {workspace.role === "owner" && (
                 <BudgetSettings workspace={workspace} />

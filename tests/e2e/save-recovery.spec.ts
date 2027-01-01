@@ -736,6 +736,15 @@ for (const changed of [false, true]) {
         const detail = await readRevision(page, first.id, 1, original);
         expect(detail.body).toEqual(snapshot.body);
         if (changed) await edit(page, local);
+        // Synchronize on the real verification request. Do not leave the
+        // create pending across another tab's startup and race its timeout.
+        let hold!: (route: Route) => void;
+        const verification = new Promise<Route>((resolve) => {
+            hold = resolve;
+        });
+        await page.route(check, hold, { times: 1 });
+        await route.abort();
+        const lookup = await verification;
         const other = await context.newPage();
         await other.goto(`/documents/${first.id}`);
         await saved(other, first.id, 1, original);
@@ -745,7 +754,7 @@ for (const changed of [false, true]) {
         await other.close();
         const latest = await readRevision(page, first.id, 2, remote);
         const checked = page.waitForResponse(check);
-        await route.abort();
+        await lookup.continue();
         expect(await (await checked).json()).toEqual({
             state: "committed",
             receipt: first,

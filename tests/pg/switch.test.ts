@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { admin } from "../support/recover.ts";
 import { stat, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 import { test } from "node:test";
 import { createBackup } from "../../src/database/backup.ts";
 import { openDatabase } from "../../src/database/instance.ts";
@@ -162,21 +161,6 @@ test("damaged recovery point never replaces live files", async (t) => {
         await db.stop();
     }
 });
-
-function admin(root: string, ...args: string[]) {
-    return promisify(execFile)(
-        process.execPath,
-        [
-            "--import",
-            "./scripts/offline.ts",
-            "--import",
-            "reylo/register",
-            "scripts/admin.ts",
-            ...args,
-        ],
-        { env: { ...process.env, SIDDHI_DATA: root } },
-    );
-}
 
 test("CLI refuses to claim an empty root but restores an installation that can no longer migrate", async (t) => {
     const root = await rootForRecovery(t);

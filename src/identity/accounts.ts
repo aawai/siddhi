@@ -89,6 +89,14 @@ export async function createOwner(
     client: PoolClient,
     credentials: Credentials,
 ): Promise<string> {
+    const { userId, generation } = await provisionOwner(client, credentials);
+    return startSession(client, userId, generation);
+}
+
+export async function provisionOwner(
+    client: PoolClient,
+    credentials: Credentials,
+) {
     // Check in a fresh statement after serializing on the singleton installation.
     const generation = await liveGeneration(client, true);
     const initialized = await client.query("select 1 from accounts limit 1");
@@ -101,7 +109,7 @@ export async function createOwner(
         command: "identity.setup",
         resourceId: userId,
     });
-    return startSession(client, userId, generation);
+    return { userId, generation };
 }
 
 export async function login(

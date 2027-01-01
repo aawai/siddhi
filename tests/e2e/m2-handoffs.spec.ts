@@ -63,6 +63,9 @@ test("S05 · 交接候选、移交项目和团队，退出后接手人确认新�
         await expect(button(page, "送验 V1")).toBeVisible();
         await button(page, "移交负责人").click();
         const handoff = page.getByRole("dialog", { name: "移交事项负责人" });
+        const frozen =
+            "约定 A1 · 候选 V1 · 尚无认可版 · 尚无交付版 · 尚无发布版";
+        await expect(handoff).toContainText(frozen);
         await handoff.getByLabel("接手人").selectOption({ label: handle });
         await handoff.getByLabel("已做工作").fill("已核对登录分支");
         await handoff.getByLabel("阻塞（选填）").fill("待确认退出策略");
@@ -104,7 +107,7 @@ test("S05 · 交接候选、移交项目和团队，退出后接手人确认新�
         await expect(
             next.getByText("补全撤权后的处理", { exact: true }),
         ).toBeVisible();
-        await expect(next.getByText(/约定 A1 · 候选 V1/)).toBeVisible();
+        await expect(next.getByText(frozen, { exact: true })).toBeVisible();
         await capture(next, info, "mobile-handoff");
         await expect(button(next, "提交候选 V2")).toHaveCount(0);
         await next

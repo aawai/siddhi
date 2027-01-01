@@ -1,11 +1,13 @@
 import { fork } from "node:child_process";
 import { isAbsolute } from "node:path";
 import { failure } from "./storage.ts";
+import type { PgMajor } from "./distributions.ts";
 
 export interface ClusterOptions {
     pgdata: string;
     password: string;
     initialize: boolean;
+    pgMajor?: PgMajor;
     port?: number;
     systemId?: string;
 }
@@ -19,9 +21,10 @@ export interface Endpoint {
 }
 
 export async function launchCluster(options: ClusterOptions) {
-    const { pgdata, password, port = 5432 } = options;
+    const { pgdata, password, port = 5432, pgMajor = 19 } = options;
     if (
-        process.getuid?.() === 0 ||
+        !process.getuid?.() ||
+        (pgMajor !== 19 && pgMajor !== 18) ||
         !isAbsolute(pgdata) ||
         !password ||
         /[\r\n\0]/.test(password) ||
@@ -73,7 +76,7 @@ export async function launchCluster(options: ClusterOptions) {
                 },
             );
             void closed.then(() => reject(reason));
-            supervisor.send({ ...options, port });
+            supervisor.send({ ...options, port, pgMajor });
         },
     );
 }

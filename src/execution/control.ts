@@ -11,7 +11,7 @@ import { itemCommand } from "../../shared/items.ts";
 import { itemHandoffs } from "../handoffs/items.ts";
 import { projectAccess } from "../identity/access.ts";
 import { commandItem } from "../items/commands.ts";
-import { getItem } from "../items/store.ts";
+import { getItem, type Item } from "../items/store.ts";
 import {
     applyOnce,
     forbidden,
@@ -128,6 +128,49 @@ export async function overview(
     }
     return { itemRevision: item.revision, handoffs, actions };
 }
+// External reassignments and internal corrections consume the same attempt,
+// deadline, scope and budget envelope. No resume after an unresolved effect.
+export async function queueRetry(
+    client: PoolClient,
+    item: Item,
+    action: Action,
+    run: RunView,
+    entry: Parameters<typeof queue>[4],
+    target?: Pick<RunCommand, "executor" | "nodeId">,
+) {
+    if (
+        !["failed", "stopped"].includes(run.state) ||
+        action.state !== run.state
+    )
+        invalid("请先核对原尝试及外部副作用");
+    await requireSettled(client, run.id);
+    if (run.generation > action.plan.limits.retries) invalid("已达到重试上限");
+    const latest = await client.query(
+        `select from execution_runs where action_id=$1 and (generation>$2 or deadline<=clock_timestamp())`,
+        [action.id, run.generation],
+    );
+    if (latest.rowCount) stale();
+    await validateBase(client, item, action);
+    const plan = await assignedPlan(client, action, run);
+    if (target) {
+        if (!target.nodeId || target.nodeId === run.nodeId)
+            invalid("请选择其他节点");
+        plan.nodeId = target.nodeId;
+        plan.executor = target.executor ?? plan.executor;
+    }
+    const cap = await assignment(client, item, plan);
+    if (!(await ready(client, item, plan))) stale();
+    await checkScope(client, item, plan);
+    await checkAdmission(
+        client,
+        item,
+        plan,
+        cap.definition,
+        action.epoch,
+        action.id,
+    );
+    return queue(client, action, plan.nodeId!, run.generation + 1, entry);
+}
 export async function control(
     client: PoolClient,
     actorId: string,
@@ -224,44 +267,13 @@ export async function control(
                         invalid(
                             "站内行动须重新核对隔离环境及模型审批，不能改派到普通节点",
                         );
-                    if (
-                        !["failed", "stopped"].includes(run.state) ||
-                        action.state !== run.state
-                    )
-                        invalid("请先核对原尝试及外部副作用");
-                    await requireSettled(client, runId);
-                    if (run.generation > action.plan.limits.retries)
-                        invalid("已达到重试上限");
-                    const latest = await client.query(
-                        `select from execution_runs where action_id=$1 and (generation>$2 or deadline<=clock_timestamp())`,
-                        [action.id, run.generation],
-                    );
-                    if (latest.rowCount) stale();
-                    await validateBase(client, item, action);
-                    const plan = await assignedPlan(client, action, run);
-                    if (type === "reassign") {
-                        if (!input.nodeId || input.nodeId === run.nodeId)
-                            invalid("请选择其他节点");
-                        plan.nodeId = input.nodeId;
-                        plan.executor = input.executor ?? plan.executor;
-                    }
-                    const cap = await assignment(client, item, plan);
-                    if (!(await ready(client, item, plan))) stale();
-                    await checkScope(client, item, plan);
-                    await checkAdmission(
+                    return queueRetry(
                         client,
                         item,
-                        plan,
-                        cap.definition,
-                        action.epoch,
-                        action.id,
-                    );
-                    return queue(
-                        client,
                         action,
-                        plan.nodeId!,
-                        run.generation + 1,
+                        run,
                         entry,
+                        type === "reassign" ? input : undefined,
                     );
                 }
             }

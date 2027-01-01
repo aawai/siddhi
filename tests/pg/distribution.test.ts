@@ -8,17 +8,17 @@ import {
     readFile,
     rm,
     stat,
+    symlink,
     writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { installPg } from "../../scripts/install-pg.ts";
-import {
-    distribution,
-    manifestName,
-    pgRoot,
-} from "../../src/database/runtime.ts";
+import { pgDistribution } from "../../src/database/distributions.ts";
+import { pgRoot, requirePlatform } from "../../src/database/runtime.ts";
+
+const { distribution, manifestName } = pgDistribution(requirePlatform());
 
 async function sandbox(t: TestContext) {
     const source = await mkdtemp(join(tmpdir(), "siddhi-distribution-"));
@@ -62,8 +62,11 @@ test("重复安装离线复用完整分发，拒绝覆盖缺失或损坏的文�
         mode: constants.COPYFILE_FICLONE,
     });
     const original = await stat(root);
-    await installPg(root, source);
+    const report = await installPg(root, source);
+    assert.equal(report.pgMajor, 19);
+    assert.equal(report.distribution, distribution);
     assert.equal((await stat(root)).ino, original.ino);
+    await assert.rejects(installPg(root, source, 18), { code: "ENOENT" });
     for (const file of ["LICENSE", "COPYRIGHT", "bin/postgres", manifestName]) {
         const target = join(root, file);
         await rm(target);
@@ -76,4 +79,13 @@ test("重复安装离线复用完整分发，拒绝覆盖缺失或损坏的文�
         assert.equal(await readFile(target, "utf8"), "corrupted");
         await copyFile(join(pgRoot, file), target);
     }
+    const extra = join(root, "lib", "unexpected.node");
+    await writeFile(extra, "unlisted");
+    await assert.rejects(installPg(root, source), /文件校验失败/);
+    await rm(extra);
+    const library = process.platform === "darwin" ? "libpq.dylib" : "libpq.so";
+    const link = join(root, "lib", library);
+    await rm(link);
+    await symlink(join(pgRoot, "lib", library), link);
+    await assert.rejects(installPg(root, source), /文件校验失败/);
 });

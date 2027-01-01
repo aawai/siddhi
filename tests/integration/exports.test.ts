@@ -10,7 +10,12 @@ import type { Receipt } from "../../shared/items.ts";
 import type { Session } from "../../shared/identity.ts";
 import { database } from "../support/database.ts";
 import { rejected, threePeople } from "../support/identity.ts";
-import { signedDelivery, rule } from "../support/delivery.ts";
+import {
+    baseline,
+    selection,
+    signedDelivery,
+    rule,
+} from "../support/delivery.ts";
 
 function path(workspaceId: string, session: Session, projectId?: string) {
     assert.ok(session.user);
@@ -455,4 +460,44 @@ test("S05 · 当前权限裁剪历史关联、跨项目条款与交接；撤权�
     await rejected(await b.send(link), 404, "NOT_FOUND");
     const revoked = await unpack(await b.send(path(workspaceId, editor)));
     assert.ok(!revoked.raw.includes(signed.id));
+});
+
+test("S12 · 导出的局部修订绑定授权来源而非上一个草稿", async (t) => {
+    const people = await threePeople(t, await database(t));
+    const { a, b, owner, workspaceId, projectId, actorId } = people;
+    const flow = await selection(people, "限制校对范围");
+    await flow.agree();
+    await flow.send(b, flow.candidate("禁止重发\n说明待补"));
+    const review = await flow.checkAndSend();
+    const returned = await flow.send(a, {
+        type: "return",
+        baseline: baseline(review),
+        reason: "只补充第二行",
+        range: { first: 2, last: 2 },
+    });
+    const revisionScopeId = returned.revisionScopes[0].id;
+    for (const line of ["按编号查单", "按原编号查回执"]) {
+        await flow.send(b, {
+            ...flow.candidate("禁止重发\n" + line),
+            revisionScopeId,
+        });
+    }
+    const archive = await unpack(
+        await a.send(path(workspaceId, owner, projectId)),
+    );
+    const [grant] = archive.rows("revision_scopes");
+    const edited = archive.rows("candidates").find((r) => r.version === 3)!;
+    assert.equal(edited.revision_scope_id, grant.id);
+    assert.equal(grant.id, revisionScopeId);
+    assert.notEqual(grant.source_id, edited.parent_id);
+    assert.deepEqual(
+        [
+            grant.source_id,
+            grant.first_line,
+            grant.last_line,
+            grant.author_id,
+            grant.reason,
+        ],
+        [review.candidateId, 2, 2, actorId, "只补充第二行"],
+    );
 });

@@ -3,6 +3,8 @@ import { useContext, useState } from "react";
 import { Compare } from "../compare.tsx";
 import type { StandardProps } from "../items/standard.ts";
 import { when } from "../resource.tsx";
+import { Exceptions } from "./approvals.tsx";
+import { ruleLabel } from "../items/verification.tsx";
 import { Verify } from "./actions.tsx";
 
 type Item = StandardProps["item"];
@@ -51,8 +53,14 @@ export function candidateSummary(item: Item, person: StandardProps["person"]) {
         const label = `${labels.get(entry.conditionId)} 证据 ${n}`;
         proofs.set(entry.id, label);
         lines.push(
-            `${label} · ${verdicts[entry.verdict]} · ${person(entry.authorId)}：${entry.body}`,
+            `${label} · ${verdicts[entry.verdict]} · ${entry.delegatedRunId ? "受托规则核对" : person(entry.authorId)}：${entry.body}`,
         );
+    }
+    for (const x of item.exceptions) {
+        if (x.candidateId === candidate.id)
+            lines.push(
+                `${proofs.get(x.evidenceId)} · 例外：${x.reason} · 截止 ${when(x.expiresAt)} · 后续处理：${x.followUp}`,
+            );
     }
     item.rounds.forEach((round, i) => {
         if (round.candidateId !== candidate.id) return;
@@ -116,7 +124,66 @@ function ReceiptChanges({ before, after, decisions }: Versions) {
         },
     );
 }
-function Comparison({ before, after, decisions }: Versions) {
+function EvidenceComparison({
+    item,
+    person,
+    before,
+    after,
+}: Pick<StandardProps, "item" | "person"> &
+    Pick<Versions, "before" | "after">) {
+    const [open, setOpen] = useState(false);
+    function side(c: Candidate) {
+        const agreement = item.agreements.find((a) => a.id === c.agreementId)!;
+        const lines: string[] = [];
+        for (const [i, condition] of agreement.conditions.entries()) {
+            lines.push(
+                `AC${i + 1} · 修订 ${condition.revision}：${condition.body}`,
+                ruleLabel(condition, person),
+            );
+            const entries = item.evidence.filter(
+                (e) =>
+                    e.candidateId === c.id &&
+                    e.conditionId === condition.id &&
+                    e.conditionRevision === condition.revision,
+            );
+            if (!entries.length) lines.push("未核对");
+            for (const e of entries) {
+                lines.push(
+                    `${e.delegatedRunId ? "受托规则核对" : person(e.authorId)} · ${verdicts[e.verdict]}：${e.body}`,
+                );
+                for (const x of item.exceptions)
+                    if (x.evidenceId === e.id)
+                        lines.push(
+                            `例外：${x.reason} · ${person(x.authorId)} · 截止 ${when(x.expiresAt)} · 后续处理：${x.followUp}`,
+                        );
+            }
+        }
+        return {
+            label: `V${c.version} · A${agreement.version} · 验证证据`,
+            text: lines.join("\n"),
+        };
+    }
+    return (
+        <section aria-label="验证证据差异">
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+            >
+                比较验证证据
+            </button>
+            {open && <Compare before={side(before)} after={side(after)} />}
+        </section>
+    );
+}
+
+function Comparison({
+    before,
+    after,
+    decisions,
+    item,
+    person,
+}: Versions & Pick<StandardProps, "item" | "person">) {
     const [open, setOpen] = useState(false);
     const files = useContext(Files);
     return (
@@ -162,6 +229,12 @@ function Comparison({ before, after, decisions }: Versions) {
                             />
                         </section>
                     ) : null}
+                    <EvidenceComparison
+                        before={before}
+                        after={after}
+                        item={item}
+                        person={person}
+                    />
                     <ReceiptChanges
                         before={before}
                         after={after}
@@ -179,10 +252,12 @@ export function Version({
     candidate,
     decisions,
     verify,
+    risk,
 }: Pick<StandardProps, "item" | "person"> & {
     candidate: Candidate;
     decisions: Map<string, string>;
     verify?: StandardProps["send"];
+    risk?: Pick<StandardProps, "userId" | "send">;
 }) {
     const agreement = item.agreements.find(
         (a) => a.id === candidate.agreementId,
@@ -190,6 +265,18 @@ export function Version({
     const before =
         candidate.parentId &&
         item.candidates.find((entry) => entry.id === candidate.parentId);
+    const recognized = item.candidates.find(
+        (c) =>
+            c.id === item.acceptedId &&
+            c.version < candidate.version &&
+            c !== before,
+    );
+    const scope = candidate.revisionScopeId
+        ? item.revisionScopes.find((s) => s.id === candidate.revisionScopeId)
+        : undefined;
+    const sourceId = candidate.restoredFrom ?? scope?.sourceId;
+    const source =
+        sourceId && item.candidates.find((entry) => entry.id === sourceId);
     const records = new Map<string, Item["evidence"]>();
     for (const entry of item.evidence) {
         if (entry.candidateId !== candidate.id) continue;
@@ -222,13 +309,45 @@ export function Version({
                     {when(candidate.createdAt)}
                 </p>
             </div>
+            {candidate.restoredFrom && source && (
+                <p className="meta">
+                    从 V{source.version} 恢复为新候选，仅沿用内容和材料。
+                </p>
+            )}
+            {scope && source && scope.range && (
+                <p className="prose-text">
+                    修订依据：V{source.version} 第 {scope.range.first} 至{" "}
+                    {scope.range.last} 行 · {person(scope.authorId)} 于{" "}
+                    {when(scope.createdAt)} 授权：{scope.reason}
+                </p>
+            )}
             <p className="prose-text delivery-text">{candidate.body}</p>
             <Materials candidate={candidate} itemId={item.id} />
             {before && (
                 <Comparison
+                    item={item}
+                    person={person}
                     before={before}
                     after={candidate}
                     decisions={decisions}
+                />
+            )}
+            {source && source !== before && source !== recognized && (
+                <Comparison
+                    item={item}
+                    person={person}
+                    before={source}
+                    after={candidate}
+                    decisions={decisions}
+                />
+            )}
+            {recognized && (
+                <Comparison
+                    before={recognized}
+                    after={candidate}
+                    decisions={decisions}
+                    item={item}
+                    person={person}
                 />
             )}
             {candidate.implementations.map(
@@ -285,6 +404,13 @@ export function Version({
                             </strong>
                         </div>
                         <p className="prose-text">{condition.body}</p>
+                        {(condition.category ||
+                            condition.match ||
+                            condition.riskOwnerId) && (
+                            <p className="meta prose-text">
+                                {ruleLabel(condition, person)}
+                            </p>
+                        )}
                         {unordered && candidate.status === "submitted" && (
                             <p className="notice">
                                 旧证据无法确定先后，请重新核对这条条件。
@@ -301,12 +427,35 @@ export function Version({
                                     证据 {j + 1} · {verdicts[entry.verdict]} ·{" "}
                                     {entry.itemRevision === null &&
                                         "升级前记录 · "}
-                                    {person(entry.authorId)} ·{" "}
-                                    {when(entry.createdAt)}
+                                    {entry.delegatedRunId
+                                        ? "受托规则核对，不是独立人工验证"
+                                        : person(entry.authorId)}{" "}
+                                    · {when(entry.createdAt)}
                                 </p>
+                                {entry.delegatedRunId && (
+                                    <p className="meta">
+                                        运行：{entry.delegatedRunId}
+                                    </p>
+                                )}
                                 <p className="prose-text">{entry.body}</p>
                             </div>
                         ))}
+                        {condition.riskOwnerId && (
+                            <Exceptions
+                                item={item}
+                                person={person}
+                                candidate={candidate}
+                                label={label}
+                                condition={condition}
+                                latest={latest}
+                                approve={
+                                    risk?.userId === condition.riskOwnerId &&
+                                    !unordered
+                                        ? risk.send
+                                        : undefined
+                                }
+                            />
+                        )}
                         {verify && (
                             <Verify
                                 key={latest?.id}
@@ -330,7 +479,13 @@ export function Version({
                             <p className="meta">
                                 本轮依据：
                                 {round.evidence
-                                    .map((entry) => proofLabels.get(entry.id))
+                                    .map(
+                                        (entry) =>
+                                            proofLabels.get(entry.id) +
+                                            (entry.exceptionId
+                                                ? "（带例外验收）"
+                                                : ""),
+                                    )
                                     .join("、")}
                             </p>
                             {!!agreement.snapshot.signerIds?.length && (
