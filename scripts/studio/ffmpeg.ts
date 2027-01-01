@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
 import { lstat, open } from "node:fs/promises";
+import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import {
     pageLimits,
@@ -150,7 +151,7 @@ export async function verifySource(
 
 function run(
     dir: string,
-    command: "ffmpeg" | "ffprobe",
+    command: "ffmpeg" | "ffprobe" | "fc-match",
     args: string[],
     signal: AbortSignal,
     maxAllocation = 128 * 1024 ** 2,
@@ -159,10 +160,19 @@ function run(
     return new Promise((resolve, reject) => {
         const child = spawn(
             command,
-            ["-v", "error", "-max_alloc", String(maxAllocation), ...args],
+            command === "fc-match"
+                ? args
+                : ["-v", "error", "-max_alloc", String(maxAllocation), ...args],
             {
                 cwd: dir,
-                env: { PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" },
+                // Do not inherit HOME, connection settings or arbitrary Fontconfig
+                // rules. Include the node user's installed fonts, with a per-job cache.
+                env: {
+                    PATH: "/usr/local/bin:/usr/bin:/bin",
+                    LANG: "C.UTF-8",
+                    XDG_DATA_HOME: join(homedir(), ".local", "share"),
+                    XDG_CACHE_HOME: dir,
+                },
                 shell: false,
                 stdio: ["ignore", "pipe", "pipe"],
             },
@@ -179,7 +189,7 @@ function run(
         signal.addEventListener("abort", abort, { once: true });
         const timer = setTimeout(
             () => stop(new Error(`${command} 超时`)),
-            command === "ffprobe" ? 30000 : 180000,
+            command === "ffmpeg" ? 180000 : 30000,
         );
         child.on("error", stop);
         child.stdout.on("error", stop);
@@ -202,6 +212,49 @@ function run(
             else resolve(Buffer.concat(stdout).toString("utf8"));
         });
     });
+}
+
+export const captionFamily = "Noto Sans CJK SC";
+
+// Fontconfig silently substitutes a different font when a family is missing.
+// Query the same font and charset as drawtext, before any clip is encoded.
+export async function verifyCaptions(
+    dir: string,
+    text: string,
+    signal: AbortSignal,
+) {
+    let info: string;
+    try {
+        info = await run(
+            dir,
+            "fc-match",
+            ["-f", "%{family}\n%{charset}", captionFamily],
+            signal,
+        );
+    } catch (error) {
+        signal.throwIfAborted();
+        throw new SourceProblem(
+            "字幕字体检查失败，请安装 fontconfig 并确认 fc-match 可用",
+            { cause: error },
+        );
+    }
+    const [family, coverage] = info.trim().split("\n");
+    if (!coverage || !family.split(",").includes(captionFamily))
+        throw new SourceProblem(
+            "制作账号缺少 Noto Sans CJK SC 字幕字体，不能用替代字体交付",
+        );
+    const required = new Set(Array.from(text, (c) => c.codePointAt(0)!));
+    for (const block of coverage.split(" ")) {
+        const [first, last = first] = block.split("-");
+        const start = Number.parseInt(first, 16),
+            end = Number.parseInt(last, 16);
+        for (const point of required)
+            if (point >= start && point <= end) required.delete(point);
+        if (!required.size) return;
+    }
+    throw new SourceProblem(
+        "字幕含当前字体无法显示的字符，请核对字形与已批准的台词",
+    );
 }
 
 export function input(format: string, file: string, ...options: string[]) {

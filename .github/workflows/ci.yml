@@ -24,7 +24,7 @@ jobs:
             - name: Install sandbox runtime
               run: |
                   sudo apt-get update -qq
-                  sudo apt-get install -y --no-install-recommends bubblewrap ffmpeg fonts-noto-cjk
+                  sudo apt-get install -y --no-install-recommends bubblewrap ffmpeg fontconfig fonts-dejavu-core fonts-noto-cjk
             - name: Check unprivileged sandbox namespaces and mounts
               run: |
                   bwrap --version

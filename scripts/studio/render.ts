@@ -9,11 +9,13 @@ import {
     type StudioShot,
 } from "../../shared/studio.ts";
 import {
+    captionFamily,
     encode,
     frameMs,
     input,
     localName,
     mediaBytes,
+    verifyCaptions,
     verifyWebm,
     verifyPng,
 } from "./ffmpeg.ts";
@@ -140,7 +142,9 @@ export async function renderShot(
 
     // Use separate, centred lines. Neither filter syntax nor drawtext's %{...}
     // expansion is allowed to interpret dialogue from the board.
-    const chars = Array.from(line.replace(/[\p{Zl}\p{Zp}]/gu, " "));
+    const dialogue = line.replace(/[\p{Zl}\p{Zp}]/gu, " ");
+    await verifyCaptions(dir, dialogue, signal);
+    const chars = Array.from(dialogue);
     const split =
         chars.length > 24 ? Math.ceil(chars.length / 2) : chars.length;
     const lines = [chars.slice(0, split).join("")];
@@ -155,7 +159,7 @@ export async function renderShot(
             temporary.push(path);
             const y = lines.length === 1 ? 503 : 492 + index * 23;
             captions.push(
-                `drawtext=font='Noto Sans CJK SC':textfile=${name}:expansion=none:` +
+                `drawtext=font='${captionFamily}':textfile=${name}:expansion=none:` +
                     `fontsize=${lines.length === 1 ? 26 : 20}:fontcolor=white:bordercolor=black:borderw=2:` +
                     `x=(w-text_w)/2:y=${y}-text_h/2:enable='gte(round(t*1000),${offsetMs})'`,
             );

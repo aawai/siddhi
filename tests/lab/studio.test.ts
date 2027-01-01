@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
 import { hash, randomUUID } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { createServer, request } from "node:http";
 import { test } from "node:test";
 import type {
@@ -96,7 +97,7 @@ test("S14 离线节点：复用镜头按帧一致，变更须重做，拒绝伪�
                 ...first,
                 id: "C02",
                 source: "右格",
-                line: "颜色一闪。",
+                line: "一二三田",
                 layers: [
                     { file: page },
                     {
@@ -134,6 +135,42 @@ test("S14 离线节点：复用镜头按帧一致，变更须重做，拒绝伪�
             captions(cut.board),
         );
         const film = await bytes(cut.movie);
+        // Measure the *decoded* burned-in subtitle. Equal tofu boxes, a missing
+        // overlay or a valid sidecar alone must not satisfy the Chinese fixture.
+        const pixels = execFileSync(
+            "ffmpeg",
+            [
+                "-nostdin",
+                "-v",
+                "error",
+                "-fflags",
+                "+noparse+nofillin",
+                "-i",
+                "pipe:0",
+                "-vf",
+                "select=eq(n\\,42),crop=104:56:428:474,format=gray",
+                "-frames:v",
+                "1",
+                "-threads",
+                "1",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ],
+            { input: film },
+        );
+        assert.equal(pixels.length, 104 * 56);
+        function whiteRows(glyph: number) {
+            let rows = 0;
+            for (let y = 0; y < 56; y++) {
+                const start = y * 104 + glyph * 26 + 3;
+                if (pixels.subarray(start, start + 20).some((v) => v > 218))
+                    rows++;
+            }
+            return rows;
+        }
+        assert(whiteRows(0) > 0 && whiteRows(0) < 7, "一应为单横");
+        assert(whiteRows(3) > 16, "田的四边和中竖应可见");
         const audio = execFileSync(
             "ffmpeg",
             [
@@ -196,6 +233,23 @@ test("S14 离线节点：复用镜头按帧一致，变更须重做，拒绝伪�
         verifySource(f.root, "truncated.png", "comic", stop.signal),
         /PNG/,
     );
+    // An unassigned code point would otherwise become .notdef in a valid WebM.
+    const missing = await f.plan(
+        await f.request({
+            ...board,
+            shots: [{ ...first, line: "这一字缺失：\u0378" }],
+        }),
+    );
+    await assert.rejects(
+        runStudio(f.connection, missing.id),
+        /字幕含当前字体无法显示的字符.*失败回执/,
+    );
+    async function expectNoClip(id: string) {
+        const failed = (await f.overview()).actions.find((a) => a.id === id)!;
+        assert.equal(failed.runs[0].state, "failed");
+        assert(!failed.runs[0].events.some((e) => e.kind === "submit"));
+    }
+    await expectNoClip(missing.id);
     const stopped = await f.plan(await f.request(board));
     await assert.rejects(
         runStudio(f.connection, stopped.id, stop.signal, () => stop.abort()),
@@ -307,12 +361,68 @@ test("S14 离线节点：复用镜头按帧一致，变更须重做，拒绝伪�
         );
         assert.equal((await f.read()).candidateId, null);
     }
+    // The host (including CI) can have system-wide CJK fonts. Give the real
+    // CLI a private fontconfig view: fallback only, then a user-installed TTC.
+    const cfg = join(f.root, "fonts.conf");
+    const fonts = join(f.root, ".local/share/fonts");
+    await mkdir(fonts, { recursive: true });
+    await writeFile(
+        cfg,
+        '<fontconfig><dir prefix="xdg">fonts</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>',
+    );
+    async function install(family: string) {
+        const source = execFileSync("fc-match", ["-f", "%{file}", family], {
+            encoding: "utf8",
+        });
+        await symlink(source, join(fonts, basename(source)));
+    }
+    const accountNode = (id: string) =>
+        promisify(execFile)(
+            "bwrap",
+            [
+                "--die-with-parent",
+                "--new-session",
+                "--ro-bind",
+                "/",
+                "/",
+                "--dev",
+                "/dev",
+                "--bind",
+                f.root,
+                f.root,
+                "--ro-bind",
+                cfg,
+                "/etc/fonts/fonts.conf",
+                "--clearenv",
+                "--setenv",
+                "HOME",
+                f.root,
+                "--setenv",
+                "TMPDIR",
+                f.root,
+                "--",
+                process.execPath,
+                "scripts/studio/run.ts",
+                f.connection,
+                id,
+            ],
+            { timeout: 120000 },
+        );
+    await install("DejaVu Sans");
+    const substituted = await f.plan(await f.request(board));
+    await assert.rejects(
+        accountNode(substituted.id),
+        /缺少 Noto Sans CJK SC.*失败回执/,
+    );
+    await expectNoClip(substituted.id);
+    await install("Noto Sans CJK SC");
     const v1 = await f.plan(await f.request(board));
     await assert.rejects(
         runStudio(f.connection, v1.id, AbortSignal.abort()),
         /取消/,
     );
-    assert.equal((await runStudio(f.connection, v1.id)).state, "submitted");
+    const rendered = await accountNode(v1.id);
+    assert.equal(JSON.parse(rendered.stdout).state, "submitted");
     assert.equal((await f.read()).candidateId, null);
     const { candidate, cut } = await f.adopt(v1.id);
     const one = await inspect(cut);
