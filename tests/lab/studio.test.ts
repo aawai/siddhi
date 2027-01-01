@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { hash, randomUUID } from "node:crypto";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createServer, request } from "node:http";
 import { test } from "node:test";
@@ -363,18 +364,24 @@ test("S14 离线节点：复用镜头按帧一致，变更须重做，拒绝伪�
     }
     // The host (including CI) can have system-wide CJK fonts. Give the real
     // CLI a private fontconfig view: fallback only, then a user-installed TTC.
-    const cfg = join(f.root, "fonts.conf");
     const fonts = join(f.root, ".local/share/fonts");
     await mkdir(fonts, { recursive: true });
-    await writeFile(
-        cfg,
-        '<fontconfig><dir prefix="xdg">fonts</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>',
-    );
-    async function install(family: string) {
-        const source = execFileSync("fc-match", ["-f", "%{file}", family], {
-            encoding: "utf8",
-        });
-        await symlink(source, join(fonts, basename(source)));
+    const mounts: string[] = [];
+    for (const dir of [
+        "/usr/share/fonts",
+        "/usr/local/share/fonts",
+        "/var/cache/fontconfig",
+    ]) {
+        if (existsSync(dir)) mounts.push("--tmpfs", dir);
+    }
+    function install(family: string) {
+        const [name, source] = execFileSync(
+            "fc-match",
+            ["-f", "%{family[0]}\n%{file}", family],
+            { encoding: "utf8" },
+        ).split("\n");
+        assert.equal(name, family);
+        mounts.push("--ro-bind", source, join(fonts, basename(source)));
     }
     const accountNode = (id: string) =>
         promisify(execFile)(
@@ -390,9 +397,7 @@ test("S14 离线节点：复用镜头按帧一致，变更须重做，拒绝伪�
                 "--bind",
                 f.root,
                 f.root,
-                "--ro-bind",
-                cfg,
-                "/etc/fonts/fonts.conf",
+                ...mounts,
                 "--clearenv",
                 "--setenv",
                 "HOME",
@@ -408,14 +413,14 @@ test("S14 离线节点：复用镜头按帧一致，变更须重做，拒绝伪�
             ],
             { timeout: 120000 },
         );
-    await install("DejaVu Sans");
+    install("DejaVu Sans");
     const substituted = await f.plan(await f.request(board));
     await assert.rejects(
         accountNode(substituted.id),
         /缺少 Noto Sans CJK SC.*失败回执/,
     );
     await expectNoClip(substituted.id);
-    await install("Noto Sans CJK SC");
+    install("Noto Sans CJK SC");
     const v1 = await f.plan(await f.request(board));
     await assert.rejects(
         runStudio(f.connection, v1.id, AbortSignal.abort()),
