@@ -140,7 +140,9 @@ function Comparison({ before, after, decisions }: Versions) {
                     {before.attachmentIds?.length ||
                     after.attachmentIds?.length ||
                     before.sources?.length ||
-                    after.sources?.length ? (
+                    after.sources?.length ||
+                    before.git ||
+                    after.git ? (
                         <section aria-label="材料差异">
                             <Compare
                                 before={{

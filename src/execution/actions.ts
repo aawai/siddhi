@@ -1,0 +1,204 @@
+import type { PoolClient } from "pg";
+import type { ActionPlan, RunView } from "../../shared/execution.ts";
+import { activeAgreement } from "../delivery/agreements.ts";
+import { resourceAccess } from "../identity/access.ts";
+import { getItem, itemScope, type Item } from "../items/store.ts";
+import {
+    applyOnce,
+    audit,
+    forbidden,
+    invalid,
+    notFound,
+    Rejection,
+} from "../write.ts";
+import { capabilityFor, liveNode } from "./identity.ts";
+import { materials } from "./materials.ts";
+import { intersects, requireFree, stale } from "./policy.ts";
+import { actionFields, queue, type Action } from "./store.ts";
+
+export async function validateBase(
+    client: PoolClient,
+    item: Item,
+    action: Pick<Action, "plan" | "actorId" | "candidateId" | "epoch">,
+) {
+    const { plan } = action;
+    if (
+        item.ownerId !== action.actorId ||
+        item.revision !== plan.revision ||
+        item.agreementId !== plan.agreementId ||
+        item.candidateId !== action.candidateId
+    )
+        stale();
+    if (
+        item.kind !== "standard" ||
+        !(item.status === "pending" || item.status === "working")
+    )
+        invalid("请先固定标准事项的有效约定并指定执行人");
+    const result = await client.query(
+        `select from installation where generation=$1 and not safe_mode for share`,
+        [action.epoch],
+    );
+    if (!result.rowCount) stale();
+    await resourceAccess(client, itemScope(item), action.actorId, true);
+    await activeAgreement(client, item, action.actorId);
+    await materials(client, action.actorId, item, plan, true);
+}
+export async function assignment(
+    client: PoolClient,
+    item: Item,
+    plan: ActionPlan,
+) {
+    const cap = await capabilityFor(client, item.workspaceId, plan.capability);
+    requireFree(plan, cap.definition);
+    const node = await liveNode(client, plan.nodeId ?? notFound());
+    if (
+        node.kind !== plan.executor ||
+        node.workspaceId !== item.workspaceId ||
+        node.projectId !== item.projectId ||
+        !node.capabilities.some(
+            (c) =>
+                c.key === plan.capability.key &&
+                c.version === plan.capability.version,
+        )
+    )
+        notFound();
+    if (node.actorId !== item.ownerId) {
+        await resourceAccess(client, itemScope(item), node.actorId, true);
+        await materials(client, node.actorId, item, plan, true);
+    }
+    return cap;
+}
+export async function assignedPlan(
+    client: PoolClient,
+    action: Action,
+    run: RunView,
+): Promise<ActionPlan> {
+    if (run.nodeId === action.plan.nodeId) return action.plan;
+    const { rows } = await client.query<{ kind: "external" | "node" }>(
+        "select kind from execution_nodes where id=$1",
+        [run.nodeId],
+    );
+    return { ...action.plan, nodeId: run.nodeId, executor: rows[0].kind };
+}
+export async function ready(client: PoolClient, item: Item, plan: ActionPlan) {
+    if (!plan.dependsOn.length) return true;
+    // Edges only point to immutable, already existing plans in this item.
+    const { rows } = await client.query<Action>(
+        `select ${actionFields} from execution_actions a where a.item_id=$1 and a.id=any($2::uuid[])`,
+        [item.id, plan.dependsOn],
+    );
+    if (rows.length !== plan.dependsOn.length) notFound();
+    for (const action of rows) await validateBase(client, item, action);
+    return rows.every((a) => a.state === "submitted");
+}
+export async function checkScope(
+    client: PoolClient,
+    item: Item,
+    plan: ActionPlan,
+) {
+    const { rows } = await client.query<{ plan: ActionPlan }>(
+        `select plan from execution_actions where item_id=$1 and state in ('ready','active','stopping','review')`,
+        [item.id],
+    );
+    if (rows.some((other) => intersects(plan.paths, other.plan.paths)))
+        invalid("已有行动占用此写入范围，请先停止并核对");
+}
+export async function planAction(
+    client: PoolClient,
+    actorId: string,
+    itemId: string,
+    plan: ActionPlan,
+) {
+    const item = await getItem(client, actorId, itemId, true);
+    if (item.ownerId !== actorId) forbidden();
+    const { workspaceId, candidateId } = item;
+    return applyOnce(
+        client,
+        {
+            actorId,
+            workspaceId,
+            operationId: plan.operationId,
+            command: "execution.plan",
+        },
+        { itemId, plan },
+        async (id) => {
+            const prior = await client.query(
+                `select from execution_actions where item_id=$1 and id=$2`,
+                [itemId, id],
+            );
+            if (!prior.rowCount) notFound();
+            await materials(client, actorId, item, plan, true);
+        },
+        async () => {
+            const epoch = (
+                await client.query<{ generation: number }>(
+                    "select generation from installation",
+                )
+            ).rows[0].generation;
+            await validateBase(client, item, {
+                actorId,
+                plan,
+                candidateId,
+                epoch,
+            });
+            const cap = await assignment(client, item, plan);
+            const available = await ready(client, item, plan);
+            if (available) await checkScope(client, item, plan);
+            const { rows } = await client.query<Action>(
+                `insert into execution_actions as a(workspace_id,item_id,actor_id,candidate_id,capability_id,epoch,plan,state) values($1,$2,$3,$4,$5,$6,$7,$8) returning ${actionFields}`,
+                [
+                    workspaceId,
+                    itemId,
+                    actorId,
+                    candidateId,
+                    cap.id,
+                    epoch,
+                    plan,
+                    available ? "ready" : "waiting",
+                ],
+            );
+            const action = rows[0];
+            if (available)
+                await queue(client, action, plan.nodeId!, 1, {
+                    kind: "queued",
+                    actorId,
+                    operationId: plan.operationId,
+                });
+            return {
+                id: action.id,
+                revision: action.revision,
+                details: { itemId, state: action.state },
+            };
+        },
+    );
+}
+export async function promote(client: PoolClient, item: Item) {
+    const { rows } = await client.query<Action>(
+        `select ${actionFields} from execution_actions a where item_id=$1 and state='waiting' order by id`,
+        [item.id],
+    );
+    for (const action of rows) {
+        const { plan } = action;
+        try {
+            if (!(await ready(client, item, plan))) continue;
+            await validateBase(client, item, action);
+            await assignment(client, item, plan);
+            await checkScope(client, item, plan);
+        } catch (error) {
+            if (
+                error instanceof Rejection &&
+                [404, 409, 422].includes(error.status)
+            )
+                continue;
+            throw error;
+        }
+        await queue(client, action, plan.nodeId!, 1, { kind: "queued" });
+        await audit(client, {
+            actorId: null,
+            workspaceId: item.workspaceId,
+            command: "execution.ready",
+            resourceId: action.id,
+            details: { itemId: item.id },
+        });
+    }
+}

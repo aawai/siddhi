@@ -34,7 +34,9 @@ export function SubmitCandidate({
             onSubmit={(data) =>
                 send({
                     type: "submit",
-                    ...materials,
+                    attachmentIds: materials.attachmentIds,
+                    sources: materials.sources,
+                    gitRevisionId: materials.git?.id,
                     agreementId: agreement.id,
                     body: String(data.get("body")),
                     implementations: decisionIds.map((decisionId) => ({
@@ -59,7 +61,8 @@ export function SubmitCandidate({
                                 onClick={(e) => {
                                     const form = e.currentTarget.form!;
                                     if (
-                                        (materials.sources.length ||
+                                        (materials.git ||
+                                            materials.sources.length ||
                                             materials.attachmentIds.length ||
                                             Array.from(
                                                 form.querySelectorAll(
@@ -81,6 +84,7 @@ export function SubmitCandidate({
                                         attachmentIds:
                                             candidate.attachmentIds ?? [],
                                         sources: candidate.sources ?? [],
+                                        git: candidate.git,
                                     });
                                 }}
                             >

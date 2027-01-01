@@ -1,0 +1,502 @@
+import { useState } from "react";
+import { Boxes, KeyRound } from "lucide-react";
+import type { Workspace } from "../../../shared/identity.ts";
+import {
+    executionDirectory,
+    nodeRegistration,
+    type ExecutionDirectory,
+    type Capability,
+} from "../../../shared/execution.ts";
+import { receipt } from "../../../shared/items.ts";
+import { useIntent } from "../operations.ts";
+import { nodeLabel } from "./node.ts";
+import { planningScope, ReadResult, useRead } from "../planning/read.tsx";
+import { Dialog, Form, Notice } from "../ui.tsx";
+import { when } from "../resource.tsx";
+import "./execution.css";
+
+type Sheet =
+    | { kind: "capability" | "node" }
+    | { kind: "disable"; path: string; name: string };
+const formats = { text: "文字", attachment: "文件", diff: "Git 补丁" } as const;
+const words = (data: FormData, key: string) =>
+    String(data.get(key) ?? "").trim();
+function capabilityInput(data: FormData): Capability {
+    const preview = words(data, "preview") as keyof typeof formats;
+    const seconds = Number(data.get("duration"));
+    const files = preview === "attachment",
+        git = preview === "diff";
+    const permissions: Capability["permissions"] = [
+        "read",
+        "checkpoint",
+        "submit",
+    ];
+    if (files) permissions.push("files");
+    if (git) permissions.push("git");
+    return {
+        key: words(data, "key"),
+        version: Number(data.get("version")),
+        name: words(data, "name"),
+        inputs: git
+            ? ["git"]
+            : files
+              ? ["document", "attachment"]
+              : ["document", "candidate"],
+        outputs: [git ? "patch" : preview],
+        permissions,
+        prerequisites: ["当前交付约定有效且已指派执行人"],
+        executors: ["external", "node"],
+        estimateMicros: 0,
+        limits: {
+            budgetMicros: 0,
+            maxCalls: 0,
+            maxSeconds: seconds,
+            maxParallel: 1,
+            retries: Number(data.get("retries")),
+        },
+        interruptible: false,
+        reversible: false,
+        checkpoint: git ? "patch" : files ? "file" : "snapshot",
+        unit: git ? "file" : preview,
+        dependencies: git ? ["git"] : [],
+        verification: words(data, "verification"),
+        preview,
+        metering: "free",
+        lookup: "manual",
+    };
+}
+function CapabilityFields() {
+    return (
+        <>
+            <label>
+                能力名称
+                <input
+                    name="name"
+                    required
+                    maxLength={100}
+                    placeholder="例如：交付说明校对"
+                />
+            </label>
+            <div className="exec-pair">
+                <label>
+                    稳定标识
+                    <input
+                        name="key"
+                        required
+                        pattern="[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*"
+                        maxLength={100}
+                        placeholder="team.proofread"
+                    />
+                </label>
+                <label>
+                    版本
+                    <input
+                        name="version"
+                        type="number"
+                        required
+                        min={1}
+                        max={2147483647}
+                        defaultValue={1}
+                    />
+                </label>
+            </div>
+            <label>
+                交付形式
+                <select name="preview">
+                    {Object.entries(formats).map(([key, label]) => (
+                        <option value={key} key={key}>
+                            {label}
+                        </option>
+                    ))}
+                </select>
+            </label>
+            <label>
+                核验办法
+                <textarea
+                    name="verification"
+                    required
+                    maxLength={10000}
+                    placeholder="说明如何独立检查提交结果"
+                />
+            </label>
+            <div className="exec-pair">
+                <label>
+                    最长用时（秒）
+                    <input
+                        name="duration"
+                        type="number"
+                        required
+                        min={1}
+                        max={86400}
+                        defaultValue={1800}
+                    />
+                </label>
+                <label>
+                    最多重试次数
+                    <input
+                        name="retries"
+                        type="number"
+                        required
+                        min={0}
+                        max={5}
+                        defaultValue={1}
+                    />
+                </label>
+            </div>
+            <p className="meta">
+                仅用于免费、非 AI 执行。登记后本版本不可改写；变更请登记新版本。
+            </p>
+        </>
+    );
+}
+function ExecutorFields({
+    workspace,
+    directory,
+}: {
+    workspace: Workspace;
+    directory: ExecutionDirectory;
+}) {
+    return (
+        <>
+            <label>
+                执行身份名称
+                <input
+                    name="name"
+                    maxLength={120}
+                    required
+                    placeholder="例如：工作室校对机"
+                />
+            </label>
+            <label>
+                接入方式
+                <select name="kind">
+                    <option value="node">私有节点</option>
+                    <option value="external">外部 API / MCP</option>
+                </select>
+            </label>
+            <label>
+                可见范围
+                <select name="project">
+                    <option value="">仅空间直属事项</option>
+                    {workspace.projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                            {p.name}
+                        </option>
+                    ))}
+                </select>
+            </label>
+            <label>
+                允许使用的能力
+                <select name="capability" required>
+                    {directory.capabilities
+                        .filter(
+                            (c) =>
+                                !c.disabled &&
+                                c.definition.executors.some(
+                                    (k) => k === "external" || k === "node",
+                                ),
+                        )
+                        .map(({ id, definition: d }) => (
+                            <option key={id} value={id}>
+                                {d.name} · v{d.version}
+                            </option>
+                        ))}
+                </select>
+            </label>
+            <label>
+                凭据有效期（天）
+                <input
+                    name="days"
+                    type="number"
+                    min={1}
+                    max={365}
+                    defaultValue={30}
+                    required
+                />
+            </label>
+            <p className="meta">
+                凭据只显示一次。仅可查看明确指派的行动，不能替人签署。撤销后不再接受领取与续租。
+            </p>
+        </>
+    );
+}
+function Directory({ workspace }: { workspace: Workspace }) {
+    const path = "/workspaces/" + workspace.id + "/execution";
+    const load = useRead(path, executionDirectory, planningScope(workspace));
+    const [sheet, show] = useState<Sheet>();
+    const [issued, issue] = useState<string | null>();
+    const [start, setStart] = useState(0);
+    const submit = useIntent();
+    function close() {
+        show(undefined);
+        issue(undefined);
+    }
+    return (
+        <>
+            <ReadResult load={load}>
+                {(directory) => {
+                    const { canManage, nodes, capabilities } = directory;
+                    async function act(form: FormData) {
+                        if (!sheet) return;
+                        if (sheet.kind === "disable")
+                            await submit(sheet.path, {}, receipt);
+                        else if (sheet.kind === "capability")
+                            await submit(
+                                path + "/capabilities",
+                                { capability: capabilityInput(form) },
+                                receipt,
+                            );
+                        else {
+                            const { definition } = capabilities.find(
+                                (c) => c.id === form.get("capability"),
+                            )!;
+                            const result = await submit(
+                                path + "/nodes",
+                                {
+                                    name: words(form, "name"),
+                                    projectId: words(form, "project") || null,
+                                    kind: words(form, "kind"),
+                                    capabilities: [
+                                        {
+                                            key: definition.key,
+                                            version: definition.version,
+                                        },
+                                    ],
+                                    expiresAt: new Date(
+                                        start +
+                                            Number(form.get("days")) * 86400000,
+                                    ).toISOString(),
+                                },
+                                nodeRegistration,
+                            );
+                            issue(result.token);
+                        }
+                        show(undefined);
+                        load.reload();
+                    }
+                    return (
+                        <div className="stack execution-pane">
+                            <div>
+                                <div className="line">
+                                    <strong>
+                                        <Boxes aria-hidden /> 登记能力
+                                    </strong>
+                                    {canManage && (
+                                        <button
+                                            onClick={() =>
+                                                show({ kind: "capability" })
+                                            }
+                                        >
+                                            新增能力
+                                        </button>
+                                    )}
+                                </div>
+                                {!capabilities.length && (
+                                    <p className="meta">
+                                        先定义接收的成果和核验办法，再分配执行身份。
+                                    </p>
+                                )}
+                                {capabilities.map(
+                                    ({ id, definition: d, disabled }) => (
+                                        <div className="line" key={id}>
+                                            <div>
+                                                <strong>
+                                                    {d.name} · v{d.version}
+                                                </strong>
+                                                <p className="meta">
+                                                    {d.key} ·{" "}
+                                                    {d.limits.maxSeconds} 秒 ·{" "}
+                                                    {d.verification}
+                                                </p>
+                                            </div>
+                                            {disabled ? (
+                                                <span>已停用</span>
+                                            ) : (
+                                                canManage && (
+                                                    <button
+                                                        onClick={() =>
+                                                            show({
+                                                                kind: "disable",
+                                                                path:
+                                                                    path +
+                                                                    "/capabilities/" +
+                                                                    id +
+                                                                    "/disable",
+                                                                name:
+                                                                    d.name +
+                                                                    " v" +
+                                                                    d.version,
+                                                            })
+                                                        }
+                                                    >
+                                                        停用能力
+                                                    </button>
+                                                )
+                                            )}
+                                        </div>
+                                    ),
+                                )}
+                            </div>
+                            <div>
+                                <div className="line">
+                                    <strong>
+                                        <KeyRound aria-hidden /> 执行身份
+                                    </strong>
+                                    {canManage && (
+                                        <button
+                                            disabled={
+                                                !capabilities.some(
+                                                    (c) => !c.disabled,
+                                                )
+                                            }
+                                            onClick={() => {
+                                                setStart(Date.now());
+                                                show({ kind: "node" });
+                                            }}
+                                        >
+                                            登记执行身份
+                                        </button>
+                                    )}
+                                </div>
+                                {!nodes.length && (
+                                    <p className="meta">
+                                        尚未登记私有节点或外部执行者。
+                                    </p>
+                                )}
+                                {nodes.map((n) => (
+                                    <div className="line" key={n.id}>
+                                        <div>
+                                            <strong>{nodeLabel(n)}</strong>
+                                            <p className="meta">
+                                                {n.projectId
+                                                    ? (workspace.projects.find(
+                                                          (p) =>
+                                                              p.id ===
+                                                              n.projectId,
+                                                      )?.name ?? "受限项目")
+                                                    : "空间直属"}{" "}
+                                                · {when(n.expiresAt)} 到期
+                                            </p>
+                                        </div>
+                                        {n.disabled && !n.revoked && (
+                                            <span>
+                                                {Date.parse(n.expiresAt) <=
+                                                Date.now()
+                                                    ? "已过期"
+                                                    : "暂不可用 · 请核对签发人权限"}
+                                            </span>
+                                        )}
+                                        {n.revoked ? (
+                                            <span>已撤销</span>
+                                        ) : (
+                                            canManage && (
+                                                <button
+                                                    onClick={() =>
+                                                        show({
+                                                            kind: "disable",
+                                                            path:
+                                                                path +
+                                                                "/nodes/" +
+                                                                n.id +
+                                                                "/disable",
+                                                            name: nodeLabel(n),
+                                                        })
+                                                    }
+                                                >
+                                                    撤销凭据
+                                                </button>
+                                            )
+                                        )}
+                                    </div>
+                                ))}
+                            </div>
+                            {sheet && (
+                                <Dialog
+                                    title={
+                                        sheet.kind === "capability"
+                                            ? "登记新能力"
+                                            : sheet.kind === "node"
+                                              ? "登记执行身份"
+                                              : "确认停用"
+                                    }
+                                    onClose={close}
+                                >
+                                    <Form
+                                        submit={
+                                            sheet.kind === "capability"
+                                                ? "登记能力"
+                                                : sheet.kind === "node"
+                                                  ? "签发凭据"
+                                                  : "确认停用"
+                                        }
+                                        danger={sheet.kind === "disable"}
+                                        onSubmit={act}
+                                    >
+                                        {sheet.kind === "disable" ? (
+                                            <p>
+                                                停用「{sheet.name}
+                                                」将拒绝后续执行。已发送的材料无法收回。
+                                            </p>
+                                        ) : sheet.kind === "node" ? (
+                                            <ExecutorFields
+                                                workspace={workspace}
+                                                directory={directory}
+                                            />
+                                        ) : (
+                                            <CapabilityFields />
+                                        )}
+                                    </Form>
+                                </Dialog>
+                            )}
+                        </div>
+                    );
+                }}
+            </ReadResult>
+            {issued !== undefined && (
+                <Dialog title="执行身份已登记" onClose={close}>
+                    {issued ? (
+                        <div className="stack">
+                            <p>请立即安全保存。关闭后无法再次查看。</p>
+                            <label>
+                                一次性显示的凭据
+                                <textarea
+                                    autoComplete="off"
+                                    rows={3}
+                                    readOnly
+                                    value={issued}
+                                    onFocus={(e) => e.currentTarget.select()}
+                                />
+                            </label>
+                            <button className="primary" onClick={close}>
+                                已安全保存
+                            </button>
+                        </div>
+                    ) : (
+                        <Notice>
+                            签发已成功，原凭据无法再次显示。若未保存，请撤销后重新登记。
+                        </Notice>
+                    )}
+                </Dialog>
+            )}
+        </>
+    );
+}
+export function ExecutorSettings({ workspace }: { workspace: Workspace }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <details
+            className="section"
+            onToggle={(e) => {
+                if (e.target === e.currentTarget) setOpen(e.currentTarget.open);
+            }}
+        >
+            <summary>执行能力与节点</summary>
+            {open && (
+                <Directory
+                    key={planningScope(workspace)}
+                    workspace={workspace}
+                />
+            )}
+        </details>
+    );
+}

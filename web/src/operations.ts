@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import type { ZodType } from "zod";
 import type { CreateDocument, SaveDocument } from "../../shared/documents.ts";
 import { receipt } from "../../shared/items.ts";
 import {
@@ -63,6 +64,14 @@ export async function checkSave(
 }
 
 export function useOperation(workspaceId: string) {
+    const submit = useIntent();
+    return (path: string, command: string, data: object) =>
+        submit(path, data, receipt, { workspaceId, command });
+}
+
+// A node credential can only be returned by the issuing request. Commands
+// without a generic receipt endpoint retain the same intent for explicit retry.
+export function useIntent(recheckAccess?: () => Promise<void>) {
     const { api } = useLogin();
     const active = useRef(false);
     useLayoutEffect(() => {
@@ -75,17 +84,30 @@ export function useOperation(workspaceId: string) {
         if (!active.current) throw new DOMException("页面已关闭", "AbortError");
     }
     const prior = useRef<{ key: string; operationId: string } | null>(null);
-    return async (path: string, command: string, data: object) => {
-        const key = JSON.stringify([path, command, data]);
+    return async <T>(
+        path: string,
+        data: object,
+        schema: ZodType<T>,
+        recovery?: { workspaceId: string; command: string },
+    ) => {
+        const key = JSON.stringify([path, recovery, data]);
         if (prior.current?.key !== key)
             prior.current = { key, operationId: uuid() };
         const { operationId } = prior.current;
         let result;
         try {
-            result = await api.post(path, { ...data, operationId }, receipt);
+            result = await api.post(path, { ...data, operationId }, schema);
         } catch (error) {
             checkActive();
-            if (error instanceof ApiError && error.status < 500) throw error;
+            if (
+                recheckAccess &&
+                error instanceof ApiError &&
+                [403, 404].includes(error.status)
+            )
+                await recheckAccess();
+            if (!recovery || (error instanceof ApiError && error.status < 500))
+                throw error;
+            const { workspaceId, command } = recovery;
             // Preserve a receipt 404: the feature must recheck access to its
             // document or item before continuing to display the old content.
             result = await api.get(
@@ -95,7 +117,7 @@ export function useOperation(workspaceId: string) {
                     command +
                     "/" +
                     operationId,
-                receipt,
+                schema,
             );
         }
         checkActive();

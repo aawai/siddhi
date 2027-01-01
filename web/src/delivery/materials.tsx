@@ -9,11 +9,14 @@ import {
 import { documentSummary, documentDetail } from "../../../shared/documents.ts";
 import { candidateSource, type ItemDetail } from "../../../shared/items.ts";
 import { useLogin } from "../identity/session.tsx";
+import { gitReferences } from "../../../shared/git-reference.ts";
+import { GitMaterial, gitLabel } from "../git/reference.tsx";
 import { message } from "../api.ts";
 import { Notice } from "../ui.tsx";
 
 type Candidate = ItemDetail["candidates"][number];
-export type Manifest = Required<Pick<Candidate, "attachmentIds" | "sources">>;
+export type Manifest = Required<Pick<Candidate, "attachmentIds" | "sources">> &
+    Pick<Candidate, "git">;
 const documents = documentSummary.array();
 function useMaterials<T>(path: string | undefined, schema: ZodType<T>) {
     const { api } = useLogin();
@@ -59,6 +62,7 @@ export function materialLines(candidate: Candidate, files: AttachmentInfo[]) {
                 ? `文档 ${s.documentId} · 修订 ${s.revision} · SHA-256 ${s.digest}`
                 : `${s.url} · ${s.version ? "版本 " + s.version : "仅供参考"}`,
         );
+    if (candidate.git) lines.push("Git " + gitLabel(candidate.git));
     return lines;
 }
 export function Materials({
@@ -71,6 +75,9 @@ export function Materials({
     const files = useContext(Files);
     return (
         <>
+            {candidate.git && (
+                <GitMaterial itemId={itemId} version={candidate.git} />
+            )}
             {candidate.attachmentIds?.map((id) => {
                 const file = files.find((f) => f.id === id);
                 return (
@@ -126,6 +133,7 @@ function Choices({
     remember,
 }: EditorProps & { remember: (file: AttachmentInfo) => void }) {
     const files = useMaterials(`/items/${item.id}/attachments`, attachmentList);
+    const git = useMaterials(`/items/${item.id}/git/revisions`, gitReferences);
     const docs = useMaterials(
         `/workspaces/${item.workspaceId}/documents`,
         documents,
@@ -151,13 +159,39 @@ function Choices({
                 (s) => s.kind === "document" && s.documentId === d.id,
             ),
     );
-    const problem = files?.error || docs?.error || doc?.error;
+    const problem = files?.error || docs?.error || doc?.error || git?.error;
     return (
         <div className="stack">
             {problem && <Notice>{problem}</Notice>}
             <p className="meta">
                 仅可选本事项已上传完成的附件和同范围文档。外部链接不自动访问，未填写版本时仅供参考。
             </p>
+            {!!git?.data?.length && (
+                <label>
+                    固定 Git 版本
+                    <select
+                        value={value.git?.id ?? ""}
+                        onChange={(e) =>
+                            change({
+                                ...value,
+                                git: git.data!.find(
+                                    (g) => g.id === e.target.value,
+                                ),
+                            })
+                        }
+                    >
+                        <option value="">不附 Git 版本</option>
+                        {git.data.map((g) => (
+                            <option key={g.id} value={g.id}>
+                                {g.commit
+                                    ? "提交 " + g.commit.slice(0, 12)
+                                    : "补丁 " + g.digest.slice(0, 12)}{" "}
+                                · 基线 {g.baseline.slice(0, 12)}
+                            </option>
+                        ))}
+                    </select>
+                </label>
+            )}
             {available?.map((f) => (
                 <button
                     key={f.id}
@@ -289,6 +323,17 @@ export function MaterialEditor({ item, value, change }: EditorProps) {
     const files = useContext(Files);
     return (
         <div className="stack">
+            {value.git && (
+                <div>
+                    <GitMaterial itemId={item.id} version={value.git} />
+                    <button
+                        type="button"
+                        onClick={() => change({ ...value, git: null })}
+                    >
+                        移除 Git 版本
+                    </button>
+                </div>
+            )}
             {attachmentIds.map((id) => (
                 <p key={id}>
                     <a href={attachmentPath(id)} download>

@@ -1,3 +1,4 @@
+import { startLeaseClock } from "./execution-clock.ts";
 import { startInbox } from "./inbox/dispatch.ts";
 import { rebuildMissing } from "./search/index.ts";
 import { startBackups } from "./backups/schedule.ts";
@@ -29,7 +30,11 @@ const starting = openDatabase()
                 await instance.stop();
                 throw e;
             }
-            drains.push(startInbox(instance.pool), startBackups(instance));
+            drains.push(
+                startInbox(instance.pool),
+                startBackups(instance),
+                startLeaseClock(instance.pool),
+            );
         }
         database = instance;
         console.info(

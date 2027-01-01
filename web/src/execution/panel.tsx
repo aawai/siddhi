@@ -1,0 +1,633 @@
+import { useState } from "react";
+import { RefreshCw, Waypoints } from "lucide-react";
+import { receipt, type ItemDetail } from "../../../shared/items.ts";
+import {
+    executionDirectory,
+    executionOverview,
+    type ActionView,
+    type ExecutionDirectory,
+    type RunHistory,
+    type ExecutionEvent,
+    type RunCommand,
+    type RunState,
+    type ActionState,
+} from "../../../shared/execution.ts";
+import { ApiError, message } from "../api.ts";
+import { deliveryBlock, type StandardProps } from "../items/standard.ts";
+import { GitMaterial } from "../git/reference.tsx";
+import { nodeLabel } from "./node.ts";
+import { useLogin } from "../identity/session.tsx";
+import { Dialog, Form, Notice } from "../ui.tsx";
+import { useIntent } from "../operations.ts";
+import { planningScope, ReadResult, useRead } from "../planning/read.tsx";
+import { when, type Place } from "../resource.tsx";
+import { PlanAction, supports } from "./plan.tsx";
+import "./execution.css";
+
+type Props = {
+    item: ItemDetail;
+    place: Place;
+    onChanged: () => Promise<void>;
+    onDenied: () => void;
+    members: StandardProps["members"];
+};
+const states: Record<RunState | ActionState, string> = {
+    ready: "已就绪",
+    active: "执行中",
+    queued: "等待领取",
+    claimed: "已领取",
+    running: "执行中",
+    waiting: "等待决定",
+    submitted: "已提交 · 待核对",
+    failed: "执行失败",
+    stopping: "停止待核对",
+    stopped: "已停止",
+    review: "结果待复核",
+};
+const commands = {
+    answer: "答复执行者",
+    pause: "暂停",
+    takeback: "接回行动",
+    reconcile: "核对停止状态",
+    retry: "新建尝试",
+    reassign: "改派执行者",
+    adopt: "采纳为候选",
+};
+const eventNames: Record<string, string> = {
+    ...commands,
+    queued: "等待领取",
+    queue: "加入队列",
+    claim: "领取成功",
+    heartbeat: "续租",
+    ask: "请求决定",
+    continue: "继续执行",
+    progress: "工作检查点",
+    submit: "提交成果",
+    fail: "执行失败",
+    stopped: "确认停止",
+    expired: "租约或授权已失效",
+    disabled: "执行授权已撤销",
+    cancel: "请求取消",
+};
+function Event({ event, itemId }: { event: ExecutionEvent; itemId: string }) {
+    const p = event.payload;
+    return (
+        <div className="exec-event">
+            <div className="row wrap between">
+                <strong>
+                    {event.isolated && (
+                        <span className="exec-warning">迟到 · 已隔离 · </span>
+                    )}
+                    {eventNames[event.kind] ?? "运行更新"}
+                </strong>
+                <time className="meta" dateTime={event.createdAt}>
+                    {when(event.createdAt)}
+                </time>
+            </div>
+            {"reason" in p && p.reason && (
+                <p className="exec-text">{p.reason}</p>
+            )}
+            {"body" in p && <p className="exec-text">{p.body}</p>}
+            {"progress" in p && (
+                <>
+                    <p className="exec-text">{p.progress}</p>
+                    {p.blockers && (
+                        <p className="exec-warning">阻塞：{p.blockers}</p>
+                    )}
+                    <p>下一步：{p.next}</p>
+                    {p.patch && (
+                        <details>
+                            <summary>取回未提交补丁</summary>
+                            <pre>{p.patch}</pre>
+                            <a
+                                href={
+                                    "data:text/x-diff;charset=utf-8," +
+                                    encodeURIComponent(p.patch)
+                                }
+                                download={"checkpoint-" + event.id + ".patch"}
+                            >
+                                下载补丁
+                            </a>
+                        </details>
+                    )}
+                </>
+            )}
+            {"implementations" in p &&
+                p.implementations.map((i) => (
+                    <p className="meta" key={i.decisionId}>
+                        落实：{i.change} · 依据：{i.evidence}
+                    </p>
+                ))}
+            {event.git && <GitMaterial itemId={itemId} version={event.git} />}
+            {"attachmentIds" in p && !!p.attachmentIds?.length && (
+                <p>
+                    随附 {p.attachmentIds.length} 份文件，请在事项附件中核对。
+                </p>
+            )}
+        </div>
+    );
+}
+function Attempt({
+    itemId,
+    run,
+    directory,
+}: {
+    itemId: string;
+    run: RunHistory;
+    directory: ExecutionDirectory;
+}) {
+    const [detail, show] = useState(false);
+    const events = run.events.filter((e) => e.kind !== "heartbeat");
+    const node = directory.nodes.find((n) => n.id === run.nodeId);
+    return (
+        <div className="stack exec-history">
+            <div className="row between wrap">
+                <strong>
+                    {node
+                        ? nodeLabel(node)
+                        : "原执行身份 · " + run.nodeId.slice(-12)}{" "}
+                    · 第 {run.generation} 次尝试
+                </strong>
+                <span
+                    className={
+                        run.state === "failed" || run.state === "stopping"
+                            ? "exec-warning"
+                            : "meta"
+                    }
+                >
+                    {run.state === "waiting" && run.answered
+                        ? "已答复 · 待继续"
+                        : states[run.state]}
+                </span>
+            </div>
+            {run.state === "stopping" && (
+                <Notice>
+                    已撤销写入，尚未确认外部执行已停止。请先核对副作用再改派。
+                </Notice>
+            )}
+            {run.expiresAt &&
+                ["claimed", "running", "waiting"].includes(run.state) && (
+                    <p className="meta">
+                        本次租约至 {when(run.expiresAt)} · 授权代次{" "}
+                        {run.authGeneration}
+                    </p>
+                )}
+            {events.length > 3 && (
+                <button
+                    type="button"
+                    aria-expanded={detail}
+                    onClick={() => show(!detail)}
+                >
+                    {detail
+                        ? "折叠历史"
+                        : "查看全部 " + events.length + " 条进展"}
+                </button>
+            )}
+            {(detail ? events : events.slice(-3)).map((e) => (
+                <Event itemId={itemId} key={e.id} event={e} />
+            ))}
+        </div>
+    );
+}
+type Control = {
+    type: keyof typeof commands;
+    action: ActionView;
+    run: RunHistory;
+};
+function eligibleNodes(
+    directory: ExecutionDirectory,
+    item: ItemDetail,
+    plan: ActionView["plan"],
+) {
+    if (!plan) return [];
+    const cap = directory.capabilities.find(
+        (c) =>
+            !c.disabled &&
+            c.definition.key === plan.capability.key &&
+            c.definition.version === plan.capability.version,
+    )?.definition;
+    if (!cap) return [];
+    return directory.nodes.filter(
+        (n) =>
+            n.projectId === item.projectId &&
+            supports(n, plan.capability) &&
+            cap.executors.includes(n.kind),
+    );
+}
+function ControlDialog({
+    recheck,
+    control,
+    directory,
+    item,
+    close,
+    done,
+}: {
+    control: Control;
+    directory: ExecutionDirectory;
+    item: ItemDetail;
+    close: () => void;
+    done: (adopt: boolean) => Promise<void>;
+    recheck: () => Promise<void>;
+}) {
+    const { type, action, run } = control;
+    const path = "/items/" + item.id + "/execution/runs/" + run.id;
+    const available = eligibleNodes(directory, item, action.plan).filter(
+        (n) => n.id !== run.nodeId,
+    );
+    const submit = useIntent(recheck);
+    const adopt = type === "adopt";
+    async function act(data: FormData) {
+        if (type === "adopt")
+            await submit(path + "/adopt", { revision: item.revision }, receipt);
+        else {
+            const target = available.find((n) => n.id === data.get("node"));
+            const command: Omit<RunCommand, "operationId"> = {
+                type,
+                revision: run.revision,
+                reason: String(data.get("reason")).trim(),
+            };
+            if (type === "reassign" && target) {
+                command.nodeId = target.id;
+                command.executor = target.kind;
+            }
+            if (type === "reconcile")
+                command.result =
+                    data.get("result") === "stopped" ? "stopped" : "review";
+            await submit(path + "/commands", command, receipt);
+        }
+        await done(adopt);
+    }
+    return (
+        <Dialog title={commands[type]} onClose={close}>
+            <Form
+                submit={"确认" + commands[type]}
+                onSubmit={act}
+                danger={type === "takeback"}
+            >
+                <strong>
+                    {action.plan?.title ?? "受限行动"} · 尝试 {run.generation}
+                </strong>
+                {adopt && (
+                    <>
+                        <p>
+                            按当前交付约定生成新候选。还需逐项验证和签署，不会直接完成事项。
+                        </p>
+                        {run.events
+                            .filter((e) => e.kind === "submit" && !e.isolated)
+                            .map((e) => (
+                                <Event itemId={item.id} key={e.id} event={e} />
+                            ))}
+                    </>
+                )}
+                {type === "reassign" && (
+                    <label>
+                        新执行身份
+                        <select required name="node">
+                            <option value="">请选择</option>
+                            {available.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                    {nodeLabel(n)}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                )}
+                {type === "reconcile" && (
+                    <label>
+                        外部状态
+                        <select name="result" required>
+                            <option value="">请先核对外部记录</option>
+                            <option value="stopped">
+                                已停止，无未决副作用
+                            </option>
+                            {run.state !== "review" && (
+                                <option value="review">
+                                    已产生结果，需另行复核
+                                </option>
+                            )}
+                        </select>
+                    </label>
+                )}
+                {(type === "pause" || type === "takeback") && (
+                    <p>
+                        撤回执行资格，保留现有进展和补丁。已经发出的请求仍需核对。
+                    </p>
+                )}
+                {(type === "reassign" || type === "retry") && (
+                    <p>
+                        将按原范围重新核权，创建新尝试。上次提交不能覆盖新工作。
+                    </p>
+                )}
+                {!adopt && (
+                    <label>
+                        {type === "answer"
+                            ? "答复内容"
+                            : type === "reconcile"
+                              ? "核对依据"
+                              : "操作理由"}
+                        <textarea required maxLength={10000} name="reason" />
+                    </label>
+                )}
+            </Form>
+        </Dialog>
+    );
+}
+function Action({
+    action,
+    directory,
+    item,
+    operate,
+}: {
+    action: ActionView;
+    directory: ExecutionDirectory;
+    item: ItemDetail;
+    operate: (c: Control) => void;
+}) {
+    const { session } = useLogin();
+    const owner = session.user.id === item.ownerId;
+    const { plan, runs } = action;
+    const run = runs[0];
+    const controls: Control["type"][] = [];
+    if (run && owner) {
+        if (run.state === "waiting" && !run.answered && !action.missing.length)
+            controls.push("answer");
+        if (["queued", "claimed", "running", "waiting"].includes(run.state))
+            controls.push("pause", "takeback");
+        if (run.state === "stopping" || run.state === "review")
+            controls.push("reconcile");
+        if (
+            plan &&
+            !action.missing.length &&
+            ["failed", "stopped"].includes(run.state) &&
+            run.generation <= plan.limits.retries &&
+            (!run.deadline || Date.parse(run.deadline) > Date.now())
+        ) {
+            const eligible = eligibleNodes(directory, item, plan);
+            if (eligible.some((n) => n.id === run.nodeId))
+                controls.push("retry");
+            if (eligible.some((n) => n.id !== run.nodeId))
+                controls.push("reassign");
+        }
+    }
+    if (
+        run?.state === "submitted" &&
+        plan &&
+        !plan.shadow &&
+        !action.missing.length &&
+        session.user.id === item.assigneeId
+    )
+        controls.push("adopt");
+    return (
+        <section className="exec-action stack">
+            <div className="row between wrap">
+                <h3>{plan?.title ?? "受限行动"}</h3>
+                {!run && (
+                    <span className="meta">
+                        {action.state === "waiting"
+                            ? "等待前置行动"
+                            : states[action.state]}
+                    </span>
+                )}
+            </div>
+            {action.missing.map((m) => (
+                <Notice key={m}>{m}</Notice>
+            ))}
+            {plan && (
+                <details>
+                    <summary>
+                        范围与停止条件 · {plan.materials.length} 份材料
+                    </summary>
+                    <p className="exec-text">{plan.task}</p>
+                    <p>停止条件：{plan.stop}</p>
+                    <p className="meta">
+                        {plan.capability.key} · v{plan.capability.version} ·
+                        最长 {plan.limits.maxSeconds} 秒
+                    </p>
+                    {plan.paths.allow.length > 0 && (
+                        <p>
+                            可改：{plan.paths.allow.join("、")}；禁止：
+                            {plan.paths.deny.join("、") || "其余路径"}
+                        </p>
+                    )}
+                    <p>
+                        {plan.limits.budgetMicros === 0
+                            ? "不允许付费"
+                            : "已用 " +
+                              action.usedMicros +
+                              " · 剩余 " +
+                              action.remainingMicros +
+                              " 微单位"}
+                    </p>
+                </details>
+            )}
+            {run && (
+                <Attempt itemId={item.id} run={run} directory={directory} />
+            )}
+            {controls.length > 0 && (
+                <div className="row wrap">
+                    {controls.map((type) => (
+                        <button
+                            key={type}
+                            className={
+                                type === "answer" || type === "adopt"
+                                    ? "primary"
+                                    : ""
+                            }
+                            onClick={() => operate({ type, action, run })}
+                        >
+                            {commands[type]}
+                        </button>
+                    ))}
+                </div>
+            )}
+            {runs.length > 1 && (
+                <details>
+                    <summary>此前 {runs.length - 1} 次尝试</summary>
+                    {runs.slice(1).map((r) => (
+                        <Attempt
+                            itemId={item.id}
+                            key={r.id}
+                            run={r}
+                            directory={directory}
+                        />
+                    ))}
+                </details>
+            )}
+        </section>
+    );
+}
+function History({ item, place, onChanged, onDenied, members }: Props) {
+    const { session } = useLogin();
+    const scope = planningScope(place.workspace);
+    const overview = useRead(
+        "/items/" + item.id + "/execution",
+        executionOverview,
+        scope + item.revision,
+        (reason) => {
+            if (reason instanceof ApiError && reason.status === 404) onDenied();
+        },
+    );
+    const directory = useRead(
+        "/workspaces/" + item.workspaceId + "/execution",
+        executionDirectory,
+        scope,
+    );
+    const [control, operate] = useState<Control>();
+    const [creating, create] = useState(false);
+    const agreement = item.agreements.find(
+        (a) => a.id === item.agreementId && a.status === "active",
+    );
+    const ready =
+        !!agreement &&
+        !deliveryBlock(item, agreement, members) &&
+        ["pending", "working"].includes(item.status);
+    const [refreshError, setRefreshError] = useState("");
+    async function refreshItem() {
+        try {
+            await onChanged();
+            setRefreshError("");
+        } catch (reason) {
+            setRefreshError(message(reason));
+        }
+    }
+    function refresh() {
+        overview.reload();
+        directory.reload();
+    }
+    return (
+        <div className="stack execution-pane">
+            {refreshError && (
+                <Notice>
+                    已采纳，事项未刷新：{refreshError}{" "}
+                    <button onClick={() => void refreshItem()}>
+                        重新读取事项
+                    </button>
+                </Notice>
+            )}
+            <ReadResult load={overview}>
+                {(value) => (
+                    <ReadResult load={directory}>
+                        {(data) => (
+                            <>
+                                <div className="row wrap between">
+                                    <span className="meta">
+                                        {value.actions.length} 项行动 ·{" "}
+                                        {agreement
+                                            ? "交付约定 A" + agreement.version
+                                            : "尚未固定交付约定"}
+                                    </span>
+                                    <div className="row wrap">
+                                        <button onClick={refresh}>
+                                            <RefreshCw />
+                                            刷新进展
+                                        </button>
+                                        {ready &&
+                                            item.ownerId === session.user.id &&
+                                            value.itemRevision ===
+                                                item.revision && (
+                                                <button
+                                                    className="primary"
+                                                    onClick={() => create(true)}
+                                                >
+                                                    新建行动
+                                                </button>
+                                            )}
+                                    </div>
+                                </div>
+                                {value.itemRevision !== item.revision && (
+                                    <Notice>
+                                        事项已更新，请刷新事项后核对执行依据。
+                                    </Notice>
+                                )}
+                                {!value.actions.length && (
+                                    <p className="muted">
+                                        {ready
+                                            ? "交给已登记的执行身份，按检查点跟进并随时接回。"
+                                            : "固定约定并指派执行人后，可以交出一部分工作。"}
+                                    </p>
+                                )}
+                                {value.actions.map((a) => (
+                                    <Action
+                                        key={a.id}
+                                        action={a}
+                                        directory={data}
+                                        item={item}
+                                        operate={operate}
+                                    />
+                                ))}
+                                {value.handoffs.length > 0 && (
+                                    <details>
+                                        <summary>
+                                            交接记录 · {value.handoffs.length}
+                                        </summary>
+                                        {value.handoffs.map((h) => (
+                                            <div
+                                                key={h.id}
+                                                className="exec-event"
+                                            >
+                                                <strong>{h.progress}</strong>
+                                                {h.blockers && (
+                                                    <p>阻塞：{h.blockers}</p>
+                                                )}
+                                                <p>下一步：{h.next}</p>
+                                            </div>
+                                        ))}
+                                    </details>
+                                )}
+                                {creating && (
+                                    <PlanAction
+                                        recheck={onChanged}
+                                        item={item}
+                                        directory={data}
+                                        actions={value.actions}
+                                        close={() => create(false)}
+                                        done={() => {
+                                            create(false);
+                                            refresh();
+                                        }}
+                                    />
+                                )}
+                                {control && (
+                                    <ControlDialog
+                                        recheck={onChanged}
+                                        item={item}
+                                        control={control}
+                                        directory={data}
+                                        close={() => operate(undefined)}
+                                        done={async (adopt) => {
+                                            operate(undefined);
+                                            refresh();
+                                            if (adopt) await refreshItem();
+                                        }}
+                                    />
+                                )}
+                            </>
+                        )}
+                    </ReadResult>
+                )}
+            </ReadResult>
+        </div>
+    );
+}
+export function ExecutionPanel(props: Props) {
+    const [open, show] = useState(false);
+    if (props.item.kind !== "standard") return null;
+    return (
+        <details
+            className="section"
+            onToggle={(e) => {
+                if (e.target === e.currentTarget) show(e.currentTarget.open);
+            }}
+        >
+            <summary>
+                <Waypoints /> 行动与运行
+            </summary>
+            {open && (
+                <History
+                    key={planningScope(props.place.workspace)}
+                    {...props}
+                />
+            )}
+        </details>
+    );
+}

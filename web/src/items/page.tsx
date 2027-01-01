@@ -31,6 +31,8 @@ import { AgreementEditor, agreementSummary } from "./agreement.tsx";
 import { candidateSummary } from "../delivery/version.tsx";
 import { Delivery } from "../delivery/panel.tsx";
 import { ItemPlanning } from "../planning/panel.tsx";
+import { GitPanel } from "../git/panel.tsx";
+import { ExecutionPanel } from "../execution/panel.tsx";
 import { HandoffPanel } from "../handoffs/panel.tsx";
 import { AttachmentPanel } from "../attachments/panel.tsx";
 import { Provenance } from "../imports/panel.tsx";
@@ -738,6 +740,12 @@ function ItemView({ initial, place }: { initial: ItemDetail; place: Place }) {
                         setRevoked(true);
                     else if (!host) void checkUpdates();
                 }}
+            />
+            <GitPanel item={item} reload={onChanged} />
+            <ExecutionPanel
+                {...team}
+                members={props.members}
+                onDenied={() => setRevoked(true)}
             />
             <HandoffPanel {...team} />
             <details className="section activity">

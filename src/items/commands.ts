@@ -75,6 +75,7 @@ export async function executeItem(
                     command.agreementId ||
                     command.implementations ||
                     command.attachmentIds ||
+                    command.gitRevisionId ||
                     command.sources
                 )
                     invalid("快速事项只接受本人结果说明");

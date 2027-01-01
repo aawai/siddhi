@@ -23,6 +23,8 @@ import { graphRoutes } from "./graph/routes.ts";
 import { reviewRoutes } from "./reviews/routes.ts";
 import { importRoutes } from "./imports/routes.ts";
 import { exportRoutes } from "./exports/routes.ts";
+import { gitRoutes } from "./git/routes.ts";
+import { executionRoutes } from "./execution/routes.ts";
 import { backupRoutes } from "./backups/routes.ts";
 import { Rejection } from "./write.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -167,6 +169,8 @@ export function createApp(options: AppOptions = {}) {
         app.route("/api/v1", importRoutes);
         app.route("/api/v1", exportRoutes);
         app.route("/api/v1", backupRoutes);
+        app.route("/api/v1", gitRoutes);
+        app.route("/api/v1", executionRoutes);
     }
     app.all("/api/*", (c) => c.notFound());
     if (!options.apiOnly) {
