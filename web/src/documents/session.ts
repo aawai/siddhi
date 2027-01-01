@@ -16,6 +16,7 @@ import { uuid } from "../uuid.ts";
 import {
     authorize,
     basis,
+    matchesHead,
     rebase,
     saveMarker,
     type Entry,
@@ -224,6 +225,21 @@ export function useDocumentSession(
         setRequiresEdit(false);
         latest.current = { ...latest.current, ...change };
         setDraft(latest.current);
+        if (
+            base &&
+            !manual &&
+            phase === "idle" &&
+            !flight.current &&
+            !pending.current &&
+            !conflict &&
+            !conflictBasis.current &&
+            matchesHead(latest.current, base)
+        ) {
+            deferredInput.current = false;
+            setDirty(false);
+            void journal.clear();
+            return;
+        }
         setDirty(true);
         if (composition.current) deferredInput.current = true;
         else persistInput();

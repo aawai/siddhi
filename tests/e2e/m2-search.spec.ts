@@ -97,7 +97,10 @@ test("S19: search real saved text, jump to selection and open the current decisi
         });
         await expect(decision).toBeVisible();
         expect(
-            await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth),
+            await dialog.evaluate((el) => {
+                const box = el as { scrollWidth: number; clientWidth: number };
+                return box.scrollWidth <= box.clientWidth;
+            }),
         ).toBe(true);
         await decision.click();
         await expect(page).toHaveURL(/\/items\/[^/]+#decision-[\da-f-]+$/);
