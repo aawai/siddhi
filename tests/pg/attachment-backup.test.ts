@@ -122,6 +122,13 @@ test("S13 · 定时备份与分片并发，同一快照导出引用，在隔离�
             point.id,
         );
         assert.equal(await runScheduledBackup(db), null);
+        // Failure before obtaining an archive ID must not be hidden by the prior success.
+        await db.pool.query(
+            "update backup_schedule set last_at=clock_timestamp(),last_error='DATABASE_ERROR'",
+        );
+        const failed = await a.read<BackupStatus>("/backups");
+        assert.equal(failed.lastError, "DATABASE_ERROR");
+        assert.equal(failed.lastSuccess?.id, point.id);
         const live = await objectPath(root, hash(saved));
         const dir = join(root, "backups", point.id);
         const archived = join(dir, "objects", hash(saved));

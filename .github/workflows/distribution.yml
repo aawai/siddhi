@@ -20,7 +20,7 @@ jobs:
                     - target: darwin-arm64
                       os: macos-15
         runs-on: ${{ matrix.os }}
-        timeout-minutes: 30
+        timeout-minutes: 45
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -34,6 +34,7 @@ jobs:
                   cache: pnpm
             - run: pnpm install --frozen-lockfile
             - run: pnpm pg:install
+            - run: node scripts/install-pg.ts 18
             - run: pnpm build
             - run: pnpm exec playwright install --with-deps chromium
             - name: Install offline test enclosure and login session
@@ -55,6 +56,31 @@ jobs:
                   bash tests/lab/offline.sh "$RUNNER_TEMP/release/siddhi-${{ matrix.target }}.tar.gz" "$RUNNER_TEMP/lab"
             - name: Verify user service and stop semantics
               run: node tests/lab/service.ts
+            - name: Exercise scheduled and manual local, volume and S3 recovery
+              run: bash tests/lab/backup-targets.sh "$RUNNER_TEMP/lab/proof"
+            - name: Reconcile the same signed snapshot with missing journal or key
+              run: |
+                  export SIDDHI_LAB_PACKAGE="$RUNNER_TEMP/lab/installed copy/siddhi"
+                  SIDDHI_LAB_PROOF="$RUNNER_TEMP/lab/proof" node --import ./scripts/offline.ts --import reylo/register --test tests/lab/continuity.test.ts
+            - name: Check out the previous production release for the PG 19 rehearsal
+              uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  ref: 513cdece7030d26317cbe97ba266a86a9071c138
+                  path: .previous
+            - name: Package that revision using its own lock and release scripts
+              working-directory: .previous
+              run: |
+                  pnpm install --frozen-lockfile
+                  ln -s "$GITHUB_WORKSPACE/.runtime" .runtime
+                  pnpm build
+                  node scripts/release/package.ts "$RUNNER_TEMP/previous"
+                  tar -xzf "$RUNNER_TEMP/previous/siddhi-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP/previous"
+            - name: Verify 19 updates, interrupted 18 imports, cutover and post-write restarts
+              run: |
+                  export SIDDHI_LAB_PREVIOUS="$RUNNER_TEMP/previous/siddhi"
+                  export SIDDHI_LAB_PROOF="$RUNNER_TEMP/lab/proof" SIDDHI_LAB_PACKAGE="$RUNNER_TEMP/lab/installed copy/siddhi"
+                  node --import ./scripts/offline.ts --import reylo/register --test --test-concurrency=1 tests/lab/upgrade.test.ts
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   name: siddhi-${{ matrix.target }}
@@ -63,6 +89,7 @@ jobs:
                   compression-level: 0
                   retention-days: 7
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: always()
               with:
                   name: evidence-${{ matrix.target }}
                   path: ${{ runner.temp }}/lab/proof/

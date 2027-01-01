@@ -52,11 +52,16 @@ function environment() {
         "SIDDHI_ORIGIN",
         "SIDDHI_ALLOW_HTTP",
         "SIDDHI_MASTER_KEY_FILE",
+        "SIDDHI_BACKUP_TARGET_FILE",
     ]) {
         const value = process.env[name];
         if (value !== undefined) env[name] = value;
     }
-    for (const path of [env.SIDDHI_DATA, env.SIDDHI_MASTER_KEY_FILE]) {
+    for (const path of [
+        env.SIDDHI_DATA,
+        env.SIDDHI_MASTER_KEY_FILE,
+        env.SIDDHI_BACKUP_TARGET_FILE,
+    ]) {
         if (path !== undefined) checkLocation(path);
     }
     for (const value of [root, ...Object.values(env)]) {

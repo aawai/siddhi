@@ -1,4 +1,5 @@
 import pg from "pg";
+import type { PgMajor } from "./distributions.ts";
 import state from "./state.sql";
 import { errorCode, failure } from "./storage.ts";
 export type Keys = { application: string; admin: string };
@@ -33,12 +34,16 @@ export async function initialise(host: string, port: number, keys: Keys) {
     }
 }
 
-export async function verifyIdentity(pool: pg.Pool, id: string) {
+export async function verifyIdentity(
+    pool: pg.Pool,
+    id: string,
+    pgMajor: PgMajor = 19,
+) {
     const current = await state.run(pool);
     if (
         !current ||
         current.id !== id ||
-        current.pg_major !== 19 ||
+        current.pg_major !== pgMajor ||
         current.format_version !== 1
     )
         throw failure("IDENTITY_MISMATCH");

@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { matchRetired } from "../metering/restore.ts";
 import { migrationsPending, migrateLocked } from "./history.ts";
-import { restoreBackup } from "./archive.ts";
+import { restoreBackup, type Manifest } from "./archive.ts";
 import { verifyReferences, restoreObjects } from "./objects.ts";
 import { freezeAccess } from "./recovery-access.ts";
 import { launchCluster } from "./cluster.ts";
@@ -14,7 +14,11 @@ export async function prepareRestore(
     db: DatabaseTarget,
     keys: Keys,
     backupId: string,
-    switching: boolean,
+    mode:
+        | "verify"
+        | "restore"
+        | { upgrade: (pool: Pool, point: Manifest) => Promise<void> },
+    archiveRoot = db.root,
 ) {
     const stage = await reserveStage(db.root, db.id);
     const pgdata = stagedData(db.root, stage);
@@ -31,8 +35,27 @@ export async function prepareRestore(
             await initialise(host, port, keys);
             const { pool, connection } = connect(host, port, keys);
             try {
-                const manifest = await restoreBackup(db, backupId, connection);
-                const record = await verifyIdentity(pool, db.id);
+                const manifest = await restoreBackup(
+                    archiveRoot === db.root ? db : { ...db, root: archiveRoot },
+                    backupId,
+                    connection,
+                );
+                const record = await verifyIdentity(
+                    pool,
+                    db.id,
+                    manifest.pgMajor,
+                );
+                if (record.pg_major === 18) {
+                    // Only this fresh PG19 copy receives the new major. Never
+                    // open the original data files with the new binaries.
+                    await pool.query(
+                        "update installation set pg_major=19 where id=$1 and pg_major=18",
+                        [db.id],
+                    );
+                    await pool.query(
+                        "alter table installation alter column pg_major set default 19",
+                    );
+                }
                 if (
                     record.generation !== manifest.generation ||
                     record.generation > db.generation ||
@@ -56,22 +79,36 @@ export async function prepareRestore(
                 }>(
                     "select (select count(*)::int from documents) documents,(select count(*)::int from candidates) candidates,(select count(*)::int from signatures) signatures",
                 );
-                const generation = db.generation + 1;
-                // Verification rehearses the actual freeze in the disposable copy.
-                await freezeAccess(
-                    {
-                        root: db.root,
-                        id: db.id,
-                        generation: record.generation,
-                        pool,
-                        connection,
-                    },
-                    manifest,
-                    generation,
-                );
-                const frozen = await verifyIdentity(pool, db.id);
-                if (frozen.generation !== generation || !frozen.safe_mode)
-                    throw failure("FREEZE_FAILED");
+                const upgrading = typeof mode === "object";
+                const generation = upgrading
+                    ? db.generation
+                    : db.generation + 1;
+                if (upgrading) {
+                    if (record.generation !== generation)
+                        throw failure("BACKUP_GENERATION_MISMATCH");
+                    await mode.upgrade(pool, manifest);
+                } else {
+                    // Verification rehearses the actual freeze in the disposable copy.
+                    await freezeAccess(
+                        {
+                            root: db.root,
+                            id: db.id,
+                            generation: record.generation,
+                            pool,
+                            connection,
+                        },
+                        manifest,
+                        generation,
+                    );
+                }
+                const ready = await verifyIdentity(pool, db.id);
+                if (
+                    ready.generation !== generation ||
+                    ready.safe_mode !== !upgrading
+                )
+                    throw failure(
+                        upgrading ? "UPDATE_VERIFY_FAILED" : "FREEZE_FAILED",
+                    );
                 plan = {
                     stage,
                     systemId,
@@ -85,8 +122,8 @@ export async function prepareRestore(
         } finally {
             await cluster.stop();
         }
-        if (switching) await restoreObjects(db.root, plan.manifest);
-        preserve = switching;
+        if (mode !== "verify") await restoreObjects(db.root, plan.manifest);
+        preserve = mode !== "verify";
         return plan;
     } finally {
         if (!preserve) await discardStage(db.root, db.id, stage);

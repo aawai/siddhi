@@ -14,7 +14,8 @@ import {
     writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { pgRoot, verifyInstallation } from "../../src/database/runtime.ts";
+import { pgRootFor, verifyInstallation } from "../../src/database/runtime.ts";
+import type { PgMajor } from "../../src/database/distributions.ts";
 import { copyDependencies } from "./dependencies.ts";
 import { checksums, files, sha256 } from "./integrity.ts";
 
@@ -67,10 +68,11 @@ async function installNode(stage: string, dest: string) {
     return { version, url, sha256: digest, license };
 }
 
-function installPostgres(dest: string) {
-    const source = realpathSync(pgRoot);
-    const info = verifyInstallation(source);
-    const output = join(dest, ".runtime/pg19");
+function installPostgres(dest: string, major: PgMajor) {
+    const source = realpathSync(pgRootFor(major));
+    const info = verifyInstallation(source, major);
+    const path = `.runtime/pg${major}`;
+    const output = join(dest, path);
     const manifest = JSON.parse(
         readFileSync(join(source, info.manifestName), "utf8"),
     );
@@ -91,19 +93,20 @@ function installPostgres(dest: string) {
             throw new Error(`未校验的 PostgreSQL 链接：${entry.name}`);
         copy(actual, join(output, relative(source, path)));
     }
-    verifyInstallation(output);
+    verifyInstallation(output, major);
     return {
         ...info,
         source: "theseus-rs/postgresql-binaries",
-        license: ".runtime/pg19/LICENSE",
-        copyright: ".runtime/pg19/COPYRIGHT",
-        spdx: `.runtime/pg19/${info.manifestName}`,
+        license: `${path}/LICENSE`,
+        copyright: `${path}/COPYRIGHT`,
+        spdx: `${path}/${info.manifestName}`,
     };
 }
 
 function installApp(dest: string) {
     for (const path of [
         "scripts/admin.ts",
+        "scripts/update.ts",
         "scripts/offline.ts",
         "scripts/release/initialize.ts",
         "scripts/release/service.ts",
@@ -140,7 +143,7 @@ function installApp(dest: string) {
     writeFileSync(join(dest, ".reylo.yaml"), config);
     writeFileSync(
         join(dest, "package.json"),
-        '{"name":"siddhi","type":"module","private":true}\n',
+        '{"name":"siddhi","type":"module","private":true,"siddhiDistribution":true}\n',
     );
     const licenses = "web/dist/licenses.txt";
     const notices = readFileSync(join(dest, licenses), "utf8");
@@ -161,6 +164,7 @@ const preload = "--import ./scripts/offline.ts --import reylo/register";
 const launchers = {
     start: `${preload} src/main.ts`,
     admin: `${preload} scripts/admin.ts`,
+    update: `${preload} scripts/update.ts`,
     initialize: `${preload} scripts/release/initialize.ts`,
     service: "scripts/release/service.ts",
     verify: "scripts/release/integrity.ts",
@@ -172,7 +176,7 @@ set -eu
 umask 077
 unset CDPATH NODE_OPTIONS NODE_PATH REYLO_ENGINE_PATH
 cd -P "$(dirname "$0")"
-exec "$PWD/bin/node" --no-addons ${command} "$@"
+${command.startsWith(preload) ? '"$PWD/bin/node" --no-addons scripts/release/integrity.ts >/dev/null\n' : ""}exec "$PWD/bin/node" --no-addons ${command} "$@"
 `;
         writeFileSync(join(dest, name), launcher, { mode: 0o755 });
     }
@@ -238,7 +242,8 @@ const stage = mkdtempSync(join(destination, ".package-"));
 try {
     const dest = join(stage, "siddhi");
     const node = await installNode(stage, dest);
-    const postgres = installPostgres(dest);
+    const postgres = installPostgres(dest, 19);
+    const upgradeSource = installPostgres(dest, 18);
     const web = installApp(dest);
     const npm = copyDependencies(root, dest, target);
     installLaunchers(dest);
@@ -250,6 +255,7 @@ try {
         minimumGlibc: process.platform === "linux" ? "2.36" : undefined,
         node,
         postgres,
+        upgradeSource,
         web,
         npm,
         nativeAddons: 0,

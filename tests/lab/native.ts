@@ -1,13 +1,23 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    writeFileSync,
+    renameSync,
+} from "node:fs";
 import { connect } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { release } from "node:os";
 import { sha256 } from "../../scripts/release/integrity.ts";
 import { visitInstallation } from "./install-ui.ts";
+import { browserClient } from "../support/identity.ts";
+import { password } from "../e2e/session.ts";
+import type { BackupStatus } from "../../shared/backups.ts";
+import { setTimeout as wait } from "node:timers/promises";
 
 const archive = resolve(process.argv[2]);
 const base = resolve(process.argv[3]);
@@ -47,6 +57,7 @@ const config = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
 assert.equal(config.target, target);
 assert.equal(config.nativeAddons, 0);
 assert.equal(config.postgres.pgMajor, 19);
+assert.equal(config.upgradeSource.pgMajor, 18);
 assert.equal(existsSync(join(dir, "node_modules/reylo/src/cli.js")), false);
 const verify = join(dir, "verify");
 execFileSync(verify);
@@ -65,11 +76,12 @@ async function ready(origin: string) {
     assert.equal(result.status, 200);
     assert.deepEqual(await result.json(), { status: "ready" });
 }
-async function start(root: string) {
+async function start(root: string, configFile?: string) {
     const server = spawn(join(dir, "start"), [], {
         cwd: base,
         env: {
             SIDDHI_DATA: root,
+            SIDDHI_BACKUP_TARGET_FILE: configFile,
             REYLO_ENGINE_PATH: "/external-engine-must-not-load",
             PORT: "0",
             PATH: "/usr/bin:/bin",
@@ -121,6 +133,7 @@ const first = join(base, "offline data");
 const second = join(base, "independent data");
 const server = await start(first);
 const identity = marker(first);
+assert.equal(identity.build, sha256(join(dir, "SHA256SUMS")));
 let item: string;
 try {
     item = await visitInstallation(
@@ -132,12 +145,48 @@ try {
 } finally {
     await server.stop();
 }
+// The package also contains src/app.ts. A missing checksum inventory must
+// not turn it into a source checkout and let a damaged updater touch data.
+const inventory = join(dir, "SHA256SUMS");
+const held = join(base, "held-inventory");
+renameSync(inventory, held);
+try {
+    for (const command of ["start", "update"]) {
+        const attempt = spawnSync(join(dir, command), [], {
+            env: { SIDDHI_DATA: first, PATH: "/usr/bin:/bin", HOME: base },
+            timeout: 15000,
+        });
+        assert.equal(attempt.status, 1);
+        assert.deepEqual(marker(first), identity);
+        assert.ok(!existsSync(pid(first)));
+    }
+} finally {
+    renameSync(held, inventory);
+}
+const metadata = join(dir, "package.json");
+const originalMetadata = readFileSync(metadata);
+try {
+    writeFileSync(
+        metadata,
+        '{"name":"siddhi","type":"module","private":true}\n',
+    );
+    const attempt = spawnSync(join(dir, "update"), [], {
+        env: { SIDDHI_DATA: first, PATH: "/usr/bin:/bin", HOME: base },
+        timeout: 20000,
+    });
+    assert.equal(attempt.status, 1);
+    assert.deepEqual(marker(first), identity);
+} finally {
+    writeFileSync(metadata, originalMetadata);
+}
 // Initialize the second, independent installation only after the no-PG case.
 const other = await start(second);
 try {
     const otherPid = readFileSync(pid(second), "utf8").split("\n")[0];
     assert.notEqual(identity.systemId, marker(second).systemId);
-    const resumed = await start(first);
+    // The offline host cannot reach a remote store. An explicit invalid
+    // target must propagate to the packaged scheduler and fail closed.
+    const resumed = await start(first, join(base, "missing target.json"));
     try {
         assert.deepEqual(marker(first), identity);
         assert.equal(
@@ -148,6 +197,25 @@ try {
             ),
             item,
         );
+        const owner = browserClient(resumed.origin);
+        await owner.write("/login", { handle: "甲", password });
+        const status = () => owner.read<BackupStatus>("/backups");
+        const before = await status();
+        assert.equal(before.target, "invalid");
+        await owner.write("/backups/schedule", {
+            expectedNext: before.nextAt,
+            intervalMinutes: 1440,
+            runNow: true,
+        });
+        const deadline = performance.now() + 60000;
+        let result = await status();
+        while (!result.lastAttempt && performance.now() < deadline) {
+            await wait(250);
+            result = await status();
+        }
+        assert.equal(result.lastAttempt?.kind, "scheduled");
+        assert.equal(result.lastError, "INVALID_BACKUP_TARGET");
+        assert.equal(result.lastSuccess, null);
         await ready(resumed.origin);
         await ready(other.origin);
     } finally {
@@ -167,12 +235,15 @@ const receipt = {
     hash,
     node: config.node.version,
     pg: config.postgres.version,
+    migrationSource: config.upgradeSource.version,
     minimumGlibc: config.minimumGlibc,
     npm: config.npm.length,
     frontend: config.web.packages.length,
     offline: net,
     absent: ["docker", "psql", "postgres", "pg_ctl"],
     changedFileRejected: true,
+    changedPackageMetadataRejected: true,
+    missingInventoryRejected: ["start", "update"],
     addons: config.nativeAddons,
     pgMajor: identity.pgMajor,
     item,
@@ -180,6 +251,7 @@ const receipt = {
     restart: "same item and installation",
     coexistence: "second PG pid unchanged",
     cleanShutdown: true,
+    missingBackupTarget: "scheduled failure without fallback",
 };
 writeFileSync(
     join(out, "native.json"),

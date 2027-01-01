@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+    copyFile,
+    mkdir,
+    mkdtemp,
+    rm,
+    symlink,
+    writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { pgDistribution, pgTarget } from "../../src/database/distributions.ts";
 import {
     discardStage,
@@ -51,6 +59,37 @@ test("三个目标与两个版本的压缩包、许可清单不得混用", () =>
             }
         }
     }
+});
+
+test("显式更新识别构建配置和离线查询变更，不受查询缓存影响", async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "siddhi-source-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const modulePath = join(root, "src/build.ts");
+    for (const dir of ["src", "web", ".reylo/queries", "reylo/.cache/queries"])
+        await mkdir(join(root, dir), { recursive: true });
+    await writeFile(join(root, "package.json"), '{"type":"module"}');
+    await copyFile(new URL("../../src/build.ts", import.meta.url), modulePath);
+    const { buildIdentity }: typeof import("../../src/build.ts") = await import(
+        pathToFileURL(modulePath).href
+    );
+    for (const name of [
+        "web/vite.config.ts",
+        ".reylo.yaml",
+        ".reylo/queries/ab-cd.json",
+    ]) {
+        const path = join(root, name);
+        await writeFile(path, "1");
+        const before = await buildIdentity(true);
+        await writeFile(path, "2");
+        assert.notEqual(
+            (await buildIdentity(true)).sha256,
+            before.sha256,
+            name,
+        );
+    }
+    const beforeCache = await buildIdentity(true);
+    await writeFile(join(root, "reylo/.cache/queries/ab-cd.json"), "3");
+    assert.deepEqual(await buildIdentity(true), beforeCache);
 });
 
 test("同一根目录的别名不能重复持锁，释放后可重新打开", async (t) => {

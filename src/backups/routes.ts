@@ -1,4 +1,6 @@
 import { statfs } from "node:fs/promises";
+import { backupTarget, destination } from "./target-spec.ts";
+import { errorCode } from "../database/storage.ts";
 import { Hono } from "hono";
 import type { PoolClient } from "pg";
 import { backupStatus, changeSchedule } from "../../shared/backups.ts";
@@ -7,16 +9,28 @@ import type { Environment } from "../app.ts";
 import { audit, forbidden, Rejection } from "../write.ts";
 
 async function status(client: PoolClient, root: string) {
-    const { rows } = await client.query(`with points as (
-       select state,finished_at,json_build_object('id',id,'kind',trigger_kind,'finishedAt',finished_at,'error',error_code) as entry
-       from backups where finished_at is not null
-    ) select coalesce(s.interval_minutes,1440) as "intervalMinutes",to_json(s.next_at) as "nextAt",s.last_error as "lastError",
+    const current = destination(
+        await backupTarget().catch((e: unknown) => {
+            if (errorCode(e) !== "INVALID_BACKUP_TARGET") throw e;
+            return undefined;
+        }),
+    );
+    const { rows } = await client.query(
+        `with points as (
+        select state,finished_at,d.destination,json_build_object('id',b.id,'target',coalesce(d.target,'local'),'kind',trigger_kind,'finishedAt',finished_at,'error',error_code) as entry
+        from backups b left join backup_destinations d on d.backup_id=b.id where finished_at is not null
+    ) select coalesce(s.interval_minutes,1440) as "intervalMinutes",to_json(s.next_at) as "nextAt",case when s.last_at > coalesce((select max(finished_at) from points),'-infinity'::timestamptz)
+            then s.last_error else (select entry->>'error' from points order by finished_at desc limit 1) end as "lastError",
         (select entry from points where state='verified' order by finished_at desc limit 1) as "lastSuccess",
+        (select entry from points where state='verified' and destination is not distinct from $1::text order by finished_at desc limit 1) as "verifiedHere",
         (select entry from points order by finished_at desc limit 1) as "lastAttempt"
-        from installation i left join backup_schedule s on s.singleton`);
+        from installation i left join backup_schedule s on s.singleton`,
+        [current?.hash ?? null],
+    );
     const disk = await statfs(root);
     return backupStatus.parse({
         ...rows[0],
+        target: current?.type ?? "local",
         availableBytes: disk.bavail * disk.bsize,
     });
 }

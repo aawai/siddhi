@@ -12,6 +12,7 @@ import { z } from "zod";
 import { readFile } from "node:fs/promises";
 import { openDatabase } from "../src/database/instance.ts";
 import { createBackup } from "../src/database/backup.ts";
+import { fetchBackup } from "../src/backups/transfers.ts";
 import {
     issueRecoveryToken,
     reviewAccess,
@@ -25,6 +26,7 @@ async function run() {
         !command ||
         ![
             "backup",
+            "fetch-backup",
             "verify",
             "restore",
             "recovery-token",
@@ -45,13 +47,16 @@ async function run() {
         "settle-order",
         "settle-publication",
     ].includes(command);
-    const needsInput = confirmed || command === "verify";
+    const needsInput =
+        confirmed || command === "verify" || command === "fetch-backup";
     if (confirmed && (!argument || confirmation !== "--confirm"))
         throw failure("CONFIRMATION_REQUIRED");
     if (process.argv.length !== (confirmed ? 5 : needsInput ? 4 : 3))
         throw failure("INVALID_ARGUMENTS");
     if (
-        (command === "verify" || command === "restore") &&
+        (command === "verify" ||
+            command === "restore" ||
+            command === "fetch-backup") &&
         !z.uuidv7().safeParse(argument).success
     )
         throw failure("INVALID_BACKUP");
@@ -60,8 +65,15 @@ async function run() {
         if (command === "backup") {
             if (!(await db.ready())) throw failure("NOT_READY");
             const point = await createBackup(db, "manual");
-            return { backup: point, warning: "仅本机备份不防整盘损坏。" };
+            return process.env.SIDDHI_BACKUP_TARGET_FILE
+                ? { backup: point, externalVerified: true }
+                : { backup: point, warning: "仅本机备份不防整盘损坏。" };
         }
+        if (command === "fetch-backup")
+            return {
+                backup: await fetchBackup(db, argument!),
+                switched: false,
+            };
         if (command === "verify" || command === "restore") {
             return await db.restore(argument!, command === "restore");
         }

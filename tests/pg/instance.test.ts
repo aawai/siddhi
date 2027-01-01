@@ -9,6 +9,10 @@ import { dataRoot } from "../support/database.ts";
 
 test("an unrecognized directory is never populated, and a marker without an installation never initializes an empty database", async (t) => {
     const root = await dataRoot(t);
+    await assert.rejects(openDatabase(root, "update"), {
+        code: "UNKNOWN_DIRECTORY",
+    });
+    assert.deepEqual(await readdir(root), []);
     await writeFile(join(root, "customer-file"), "existing");
     await assert.rejects(openDatabase(root), { code: "UNKNOWN_DIRECTORY" });
     assert.deepEqual(await readdir(root), ["customer-file"]);
@@ -34,6 +38,9 @@ test("exclusive use, SQL drift refusal, identity verification and persistent res
         );
         assert.equal((await stat(join(root, "pgdata"))).mode & 0o777, 0o700);
         await assert.rejects(openDatabase(root), { code: "ALREADY_RUNNING" });
+        await assert.rejects(openDatabase(root, "update"), {
+            code: "ALREADY_RUNNING",
+        });
         assert.equal(await first.ready(), true);
         await first.pool.query("update installation set generation = 2");
         assert.equal(await first.ready(), false);

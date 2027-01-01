@@ -1164,3 +1164,11 @@ create table publication_holds (
     private boolean not null
 );
 create index publication_hold_item on publication_holds(item_id);
+
+-- A verified local archive and an independently read-back replica have
+-- different failure domains. Never attribute a past replica to a new target.
+create table backup_destinations (
+    backup_id uuid primary key references backups,
+    target text not null check (target in ('mount','s3','invalid')),
+    destination text not null check (length(destination)=64)
+);

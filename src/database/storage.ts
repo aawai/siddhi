@@ -18,8 +18,15 @@ const credentialsName = ".siddhi-pg.json";
 const marker = z.strictObject({
     installationId: z.uuid(),
     systemId: z.string().regex(/^\d+$/),
-    pgMajor: z.literal(19),
+    pgMajor: z.literal([18, 19]),
+    build: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
     formatVersion: z.literal(1),
+    updated: z
+        .strictObject({ from: z.literal([18, 19]), backupId: z.uuidv7() })
+        .optional(),
     switchedAt: z.iso.datetime().optional(),
 });
 const credentials = z.strictObject({
@@ -132,7 +139,13 @@ export async function installation(root: string, create: boolean) {
         await writePrivate(join(root, credentialsName), JSON.stringify(keys));
         for (const dir of ["objects", "backups", "journal"])
             await mkdir(join(root, dir), { mode: 0o700 });
-        return { keys, pgdata, id: null, systemId: undefined };
+        return {
+            keys,
+            pgdata,
+            id: null,
+            systemId: undefined,
+            pgMajor: 19 as const,
+        };
     }
     if (!entries.includes(markerName)) throw failure("UNKNOWN_DIRECTORY");
     try {
@@ -147,6 +160,9 @@ export async function installation(root: string, create: boolean) {
             pgdata,
             id: info.installationId,
             systemId: info.systemId,
+            pgMajor: info.pgMajor,
+            build: info.build,
+            updated: info.updated,
             switchedAt: info.switchedAt,
         };
     } catch (error) {
@@ -158,12 +174,24 @@ export async function markInstalled(
     root: string,
     installationId: string,
     systemId: string,
-    switchedAt?: string,
+    {
+        pgMajor = 19,
+        switchedAt,
+        build,
+        updated,
+    }: Partial<
+        Pick<
+            z.infer<typeof marker>,
+            "pgMajor" | "switchedAt" | "build" | "updated"
+        >
+    > = {},
 ) {
     const info = marker.parse({
         installationId,
         systemId,
-        pgMajor: 19,
+        pgMajor,
+        build,
+        updated,
         formatVersion: 1,
         switchedAt,
     });

@@ -20,8 +20,37 @@ case $OSTYPE in
             if [[ -d $dir ]]; then args+=(--tmpfs "$dir"); fi
         done
         args+=(--ro-bind "$node" /usr/bin/node)
-        exec bwrap "${args[@]}" --setenv TMPDIR /tmp --setenv PATH /usr/bin:/bin \
-            /usr/bin/node tests/lab/native.ts "$archive" "$base";;
+        bwrap "${args[@]}" --setenv TMPDIR /tmp --setenv PATH /usr/bin:/bin \
+            /usr/bin/node tests/lab/native.ts "$archive" "$base"
+        # Same-device bind mounts cannot be renamed, even when st_dev is identical.
+        data="$base/offline data"
+        for mounted in "$data/pgdata" "$data/pgdata/base"; do
+            if refusal=$(bwrap "${args[@]}" --bind "$mounted" "$mounted" \
+                --setenv TMPDIR /tmp --setenv PATH /usr/bin:/bin --setenv SIDDHI_DATA "$data" \
+                "$base/installed copy/siddhi/update" 2>&1); then
+                echo 'unexpected switch with a mounted data directory' >&2
+                exit 1
+            fi
+            [[ $refusal == *'"cause":"UNSUPPORTED_STORAGE_LAYOUT"'* || $refusal == *'"code":"UNSUPPORTED_STORAGE_LAYOUT"'* ]]
+            [[ ! -e $data/.siddhi-switch.json && -d $data/pgdata && -w $mounted ]]
+        done
+        # A leftover staging ticket must not authorize deletion through a mount.
+        stage=$("$node" --input-type=module -e '
+            import { readMarker } from "./src/database/storage.ts";
+            import { reserveStage, stageDirectory } from "./src/database/stages.ts";
+            const root=process.argv[1];
+            console.log(stageDirectory(root,await reserveStage(root,(await readMarker(root)).installationId)));
+        ' "$data")
+        mkdir -m 700 "$stage/nested" "$base/witness"
+        printf 'untouched' > "$base/witness/keep"
+        if refusal=$(bwrap "${args[@]}" --bind "$base/witness" "$stage/nested" \
+            --setenv TMPDIR /tmp --setenv PATH /usr/bin:/bin --setenv SIDDHI_DATA "$data" \
+            "$base/installed copy/siddhi/update" 2>&1); then
+            echo 'unexpected cleanup through nested mount' >&2
+            exit 1
+        fi
+        [[ $refusal == *'"code":"UNSUPPORTED_STORAGE_LAYOUT"'* && $(<"$base/witness/keep") == untouched && -f $stage/owner ]]
+        printf '%s\n' '{"sameDeviceBind":"refused before switch","nestedBind":"refused before switch","mountedCleanup":"refused without deleting witness"}' > "$base/proof/layout.json";;
     darwin*)
         # Offline installation test only; never a model-execution boundary.
         export PATH=/usr/bin:/bin:/usr/sbin:/sbin
