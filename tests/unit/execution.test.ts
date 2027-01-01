@@ -161,9 +161,21 @@ test("S10: forbid embedded credentials, query, fragment, wildcard grants and cre
     for (const baseUrl of [
         "http://u:p@example.org",
         "https://@example.org",
+        " https://example.org",
+        "https://example.org/ ",
+        "http://127.1/v1",
+        "http://0x7f000001/v1",
+        "http://0177.0.0.1/v1",
+        "http://2130706433:8080/v1",
+        "http:///example.org",
         "https://example.org/?",
         "http://example.org/#",
         "http://example.org/v1?key=x",
+        "https://example.org/v1//api",
+        "https://example.org/v1/../api",
+        "https://example.org/v1/%2fapi",
+        "https://example.org:0/v1",
+        "https://example.org:00080/v1",
         "file:///x",
     ])
         assert.ok(!providerChange.safeParse({ ...write, baseUrl }).success);
